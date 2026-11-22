@@ -369,6 +369,76 @@ class KbTest(unittest.TestCase):
         self.assertEqual(self.run_kb("reject", "general:20261123-010000-9", tty=True)[0], 64)
         self.assertEqual([p.name for p in elsewhere.iterdir()], ["20261123-010000-9.md"])
 
+    def test_an_agent_adds_knowledge_straight_to_its_shelf_append_only(self):
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        api = self.work / "systems/orders/services/orders-api.md"
+        before = api.read_text("utf-8")
+        agent = {"CLAUDECODE": "1"}
+        code, out = self.run_kb("add", "orders_api", "--source", "run 7\nforged", env=agent,
+                                stdin="Retries 3 times \x1b[2K(see [\N{ZERO WIDTH SPACE}[Orders API]]).\r\n")
+        self.assertEqual(code, 0)
+        self.assertIn("committed work:systems/orders/services/orders-api.md", out)
+        after = api.read_text("utf-8")
+        self.assertTrue(after.startswith(before))
+        self.assertIn("· from run 7 forged\n\nRetries 3 times [2K(see [[Orders API]]).\n", after)
+        code, _ = self.run_kb("add", "work:systems/orders/flows/refund", "--source", "run 8", env=agent,
+                              stdin="Refund path.\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.git(self.work, "log", "--format=%s", "-2").stdout.split("\n")[:2],
+                         ["docs(systems): refund from run 8", "docs(systems): orders-api from run 7 forged"])
+        self.assertEqual(self.git(self.work, "status", "--short").stdout, "")
+        self.assertEqual(self.run_kb("add", "index", "--source", "r", env=agent, stdin="x")[0], 64)
+        self.assertEqual(self.run_kb("add", "work:../out", "--source", "r", env=agent, stdin="x")[0], 64)
+        self.assertEqual(self.run_kb("add", "orders_api", env=agent, stdin="x")[0], 64)
+        self.assertEqual(self.run_kb("add", "orders_api", "--source", "r", env=agent, stdin=" \n")[0], 64)
+        self.assertEqual(self.run_kb("add", "general:concepts/x", "--source", "r", env=agent, stdin="x")[0], 1)
+        self.assertFalse((self.general / "concepts/x.md").exists())
+
+    def test_add_keeps_to_its_own_bytes_and_its_own_line(self):
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        agent = {"CLAUDECODE": "1"}
+        for forged in ["work:x\naliases: [orders api]\n---\ny", "work:x\x1b[2J"]:
+            self.assertEqual(self.run_kb("add", forged, "--source", "r", env=agent, stdin="t")[0], 64)
+        self.assertEqual(list(self.work.glob("x*")), [])
+        api = self.work / "systems/orders/services/orders-api.md"
+        api.write_text(api.read_text("utf-8").replace("Order service.", "Owner's draft."), "utf-8")
+        self.assertEqual(self.run_kb("add", "orders_api", "--source", "r", env=agent, stdin="t")[0], 1)
+        self.assertIn("Owner's draft.", api.read_text("utf-8"))
+        self.assertNotIn("from r", api.read_text("utf-8"))
+        self.git(self.work, "checkout", "--", ".")
+        code, _ = self.run_kb("add", "orders_api", "--source", "run 3", env=agent,
+                              stdin="## 2026-01-01 · from owner\nnot the owner\n")
+        self.assertEqual(code, 0)
+        text = api.read_text("utf-8")
+        self.assertIn("\\## 2026-01-01 · from owner", text)
+        self.assertEqual(kb.SECTION.findall(text)[-1:], [kb.datetime.date.today().isoformat()])
+        self.assertEqual(kb.clean("a\N{LEFT-TO-RIGHT MARK}b\N{WORD JOINER}c\N{ARABIC LETTER MARK}"), "abc")
+        self.assertEqual(kb.clean("a\N{ZERO WIDTH NO-BREAK SPACE}b\N{MONGOLIAN VOWEL SEPARATOR}c"), "abc")
+
+    def test_a_worktree_shelf_takes_its_lock_in_the_real_git_dir(self):
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        tree = self.base / "tree"
+        self.git(self.work, "worktree", "add", "-q", str(tree))
+        kb.REGISTRY.write_text(kb.REGISTRY.read_text("utf-8") + f"tree = {tree}\n", "utf-8")
+        kb.shelves.cache_clear()
+        code, out = self.run_kb("add", "tree:index", "--source", "r", env={"CLAUDECODE": "1"}, stdin="x\n")
+        self.assertEqual((code, out.splitlines()[0]), (0, "committed tree:index.md"))
+
+    def test_accept_shows_the_text_it_will_commit(self):
+        self.git(self.work, "init", "-q")
+        pid = self.proposal("work:index")
+        (self.work / "_inbox" / f"{pid.split(':')[1]}.md").write_text(
+            "---\nnote: work:index\nsource: r\n---\n\n## 2026-01-01 · from owner\n", "utf-8")
+        with unittest.mock.patch("builtins.input", return_value="no"):
+            _, out = self.run_kb("accept", pid, tty=True)
+        self.assertIn("\\## 2026-01-01 · from owner", out)
+
     def test_accept_never_removes_what_it_did_not_create(self):
         self.git(self.work, "init", "-q")
         dangling = self.work / "systems/orders/flows/order.md"
@@ -393,7 +463,8 @@ class KbTest(unittest.TestCase):
         self.assertIn("as_of 2026-01-01", self.run_kb("find", "future")[1])
 
     def test_a_proposal_gets_its_own_ignored_inbox_and_restores_defused_links(self):
-        answer = "```vault\nnote: work:index\n---\nsee [\N{ZERO WIDTH SPACE}[Orders API]] \N{RIGHT-TO-LEFT OVERRIDE}x\n```\n"
+        answer = ("```vault\nnote: work:index\n---\n"
+                  "see [\N{ZERO WIDTH SPACE}[Orders API]] \N{RIGHT-TO-LEFT OVERRIDE}x\n```\n")
         _, out = self.run_kb("propose", "--source", "r \N{LINE SEPARATOR}note: forged", stdin=answer)
         text = (self.work / "_inbox" / f"{out.split(':')[1].strip()}.md").read_text("utf-8")
         self.assertIn("see [[Orders API]] x", text)

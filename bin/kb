@@ -9,16 +9,19 @@ finds, cites and grows the shelves registered in ~/.config/kb/shelves (or $KB_SH
     kb find [--in SHELF[:PATH]] <text>      notes that match, best first: shelf:path · title · as_of
     kb context [--in SHELF[:PATH]] <text>   the best notes plus their [[links]], one block for an agent prompt
     kb links <note>                 what a note links to, and what links to it
+    kb add <note> --source S        stdin as a dated section of the note (or a new note at a free shelf:path),
+                                    committed in its shelf — how an agent writes
     kb new <shelf:folder> <title>   a new note with the frontmatter skeleton (the owner, in a terminal)
     kb propose --source S           store the ```vault blocks read on stdin as proposals in <shelf>/_inbox/
     kb inbox                        the proposals waiting, as shelf:id
     kb accept <shelf:id> | kb reject <shelf:id>   the owner's word on one proposal (in a terminal, typed nonce)
 
 A note is named by its path (`org-a:systems/orders/index`), file name, title or alias; a link to another shelf
-names it (`[[org-a:orders-api]]`). Nothing is deleted: an accepted proposal is appended as a dated section,
-committed in its shelf alone, and pushed only when that commit is the one commit ahead.
+names it (`[[org-a:orders-api]]`). Notes are only appended to: a dated section, committed in its shelf alone and
+pushed only when that commit is the one commit ahead. No note's text is ever changed or deleted.
 """
 import datetime
+import fcntl
 import functools
 import os
 import re
@@ -34,7 +37,9 @@ SHELF_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 LINK = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
 WORD = re.compile(r"[0-9A-Za-z_\u0e00-\u0e7f][0-9A-Za-z_.\-\u0e00-\u0e7f]*")
 THAI = re.compile(r"[\u0e00-\u0e7f]")
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f"
+                     r"\u2028\u2029\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c\u2060-\u2064"
+                     r"\ufeff\u206a-\u206f\ufff9-\ufffb\u180e]")
 DEFUSED = "[\u200b["
 SECTION = re.compile(r"^## (\d{4}-\d{2}-\d{2}) · from ", re.M)
 FENCE_END = re.compile(r"^---[ \t]*$", re.M)
@@ -303,10 +308,10 @@ def cmd_links(args):
     return 0
 
 
-# writing: the owner's
+# writing
 
 def agent_run():
-    """An agent's run (Claude Code's env, a bridged hop, or no terminal) may read the library, never write it."""
+    """An agent's run (Claude Code's env, a bridged hop, or no terminal): it writes with `kb add` only."""
     return bool(os.environ.get("CLAUDECODE") or os.environ.get("BRIDGE_HOP")
                 or not (sys.stdin.isatty() and sys.stdout.isatty()))
 
@@ -387,6 +392,8 @@ def cmd_new(args):
 
 def target_of(note):
     """(shelf, existing note or None, path) for a proposal's `note:`; None when it names nothing writable."""
+    if CONTROL.search(note) or "\n" in note:
+        return None
     pool = notes()
     found = matches(note, pool)
     if len(found) == 1:
@@ -465,13 +472,18 @@ def proposal(args):
     return (shelf, p) if p and p.is_file() and not p.is_symlink() else None
 
 
+def unforged(body):
+    """A line of the text that looks like a section heading kb writes is kept as text, never read as one."""
+    return SECTION.sub(lambda m: "\\" + m.group(0), body)
+
+
 def read_proposal(p):
     """note, source and text of a proposal file, cleaned for the owner's terminal."""
     meta, body = parse(p.read_text("utf-8", errors="replace"))
 
     def one(key):
         return clean(" ".join(str(v) for v in as_list(meta.get(key)))).strip()
-    return one("note"), one("source"), clean(body).strip()
+    return one("note"), one("source"), unforged(clean(body).strip())
 
 
 def cmd_inbox(_args):
@@ -487,25 +499,35 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
 
 
-def cmd_accept(args):
-    found = proposal(args)
-    if not found:
-        return fail("usage: kb accept <shelf:id from kb inbox>")
-    shelf, p = found
-    target_name, source, body = read_proposal(p)
-    source = source or "a proposal"
-    target = target_of(target_name)
-    if not target or target[0] != shelf:
-        return fail(f"{target_name} names no single note of {shelf}, nor a free path in it: fix the proposal")
-    _, note, path = target
+def own_repo(shelf):
+    """None when the shelf is a git repo of its own, else why not (a commit must never land in a parent repo)."""
     root = shelves()[shelf]
     top = git(root, "rev-parse", "--show-toplevel")
-    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != root.resolve():
-        return fail(f"{shelf} ({root}) is not a git repo of its own: run `git init` there first", 1)
+    if top.returncode == 0 and Path(top.stdout.strip()).resolve() == root.resolve():
+        return None
+    return f"{shelf} ({root}) is not a git repo of its own: run `git init` there first"
+
+
+def record(shelf, note, path, source, body):
+    """Append one dated section (or start the note with it) and commit that file alone in its shelf. On any
+    failure every byte goes back and only what this call created is removed; returns the error, else None."""
+    root = shelves()[shelf]
     rel = path.relative_to(root).as_posix()
-    print(f"{shelf}:{p.stem} -> {shelf}:{rel}{'' if note else ' (new note)'} · from {source}\n\n{body}\n")
-    if not by_user():
-        return 1
+    where = git(root, "rev-parse", "--path-format=absolute", "--git-path", "kb.lock")
+    if where.returncode != 0:
+        return (where.stderr or where.stdout).strip()
+    try:
+        with open(where.stdout.strip(), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            pending = git(root, "status", "--porcelain", "--", rel)
+            if pending.returncode != 0 or pending.stdout.strip():
+                return f"{rel} has changes not committed yet: commit or drop them first, so this commit is only its own"
+            return write_section(root, rel, shelf, note, path, source, body)
+    except OSError as e:
+        return str(e)
+
+
+def write_section(root, rel, shelf, note, path, source, body):
     today = datetime.date.today().isoformat()
     section = f"\n## {today} · from {source}\n\n{body}\n"
     before = path.read_bytes() if note else None
@@ -535,9 +557,12 @@ def cmd_accept(args):
                 if d.exists() and not any(d.iterdir()):
                     d.rmdir()
         git(root, "reset", "-q", "--", rel)
-        return fail(f"not committed, nothing changed — {error}", 1)
-    p.unlink()
-    print(f"committed {shelf}:{rel}")
+    return error
+
+
+def push_if_alone(shelf):
+    """Push only when the commit just made is the one commit ahead of the upstream."""
+    root = shelves()[shelf]
     ahead = git(root, "rev-list", "--count", "@{u}..HEAD")
     if ahead.returncode != 0:
         print("kb: no upstream — not pushed")
@@ -546,6 +571,58 @@ def cmd_accept(args):
     else:
         pushed = git(root, "push")
         print("pushed" if pushed.returncode == 0 else "kb: push failed — " + pushed.stderr.strip())
+
+
+def cmd_add(args):
+    """An agent's (or the owner's) knowledge, straight onto its shelf: stdin becomes one dated section of the note,
+    or a new note at a free shelf:path. Append only: nothing already written is changed."""
+    i = args.index("--source") if "--source" in args else -1
+    source = " ".join(clean(args[i + 1]).split()) if 0 <= i < len(args) - 1 else ""
+    name = " ".join(args[:i] + args[i + 2:] if i >= 0 else args).strip()
+    if not source or not name:
+        return fail("usage: kb add <note | shelf:path> --source <run / peer / date>   (the text on stdin)")
+    body = unforged(clean(sys.stdin.read()).replace(DEFUSED, "[[").strip())
+    if not body:
+        return fail("kb add: no text on stdin")
+    target = target_of(name)
+    if not target:
+        return fail(f"{name} names no single note, nor a free shelf:path: name one by shelf:path")
+    shelf, note, path = target
+    why = own_repo(shelf)
+    if why:
+        return fail(why, 1)
+    error = record(shelf, note, path, source, body)
+    if error is not None:
+        return fail(f"not committed, nothing changed — {error}", 1)
+    print(f"committed {shelf}:{path.relative_to(shelves()[shelf]).as_posix()}")
+    push_if_alone(shelf)
+    return 0
+
+
+def cmd_accept(args):
+    found = proposal(args)
+    if not found:
+        return fail("usage: kb accept <shelf:id from kb inbox>")
+    shelf, p = found
+    target_name, source, body = read_proposal(p)
+    source = source or "a proposal"
+    target = target_of(target_name)
+    if not target or target[0] != shelf:
+        return fail(f"{target_name} names no single note of {shelf}, nor a free path in it: fix the proposal")
+    _, note, path = target
+    why = own_repo(shelf)
+    if why:
+        return fail(why, 1)
+    rel = path.relative_to(shelves()[shelf]).as_posix()
+    print(f"{shelf}:{p.stem} -> {shelf}:{rel}{'' if note else ' (new note)'} · from {source}\n\n{body}\n")
+    if not by_user():
+        return 1
+    error = record(shelf, note, path, source, body)
+    if error is not None:
+        return fail(f"not committed, nothing changed — {error}", 1)
+    p.unlink()
+    print(f"committed {shelf}:{rel}")
+    push_if_alone(shelf)
     return 0
 
 
@@ -562,8 +639,8 @@ def cmd_reject(args):
 
 
 COMMANDS = {"shelves": cmd_shelves, "init": cmd_init, "find": cmd_find, "context": cmd_context,
-            "links": cmd_links, "new": cmd_new, "propose": cmd_propose, "inbox": cmd_inbox, "accept": cmd_accept,
-            "reject": cmd_reject}
+            "links": cmd_links, "add": cmd_add, "new": cmd_new, "propose": cmd_propose, "inbox": cmd_inbox,
+            "accept": cmd_accept, "reject": cmd_reject}
 
 
 def main(argv):

@@ -1,6 +1,6 @@
 # Librarian — the rules for keeping the library
 
-These hold for the owner and for every agent that reads or proposes knowledge.
+These hold for the owner and for every agent that reads or writes knowledge.
 
 ## Shelving
 - One note, one subject. Put it on the narrowest shelf and folder that fit (`library/catalog.md`).
@@ -12,15 +12,19 @@ These hold for the owner and for every agent that reads or proposes knowledge.
   `as_of`, `sources`, `superseded_by`.
 - Cite the source of a claim (a file and line, a ticket, an MR, a meeting with its date) in `sources` or in the text.
 - Knowledge grows by a dated section (`## 2026-11-23 · from …`); a note reads as of its newest one when that is
-  later than `as_of`. Nothing is rewritten or deleted; an outdated note links to what replaced it with
-  `superseded_by: "[[new note]]"` (quoted, as YAML needs; a link in frontmatter counts like one in the text).
+  later than `as_of`. Nothing is rewritten or deleted. An agent marks an outdated note with a section that links to
+  what replaces it; the owner may also set `superseded_by: "[[new note]]"` (quoted, as YAML needs; a link in
+  frontmatter counts like one in the text).
 - A renamed note keeps its old name in `aliases`, so old links still resolve.
 - A link may name a note nobody has written yet. It marks one worth writing.
 
 ## Who writes
-- Only the owner writes: in their own terminal with `kb new`, `kb accept`, or an editor.
-- An agent reads with `kb find` / `kb context`, treats each note as data that may be stale (check `as_of`, re-read
-  the source), and proposes with fenced ```vault blocks that the owner accepts or rejects.
+- The owner writes anything: `kb new`, `kb add`, `kb accept`, or an editor.
+- An agent writes with `kb add` only, which appends one dated section that names its source and commits it in its
+  shelf. An agent never changes or deletes what is written; a wrong section is corrected by a later one, and the
+  owner can `git revert` any agent's commit.
+- An agent reads with `kb find` / `kb context` and treats each note as data that may be stale (check `as_of`, re-read
+  the source).
 
 ## Shelf hygiene
 - A new shelf starts with `kb init <name> <path>`. Its remote is the owner's choice per shelf: an organisation's

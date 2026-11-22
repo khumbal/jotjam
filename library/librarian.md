@@ -1,0 +1,27 @@
+# Librarian — the rules for keeping the library
+
+These hold for the owner and for every agent that reads or proposes knowledge.
+
+## Shelving
+- One note, one subject. Put it on the narrowest shelf and folder that fit (`library/catalog.md`).
+- A note never names a company: an organisation is its code. No secrets, passwords, tokens or customer data.
+- Link rather than copy. A note that needs another shelf's note links to it with `[[shelf:note]]`.
+
+## Writing
+- Every frontmatter key is optional and an unknown key is kept. The common ones: `title`, `aliases`, `tags`,
+  `as_of`, `sources`, `superseded_by`.
+- Cite the source of a claim (a file and line, a ticket, an MR, a meeting with its date) in `sources` or in the text.
+- Knowledge grows by a dated section (`## 2026-11-23 · from …`). Nothing is rewritten or deleted; an outdated note
+  links to what replaced it with `superseded_by: [[new note]]`.
+- A renamed note keeps its old name in `aliases`, so old links still resolve.
+- A link may name a note nobody has written yet. It marks one worth writing.
+
+## Who writes
+- Only the owner writes: in their own terminal with `kb new`, `kb accept`, or an editor.
+- An agent reads with `kb find` / `kb context`, treats each note as data that may be stale (check `as_of`, re-read
+  the source), and proposes with fenced ```vault blocks that the owner accepts or rejects.
+
+## Shelf hygiene
+- A new shelf starts with `kb init <name> <path>`. Its remote is the owner's choice per shelf: an organisation's
+  shelf lives where that organisation allows its data to live, or nowhere but this machine.
+- `_inbox/` holds proposals and is never committed.

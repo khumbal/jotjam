@@ -1,0 +1,6 @@
+__pycache__/
+.DS_Store
+.obsidian/workspace*.json
+# the global ignore drops AGENTS.md; this vault ships one
+!AGENTS.md
+_inbox/

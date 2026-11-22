@@ -1,0 +1,5 @@
+# ~/.config/kb/shelves (or $KB_SHELVES): one shelf a line, `name = path`. Not committed: paths are this machine's.
+# An organisation's shelf is named by its code, never the company's name.
+org-a = ~/knowledge-shelves/org-a
+general = ~/knowledge-shelves/general
+personal = ~/knowledge-shelves/personal

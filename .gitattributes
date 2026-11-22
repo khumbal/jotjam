@@ -1,0 +1,2 @@
+# shebang scripts break under core.autocrlf=true with CRLF ("bad interpreter"): keep every text file LF
+* text=auto eol=lf

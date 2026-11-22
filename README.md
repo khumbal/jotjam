@@ -56,11 +56,12 @@ kb inbox                                   # proposals waiting, as shelf:id
 kb accept org-a:<id>  /  kb reject org-a:<id>   # the owner only, in their own terminal
 ```
 
-`kb` writes only when the owner runs it in their own terminal: it refuses under Claude Code (`CLAUDECODE`), a
-bridged run (`BRIDGE_HOP`) or without a terminal, and accept / reject need a typed nonce. That stops an agent's run
-by accident, not an agent set on it: an agent that may write files can edit a shelf directly, so keep the shelves out
-of agents' write permissions. Accept commits that one note in its shelf, and pushes only when its commit is the one
-commit ahead of the shelf's upstream.
+`kb` writes (`init`, `new`, `accept`, `reject`) only when the owner runs it in their own terminal: it refuses under
+Claude Code (`CLAUDECODE`), a bridged run (`BRIDGE_HOP`) or without a terminal, and accept / reject need a typed
+nonce. That stops an agent's run by accident, not an agent set on it: an agent that may write files can edit a shelf
+directly, so keep the shelves out of agents' write permissions. `kb` never follows a symlink out of a shelf. Accept
+commits that one note in its shelf (a git repo of its own), puts every byte back when the commit fails, and pushes
+only when its commit is the one commit ahead of the shelf's upstream.
 
 ## Tests
 

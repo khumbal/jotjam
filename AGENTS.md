@@ -14,7 +14,7 @@
   ```
   ````
 
-  `note:` names an existing note (its shelf:path, file name or alias) or a new one's shelf:path. When the text
+  `note:` names an existing note (its shelf:path, file name, title or alias) or a new one's shelf:path. When the text
   holds a code fence, open and close the block with four backticks. The caller pipes your answer
   through `kb propose`; the owner accepts or rejects each block, and only the owner can.
 - Shelve by `library/catalog.md` and follow `library/librarian.md`: the narrowest shelf and folder, an

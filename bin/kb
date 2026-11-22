@@ -19,6 +19,7 @@ names it (`[[org-a:orders-api]]`). Nothing is deleted: an accepted proposal is a
 committed in its shelf alone, and pushed only when that commit is the one commit ahead.
 """
 import datetime
+import functools
 import os
 import re
 import secrets
@@ -31,9 +32,11 @@ INBOX = "_inbox"
 ROOT_FILES = {"README.md", "AGENTS.md"}
 SHELF_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 LINK = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
-WORD = re.compile(r"[0-9A-Za-z_฀-๿][0-9A-Za-z_.\-฀-๿]*")
-THAI = re.compile(r"[฀-๿]")
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+WORD = re.compile(r"[0-9A-Za-z_\u0e00-\u0e7f][0-9A-Za-z_.\-\u0e00-\u0e7f]*")
+THAI = re.compile(r"[\u0e00-\u0e7f]")
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+DEFUSED = "[\u200b["
+SECTION = re.compile(r"^## (\d{4}-\d{2}-\d{2}) · from ", re.M)
 FENCE_END = re.compile(r"^---[ \t]*$", re.M)
 BLOCK = re.compile(r"^(`{3,})vault[^\n]*\n(.*?)^\1[ \t]*$", re.S | re.M)
 PROPOSAL_ID = re.compile(r"\d{8}-\d{6}-\d+(?:-\d+)?")
@@ -48,17 +51,20 @@ def fail(message, code=64):
 
 def clean(text):
     """Text an agent wrote, safe to show the owner: no terminal escapes, Unix line ends."""
-    return CONTROL.sub("", text.lstrip("﻿").replace("\r\n", "\n"))
+    return CONTROL.sub("", text.lstrip("\ufeff").replace("\r\n", "\n"))
 
 
 # shelves
 
+@functools.cache
 def shelves():
-    """name → path, in the registry's order; a line that names no folder is skipped."""
+    """name → path, in the registry's order; a line that names no folder is skipped, `#` starts a comment line."""
     out = {}
     if REGISTRY.is_file():
         for line in REGISTRY.read_text("utf-8").splitlines():
-            name, sep, path = line.split("#", 1)[0].partition("=")
+            if line.lstrip().startswith("#"):
+                continue
+            name, sep, path = line.partition("=")
             name, path = name.strip(), Path(os.path.expanduser(path.strip()))
             if sep and SHELF_NAME.fullmatch(name) and path.is_dir():
                 out[name] = path
@@ -82,7 +88,7 @@ def unquote(value):
 
 def parse(text):
     """Flat `key: value` frontmatter, lists inline `[a, b]` or as `- item` lines (Obsidian's form); the body."""
-    text = text.lstrip("﻿").replace("\r\n", "\n")
+    text = text.lstrip("\ufeff").replace("\r\n", "\n")
     meta = {}
     if not text.startswith("---\n"):
         return meta, text
@@ -121,15 +127,19 @@ class Note:
         self.shelf, self.root, self.path = shelf, root, path
         self.rel = path.relative_to(root).as_posix()
         self.ref = f"{shelf}:{self.rel}"
-        self.meta, self.body = parse(path.read_text(encoding="utf-8"))
+        self.meta, self.body = parse(path.read_text(encoding="utf-8", errors="replace"))
         self.title = str(self.meta.get("title") or path.stem)
         self.names = {n.lower() for n in [path.stem, self.title, *as_list(self.meta.get("aliases"))] if n}
         self.tags = {str(t).lower().lstrip("#") for t in as_list(self.meta.get("tags"))}
-        self.links = [m.strip() for m in LINK.findall(self.body)]
+        values = " ".join(str(v) for value in self.meta.values() for v in as_list(value))
+        self.links = [m.strip() for m in LINK.findall(values + "\n" + self.body)]
 
     @property
     def as_of(self):
-        return str(self.meta.get("as_of") or "-")
+        """The newer of `as_of` and the newest dated section (`## 2026-11-23 · from …`) appended since."""
+        today = datetime.date.today().isoformat()
+        dates = [d for d in [str(self.meta.get("as_of") or ""), *SECTION.findall(self.body)] if d <= today]
+        return max(dates, default="") or "-"
 
 
 def is_note(root, path):
@@ -144,7 +154,8 @@ def notes(only=None):
     for name, root in shelves().items():
         if only and name != only:
             continue
-        out += [Note(name, root, p) for p in sorted(root.rglob("*.md")) if is_note(root, p)]
+        out += [Note(name, root, p) for p in sorted(root.rglob("*.md"))
+                if is_note(root, p) and not p.is_symlink() and note_path(root, p)]
     return out
 
 
@@ -158,7 +169,7 @@ def bounded(name, text):
         return False
     if THAI.search(name):
         return name in text
-    return re.search(r"(?<![0-9a-z_฀-๿])" + re.escape(name) + r"(?![0-9a-z_฀-๿])", text) \
+    return re.search(r"(?<![0-9a-z_\u0e00-\u0e7f])" + re.escape(name) + r"(?![0-9a-z_\u0e00-\u0e7f])", text) \
         is not None
 
 
@@ -203,7 +214,7 @@ def resolve(name, pool, home=None):
 
 def neutral(text):
     """A note quoting a bridge marker ([[DONE]], [[ASK]] …) must not read as one inside a prompt."""
-    return re.sub(r"\[\[(?=[A-Z])", "[​[", text)
+    return re.sub(r"\[\[(?=[A-Z])", DEFUSED, text)
 
 
 def scoped(args):
@@ -215,8 +226,7 @@ def scoped(args):
     where = args[i + 1] if i + 1 < len(args) else ""
     shelf, _, folder = where.partition(":")
     if shelf not in shelves():
-        raise SystemExit(f"kb: --in takes a shelf ({', '.join(shelves()) or 'none registered'}), "
-                         "optionally :folder")
+        return None, every, args
     folder = folder.strip("/")
     pool = [n for n in every if n.shelf == shelf and (not folder or n.rel.startswith(folder + "/"))]
     return pool, every, args[:i] + args[i + 2:]
@@ -232,8 +242,14 @@ def cmd_shelves(_args):
     return 0 if shelves() else fail(f"no shelf registered in {REGISTRY}", 2)
 
 
+def bad_in():
+    return fail(f"--in takes a shelf ({', '.join(shelves()) or 'none registered'}), optionally :folder")
+
+
 def cmd_find(args):
     pool, _, args = scoped(args)
+    if pool is None:
+        return bad_in()
     if not " ".join(args).strip():
         return fail("usage: kb find [--in SHELF[:PATH]] <text>")
     hits = rank(" ".join(args), pool)
@@ -244,6 +260,8 @@ def cmd_find(args):
 
 def cmd_context(args):
     pool, every, args = scoped(args)
+    if pool is None:
+        return bad_in()
     if not " ".join(args).strip():
         return fail("usage: kb context [--in SHELF[:PATH]] <text>")
     hits = rank(" ".join(args), pool)[:3]
@@ -310,13 +328,15 @@ def note_path(root, path):
 
 
 def slug(title):
-    s = re.sub(r"[^\w฀-๿.-]+", "-", title.strip()).strip("-.")
+    s = re.sub(r"[^\w\u0e00-\u0e7f.-]+", "-", title.strip()).strip("-.")
     return s or "note"
 
 
 def cmd_init(args):
     if len(args) != 2 or not SHELF_NAME.fullmatch(args[0]):
         return fail("usage: kb init <name: a-z 0-9 -> <path>")
+    if agent_run():
+        return fail("writing to the library is the owner's, in their own terminal", 1)
     name, root = args[0], Path(os.path.expanduser(args[1])).resolve()
     if name in shelves():
         return fail(f"a shelf named {name} is registered", 1)
@@ -333,8 +353,10 @@ def cmd_init(args):
                                     f"`library/catalog.md` and `library/librarian.md`.\n", "utf-8")
     subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
     REGISTRY.parent.mkdir(parents=True, exist_ok=True)
+    known = REGISTRY.read_text("utf-8") if REGISTRY.is_file() else ""
     with REGISTRY.open("a", encoding="utf-8") as f:
-        f.write(f"{name} = {root}\n")
+        f.write(("\n" if known and not known.endswith("\n") else "") + f"{name} = {root}\n")
+    shelves.cache_clear()
     print(f"{name}\t{root}")
     return 0
 
@@ -368,7 +390,8 @@ def target_of(note):
     pool = notes()
     found = matches(note, pool)
     if len(found) == 1:
-        return found[0].shelf, found[0], found[0].path
+        n = found[0]
+        return (n.shelf, n, n.path) if note_path(n.root, n.path) and not n.path.is_symlink() else None
     if found:
         return None
     shelf, rest = split_ref(note)
@@ -379,8 +402,21 @@ def target_of(note):
     return (shelf, None, path) if note_path(root, path) and not path.exists() else None
 
 
+def inbox_of(shelf, make=False):
+    """The shelf's `_inbox/`, a real folder inside it that git ignores; None when it is anything else."""
+    root = shelves()[shelf]
+    inbox = root / INBOX
+    if make and not inbox.exists() and not inbox.is_symlink():
+        inbox.mkdir()
+    if inbox.is_symlink() or not inbox.is_dir() or inbox.resolve().parent != root.resolve():
+        return None
+    if make and not (inbox / ".gitignore").exists():
+        (inbox / ".gitignore").write_text("*\n", "utf-8")
+    return inbox
+
+
 def cmd_propose(args):
-    """Each ```vault block: a `note:` header (shelf:path, file name or alias), a `---` line, then the text."""
+    """Each ```vault block: a `note:` header (shelf:path, file name, title or alias), a `---` line, the text."""
     i = args.index("--source") if "--source" in args else -1
     source = " ".join(clean(args[i + 1]).split()) if 0 <= i < len(args) - 1 else ""
     if not source:
@@ -397,8 +433,10 @@ def cmd_propose(args):
                   f"the text — skipped", file=sys.stderr)
             continue
         shelf, _, path = target
-        inbox = shelves()[shelf] / INBOX
-        inbox.mkdir(exist_ok=True)
+        inbox = inbox_of(shelf, make=True)
+        if inbox is None:
+            print(f"kb: {shelf}'s {INBOX} is not a plain folder inside it — block {n} skipped", file=sys.stderr)
+            continue
         rel = path.relative_to(shelves()[shelf]).as_posix()
         clash = 0
         while True:
@@ -406,7 +444,7 @@ def cmd_propose(args):
             try:
                 with (inbox / f"{pid}.md").open("x", encoding="utf-8") as f:
                     f.write(f"---\nnote: {shelf}:{rel}\nsource: {source}\nproposed: {stamp}\n---\n\n"
-                            f"{body.strip()}\n")
+                            f"{body.replace(DEFUSED, '[[').strip()}\n")
                 break
             except FileExistsError:
                 clash += 1
@@ -422,17 +460,26 @@ def proposal(args):
     shelf, pid = split_ref(args[0])
     if shelf is None or not PROPOSAL_ID.fullmatch(pid):
         return None
-    p = shelves()[shelf] / INBOX / f"{pid}.md"
-    return (shelf, p) if p.is_file() else None
+    inbox = inbox_of(shelf)
+    p = inbox / f"{pid}.md" if inbox else None
+    return (shelf, p) if p and p.is_file() and not p.is_symlink() else None
+
+
+def read_proposal(p):
+    """note, source and text of a proposal file, cleaned for the owner's terminal."""
+    meta, body = parse(p.read_text("utf-8", errors="replace"))
+
+    def one(key):
+        return clean(" ".join(str(v) for v in as_list(meta.get(key)))).strip()
+    return one("note"), one("source"), clean(body).strip()
 
 
 def cmd_inbox(_args):
     for name, root in shelves().items():
-        folder = root / INBOX
-        for p in sorted(folder.glob("*.md")) if folder.is_dir() else []:
-            meta, body = parse(p.read_text("utf-8"))
-            first = clean((body.strip().splitlines() or [""])[0])[:80]
-            print(f"{name}:{p.stem}\t{meta.get('note')}\tfrom {meta.get('source')}\t{first}")
+        folder = inbox_of(name)
+        for p in sorted(p for p in folder.glob("*.md") if p.is_file() and not p.is_symlink()) if folder else []:
+            note, source, body = read_proposal(p)
+            print(f"{name}:{p.stem}\t{note}\tfrom {source}\t{(body.splitlines() or [''])[0][:80]}")
     return 0
 
 
@@ -445,37 +492,50 @@ def cmd_accept(args):
     if not found:
         return fail("usage: kb accept <shelf:id from kb inbox>")
     shelf, p = found
-    meta, body = parse(p.read_text("utf-8"))
-    body = clean(body).strip()
-    target = target_of(str(meta.get("note") or ""))
+    target_name, source, body = read_proposal(p)
+    source = source or "a proposal"
+    target = target_of(target_name)
     if not target or target[0] != shelf:
-        return fail(f"{meta.get('note')} names no single note of {shelf}, nor a free path in it: fix the proposal")
+        return fail(f"{target_name} names no single note of {shelf}, nor a free path in it: fix the proposal")
     _, note, path = target
     root = shelves()[shelf]
+    top = git(root, "rev-parse", "--show-toplevel")
+    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != root.resolve():
+        return fail(f"{shelf} ({root}) is not a git repo of its own: run `git init` there first", 1)
     rel = path.relative_to(root).as_posix()
-    print(f"{shelf}:{p.stem} -> {shelf}:{rel}{'' if note else ' (new note)'}\n\n{body}\n")
+    print(f"{shelf}:{p.stem} -> {shelf}:{rel}{'' if note else ' (new note)'} · from {source}\n\n{body}\n")
     if not by_user():
         return 1
     today = datetime.date.today().isoformat()
-    source = meta.get("source") or "a proposal"
     section = f"\n## {today} · from {source}\n\n{body}\n"
-    before = path.read_text("utf-8") if note else None
-    if note:
-        path.write_text(before + section, "utf-8")
-    else:
+    before = path.read_bytes() if note else None
+    made = [d for d in [path.parent, *path.parent.parents] if d.is_relative_to(root) and not d.exists()]
+    scope = rel.split("/")[0] if "/" in rel else shelf
+    created = False
+    try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"---\ntitle: {path.stem}\naliases: []\ntags: []\nas_of: {today}\nsources: []\n---\n"
-                        + section, "utf-8")
-    done = git(root, "add", "--", rel)
-    if done.returncode == 0:
-        done = git(root, "commit", "-m", f"docs({rel.split('/')[0]}): {path.stem} from {source}", "--", rel)
-    if done.returncode != 0:
+        with path.open("a" if note else "x", encoding="utf-8", newline="") as f:
+            created = not note
+            if not note:
+                f.write(f"---\ntitle: {path.stem}\naliases: []\ntags: []\nas_of: {today}\nsources: []\n---\n")
+            f.write(section)
+        done = git(root, "add", "--", rel)
+        if done.returncode == 0:
+            done = git(root, "commit", "-m", f"docs({scope}): {path.stem} from {source}", "--", rel)
+        error = None if done.returncode == 0 else (done.stderr or done.stdout).strip()
+    except OSError as e:
+        error = str(e)
+    if error is not None:
         if note:
-            path.write_text(before, "utf-8")
-        else:
-            path.unlink()
+            path.write_bytes(before)
+        elif created:
+            path.unlink(missing_ok=True)
+        if not note:
+            for d in made:
+                if d.exists() and not any(d.iterdir()):
+                    d.rmdir()
         git(root, "reset", "-q", "--", rel)
-        return fail(f"not committed, nothing changed — {(done.stderr or done.stdout).strip()}", 1)
+        return fail(f"not committed, nothing changed — {error}", 1)
     p.unlink()
     print(f"committed {shelf}:{rel}")
     ahead = git(root, "rev-list", "--count", "@{u}..HEAD")
@@ -493,6 +553,8 @@ def cmd_reject(args):
     found = proposal(args)
     if not found:
         return fail("usage: kb reject <shelf:id from kb inbox>")
+    note, source, body = read_proposal(found[1])
+    print(f"drop {args[0]} -> {note} · from {source}\n\n{(body.splitlines() or [''])[0][:200]}\n")
     if not by_user():
         return 1
     found[1].unlink()
@@ -505,6 +567,9 @@ COMMANDS = {"shelves": cmd_shelves, "init": cmd_init, "find": cmd_find, "context
 
 
 def main(argv):
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     if not argv or argv[0] not in COMMANDS:
         print(__doc__.strip())
         return 64

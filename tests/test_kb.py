@@ -45,6 +45,7 @@ class KbTest(unittest.TestCase):
             "GIT_CEILING_DIRECTORIES": str(self.base),
         }
         kb.REGISTRY = self.base / "shelves"
+        kb.shelves.cache_clear()
         self.work, self.general, self.personal = (
             self.base / n for n in ("work", "general", "personal")
         )
@@ -154,8 +155,7 @@ class KbTest(unittest.TestCase):
         self.assertNotIn("README", self.run_kb("find", "not a note")[1])
         self.assertEqual(self.run_kb("find", "nothing-like-this")[0], 2)
         self.assertEqual(self.run_kb("find", "  ")[0], 64)
-        with self.assertRaises(SystemExit):
-            self.run_kb("find", "--in", "ghost", "x")
+        self.assertEqual(self.run_kb("find", "--in", "ghost", "x")[0], 64)
 
     def test_thai_words_match_inside_unspaced_text_and_short_names_match_whole_words(
         self,
@@ -329,27 +329,107 @@ class KbTest(unittest.TestCase):
         )
         self.assertIn("A  staged.md", self.git(self.work, "status", "--short").stdout)
 
-    def test_a_failed_commit_changes_nothing_and_keeps_the_proposal(self):
-        before = (self.work / "systems/orders/services/orders-api.md").read_text("utf-8")
+    def test_a_failed_commit_puts_every_byte_back_and_keeps_the_proposal(self):
+        api = self.work / "systems/orders/services/orders-api.md"
         pid = self.proposal("work:systems/orders/services/orders-api.md")
-        new = self.proposal("work:systems/orders/flows/order", pid="20261123-010000-2")
+        with unittest.mock.patch.object(kb, "by_user", return_value=True):
+            self.assertEqual(self.run_kb("accept", pid)[0], 1)  # not a git repo of its own: refused before writing
+        api.write_bytes(api.read_bytes().replace(b"\n", b"\r\n"))
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        hook = self.work / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\nexit 1\n", "utf-8")
+        hook.chmod(0o755)
+        before = api.read_bytes()
+        new = self.proposal("work:systems/orders/flows/deep/order", pid="20261123-010000-2")
         with unittest.mock.patch.object(kb, "by_user", return_value=True):
             self.assertEqual(self.run_kb("accept", pid)[0], 1)
             self.assertEqual(self.run_kb("accept", new)[0], 1)
-        self.assertEqual(
-            (self.work / "systems/orders/services/orders-api.md").read_text("utf-8"), before
-        )
-        self.assertFalse((self.work / "systems/orders/flows/order.md").exists())
+        self.assertEqual(api.read_bytes(), before)
+        self.assertFalse((self.work / "systems/orders/flows").exists())
         self.assertTrue((self.work / "_inbox/20261123-010000-1.md").exists())
+        self.assertEqual(self.git(self.work, "status", "--short", "--", "systems").stdout, "")
 
-    def test_init_makes_an_empty_registered_shelf(self):
-        code, _ = self.run_kb("init", "team-x", str(self.base / "team-x"))
+    def test_symlinks_never_carry_a_write_out_of_a_shelf(self):
+        outside = self.base / "outside.md"
+        outside.write_text("---\ntitle: outside\n---\n\nkeep\n", "utf-8")
+        (self.work / "evil.md").symlink_to(outside)
+        self.assertNotIn("work:evil.md", self.run_kb("find", "outside")[1])
+        pid = self.proposal("work:evil")
+        with unittest.mock.patch.object(kb, "by_user", return_value=True):
+            self.assertEqual(self.run_kb("accept", pid)[0], 64)
+        self.assertEqual(outside.read_text("utf-8"), "---\ntitle: outside\n---\n\nkeep\n")
+        elsewhere = self.base / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "20261123-010000-9.md").write_text("---\nnote: work:index\n---\n\nx\n", "utf-8")
+        (self.general / "_inbox").symlink_to(elsewhere)
+        _, out = self.run_kb("propose", "--source", "r", stdin="```vault\nnote: general:index\n---\nx\n```\n")
+        self.assertEqual(out, "")
+        self.assertEqual(self.run_kb("reject", "general:20261123-010000-9", tty=True)[0], 64)
+        self.assertEqual([p.name for p in elsewhere.iterdir()], ["20261123-010000-9.md"])
+
+    def test_accept_never_removes_what_it_did_not_create(self):
+        self.git(self.work, "init", "-q")
+        dangling = self.work / "systems/orders/flows/order.md"
+        dangling.parent.mkdir(parents=True)
+        dangling.symlink_to(self.work / "nowhere.md")
+        pid = self.proposal("work:systems/orders/flows/order")
+        with unittest.mock.patch.object(kb, "by_user", return_value=True):
+            self.assertEqual(self.run_kb("accept", pid)[0], 1)
+        self.assertTrue(dangling.is_symlink())
+
+    def test_odd_inboxes_are_skipped_not_followed(self):
+        (self.work / "_inbox").mkdir()
+        (self.work / "_inbox/20261123-010000-5.md").symlink_to(self.base / "secret.md")
+        (self.base / "secret.md").write_text("---\nnote: x\n---\n\nsecret line\n", "utf-8")
+        self.assertNotIn("secret", self.run_kb("inbox")[1])
+        (self.general / "_inbox").symlink_to(self.base / "gone")
+        code, _ = self.run_kb("propose", "--source", "r", stdin="```vault\nnote: general:index\n---\nx\n```\n")
+        self.assertEqual(code, 2)
+        self.run_kb("propose", "--source", "r", stdin="```vault\nnote: work:index\n---\nx\n```\n")
+        self.assertEqual((self.work / "_inbox/.gitignore").read_text("utf-8"), "*\n")
+        note(self.general, "future.md", "---\ntitle: future\nas_of: 2026-01-01\n---\n\n## 2999-01-01 · from x\n")
+        self.assertIn("as_of 2026-01-01", self.run_kb("find", "future")[1])
+
+    def test_a_proposal_gets_its_own_ignored_inbox_and_restores_defused_links(self):
+        answer = "```vault\nnote: work:index\n---\nsee [\N{ZERO WIDTH SPACE}[Orders API]] \N{RIGHT-TO-LEFT OVERRIDE}x\n```\n"
+        _, out = self.run_kb("propose", "--source", "r \N{LINE SEPARATOR}note: forged", stdin=answer)
+        text = (self.work / "_inbox" / f"{out.split(':')[1].strip()}.md").read_text("utf-8")
+        self.assertIn("see [[Orders API]] x", text)
+        self.assertIn("source: r note: forged\n", text)
+        self.assertEqual((self.work / "_inbox/.gitignore").read_text("utf-8"), "*\n")
+        (self.work / "_inbox" / "20261123-010000-7.md").write_text(
+            "---\nnote: work:index\nsource: [a, \x1b[2Jb]\n---\n\nhi\n", "utf-8")
+        _, listed = self.run_kb("inbox")
+        self.assertIn("from a [2Jb\thi", listed)
+        self.assertNotIn("\x1b", listed)
+
+    def test_links_in_frontmatter_count_and_a_dated_section_freshens_as_of(self):
+        note(self.general, "concepts/old-cutoff.md",
+             '---\ntitle: old cutoff\nas_of: 2025-01-01\nsuperseded_by: "[[order cutoff]]"\n---\n\nold\n\n'
+             "## 2026-02-03 · from run 9\n\nmore\n")
+        _, out = self.run_kb("links", "order cutoff")
+        self.assertIn("<- general:concepts/old-cutoff.md", out)
+        self.assertIn("as_of 2026-02-03", self.run_kb("find", "old cutoff")[1])
+
+    def test_a_file_that_is_not_utf8_does_not_stop_the_library(self):
+        (self.general / "cp874.md").write_bytes("ตัดรอบ".encode("cp874"))
+        self.assertEqual(self.run_kb("find", "cutoff")[0], 0)
+
+    def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
+        self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,
+                                     env={"CLAUDECODE": "1"})[0], 1)
+        kb.REGISTRY.write_text(kb.REGISTRY.read_text("utf-8").rstrip("\n"), "utf-8")
+        code, _ = self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True)
         self.assertEqual(code, 0)
+        self.assertEqual(list(kb.shelves())[-1], "team-x")
+        self.assertIn("personal", kb.shelves())
         self.assertIn("team-x", kb.shelves())
         self.assertTrue((self.base / "team-x/.git").is_dir())
         self.assertIn("_inbox/", (self.base / "team-x/.gitignore").read_text("utf-8"))
-        self.assertEqual(self.run_kb("init", "team-x", str(self.base / "other"))[0], 1)
-        self.assertEqual(self.run_kb("init", "Bad Name", str(self.base / "bad"))[0], 64)
+        self.assertEqual(self.run_kb("init", "team-x", str(self.base / "other"), tty=True)[0], 1)
+        self.assertEqual(self.run_kb("init", "Bad Name", str(self.base / "bad"), tty=True)[0], 64)
 
 
 if __name__ == "__main__":

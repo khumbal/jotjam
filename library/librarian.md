@@ -11,8 +11,9 @@ These hold for the owner and for every agent that reads or proposes knowledge.
 - Every frontmatter key is optional and an unknown key is kept. The common ones: `title`, `aliases`, `tags`,
   `as_of`, `sources`, `superseded_by`.
 - Cite the source of a claim (a file and line, a ticket, an MR, a meeting with its date) in `sources` or in the text.
-- Knowledge grows by a dated section (`## 2026-11-23 · from …`). Nothing is rewritten or deleted; an outdated note
-  links to what replaced it with `superseded_by: [[new note]]`.
+- Knowledge grows by a dated section (`## 2026-11-23 · from …`); a note reads as of its newest one when that is
+  later than `as_of`. Nothing is rewritten or deleted; an outdated note links to what replaced it with
+  `superseded_by: "[[new note]]"` (quoted, as YAML needs; a link in frontmatter counts like one in the text).
 - A renamed note keeps its old name in `aliases`, so old links still resolve.
 - A link may name a note nobody has written yet. It marks one worth writing.
 

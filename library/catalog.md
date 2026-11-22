@@ -8,7 +8,7 @@ and these rules, never a shelf's notes.
 
 | shelf | holds | name |
 |---|---|---|
-| an organisation | what one organisation runs and the work done there | its **code**, never its name (`org-a`) |
+| an organisation | what one organisation runs and the work done there | its name or code, `a-z 0-9 -` (`acme`) |
 | `general` | what holds for any work: methods, tools, concepts | `general` |
 | `personal` | the owner's own projects: POCs, tools, side work | `personal` |
 | a subject | a body of knowledge big enough to share apart (a language, a domain) | its subject |

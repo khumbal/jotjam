@@ -417,6 +417,81 @@ class KbTest(unittest.TestCase):
         (self.general / "cp874.md").write_bytes("ตัดรอบ".encode("cp874"))
         self.assertEqual(self.run_kb("find", "cutoff")[0], 0)
 
+    # lint
+
+    def lint(self, *args):
+        code, out = self.run_kb("lint", *args)
+        return code, sorted(tuple(l.split("\t")[:2]) for l in out.splitlines())
+
+    def test_a_clean_library_lints_clean_and_an_unwritten_link_is_no_problem(self):
+        self.assertEqual(self.lint(), (0, []))  # [[DONE]] names a note nobody wrote: worth writing, not wrong
+
+    def test_lint_finds_what_would_mislead_a_reader(self):
+        note(self.work, "systems/billing/index.md",
+             "---\ntitle: billing\naliases: [orders api]\nas_of: 2026-13-01\nowner:\n  team: BE\n"
+             "no colon here\n---\n\nsee [[orders api]] and [[general:order cutoff]]\n\n## 2999-01-01 · from x\n")
+        note(self.general, "concepts/old.md",
+             '---\ntitle: old\nsuperseded_by: "[[newer cutoff]]"\n---\n\nDB_PASSWORD=hunter22 '
+             "\N{RIGHT-TO-LEFT OVERRIDE}x\n")
+        note(self.general, "open.md", "---\ntitle: open\n\nnever closed\n")
+        (self.personal / "cp874.md").write_bytes("ตัดรอบ".encode("cp874"))
+        code, found = self.lint()
+        self.assertEqual(code, 1)
+        self.assertEqual(found, sorted([
+            ("work:systems/billing/index.md:6", "frontmatter"),   # nested YAML
+            ("work:systems/billing/index.md:7", "frontmatter"),   # not key: value
+            ("work:systems/billing/index.md", "as_of"),           # 2026-13-01 is no date
+            ("work:systems/billing/index.md", "as_of"),           # a section from 2999
+            ("work:systems/billing/index.md", "link"),            # [[orders api]] now means two notes
+            ("work:systems/billing/index.md", "name"),            # orders api is an alias of orders-api
+            ("work:systems/orders/services/orders-api.md", "name"),
+            ("general:concepts/old.md", "superseded"),
+            ("general:concepts/old.md:6", "secret"),
+            ("general:concepts/old.md:6", "control"),
+            ("general:open.md:1", "frontmatter"),
+            ("personal:cp874.md", "encoding"),
+        ]))
+        _, out = self.run_kb("lint")
+        self.assertNotIn("hunter22", out)
+        self.assertNotIn("\N{RIGHT-TO-LEFT OVERRIDE}", out)
+        self.assertEqual({f[0] for f in self.lint("--in", "work:systems/billing")[1]},
+                         {"work:systems/billing/index.md", "work:systems/billing/index.md:6",
+                          "work:systems/billing/index.md:7"})
+        self.assertEqual(self.run_kb("lint", "--in", "ghost")[0], 64)
+        self.assertEqual(self.run_kb("lint", "stray")[0], 64)
+
+    def test_ordinary_prose_about_passwords_is_not_a_secret(self):
+        for line in ["password: Required", "รหัสผ่าน: ต้องเปลี่ยนทุก 90 วัน", "DB_PASSWORD=${DB_PASS}",
+                     "api_key: <redacted>", "secret: true", "https://example.com/a@b"]:
+            self.assertEqual(kb.secrets_in(line), [], line)
+        for line in ["password: hunter2", "client_secret: 9f8e7d6c5b", "postgres://app:s3cr3t@db/x",
+                     "AKIAABCDEFGHIJKLMNOP", "ghp_" + "a" * 36, "-----BEGIN OPENSSH PRIVATE KEY-----"]:
+            self.assertEqual(len(kb.secrets_in(line)), 1, line)
+
+    def test_a_secret_is_never_proposed_nor_accepted(self):
+        answer = ("```vault\nnote: work:index\n---\nlogin with password: hunter2\n```\n"
+                  "```vault\nnote: work:index\n---\nfine\n```\n")
+        code, out = self.run_kb("propose", "--source", "r", stdin=answer)
+        self.assertEqual((code, len(out.split())), (0, 1))
+        self.assertNotIn("hunter2", "".join(p.read_text("utf-8") for p in (self.work / "_inbox").glob("*.md")))
+        self.git(self.work, "init", "-q")
+        pid = self.proposal("work:index")
+        (self.work / "_inbox/20261123-010000-1.md").write_text(
+            "---\nnote: work:index\nsource: hand\n---\n\nAKIAABCDEFGHIJKLMNOP\n", "utf-8")
+        with unittest.mock.patch.object(kb, "by_user", return_value=True):
+            self.assertEqual(self.run_kb("accept", pid)[0], 1)
+        self.assertNotIn("AKIA", (self.work / "index.md").read_text("utf-8"))
+
+    def test_accept_warns_of_an_ambiguous_link_before_the_owner_says_yes(self):
+        self.git(self.work, "init", "-q")
+        pid = self.proposal("work:index")
+        (self.work / "_inbox/20261123-010000-1.md").write_text(
+            "---\nnote: work:index\nsource: r\n---\n\nsee [[orders api]]\n", "utf-8")
+        note(self.work, "systems/orders/index.md", "---\ntitle: orders\naliases: [orders api]\n---\n\nx\n")
+        with unittest.mock.patch.object(kb, "by_user", return_value=False):
+            _, out = self.run_kb("accept", pid)
+        self.assertIn("[[orders api]] means 2 notes", out)
+
     def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,
                                      env={"CLAUDECODE": "1"})[0], 1)

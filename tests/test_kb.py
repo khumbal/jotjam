@@ -714,7 +714,8 @@ class KbTest(unittest.TestCase):
         self.glossary()
         code, out = self.run_kb("dict", "PRICING")
         self.assertEqual(code, 0)
-        self.assertEqual(out.splitlines()[:2], ["price = pricing = ราคา", "  confirmed by: general:glossary.md"])
+        self.assertEqual(out.splitlines()[:2], ["price = pricing = ราคา",
+                                                "  [everywhere] ราคา = price = pricing\tgeneral:glossary.md"])
         _, out = self.run_kb("dict", "cutoff")
         self.assertIn("cutoff = order cutoff = ตัดรอบ", out)
         self.assertIn("general:concepts/order-cutoff.md\torder cutoff\tas_of -\tAfter 15:30", out)
@@ -840,9 +841,9 @@ class KbTest(unittest.TestCase):
         note(self.work, "inv.md", "---\ntitle: inv\n---\n\nEvery invoice is numbered.\n")
         _, out = self.run_kb("find", "SLA")
         self.assertIn("work:terms.md", self.refs(out))     # says only "service level agreement"
-        self.assertIn("sla ≈ service level agreement (abbr)", self.err)
+        self.assertIn("sla ≈ service level agreement [work] (abbr)", self.err)
         self.assertIn("work:inv.md", self.refs(self.run_kb("find", "ใบแจ้งหนี้")[1]))
-        self.assertIn("gl ≈ general ledger (abbr)", (self.run_kb("find", "GL"), self.err)[1])
+        self.assertIn("gl ≈ general ledger [work] (abbr)", (self.run_kb("find", "GL"), self.err)[1])
         # brackets hold many things: one note saying `ตัดรอบ (cutoff)` is not enough, two are
         note(self.work, "a.md", "---\ntitle: a\n---\n\nเรื่อง ตัดรอบ (cutoff) ของระบบ\n")
         note(self.work, "en.md", "---\ntitle: en\n---\n\nThe cutoff is 15:30.\n")
@@ -857,7 +858,7 @@ class KbTest(unittest.TestCase):
         note(self.work, "y.md", "---\ntitle: y\n---\n\nThe beta store, aka gamma store, closes.\n")
         note(self.work, "g.md", "---\ntitle: g\n---\n\nonly gamma store here\n")
         self.run_kb("find", "alpha store")
-        self.assertIn("beta store (aka)", self.err)
+        self.assertIn("beta store [work] (aka)", self.err)     # said on the work shelf: holds there
         self.assertNotIn("gamma", self.err)                  # alpha ≈ beta ≈ gamma does not make alpha ≈ gamma
         note(self.general, "glossary.md", "---\ntitle: glossary\ntags: [glossary]\n---\n\n"
              "- alpha store != beta store\n- cutoff != order cutoff\n")
@@ -939,7 +940,8 @@ class KbTest(unittest.TestCase):
         self.assertIn("(common)", self.err)
         _, out = self.run_kb("dict", "ล่ม", env=on)
         self.assertIn("outage", out.splitlines()[0])
-        self.assertIn("common lexicon:", out)
+        self.assertIn("[everywhere] outage = down", out)
+        self.assertIn("common lexicon", out)
         self.assertNotIn("work:i1.md", self.refs(self.run_kb("find", "ระบบล่ม")[1]))         # KB_LEXICON=off
 
     def test_a_shelf_overrides_and_extends_the_common_lexicon(self):
@@ -965,12 +967,76 @@ class KbTest(unittest.TestCase):
         groups, blocks = kb.glossary_entries(text)
         self.assertGreater(len(groups), 150)
         lines = {}
-        for k, g in enumerate(groups):
+        for k, (g, _) in enumerate(groups):
             for w in {kb.phrase(x) for x in g}:
                 self.assertTrue(len(w) >= 2 and kb.terms(w), w)
-                self.assertNotIn(w, lines, f"{w!r} is on two lines: {groups[lines.get(w, 0)][0]} / {g[0]}")
+                self.assertNotIn(w, lines, f"{w!r} is on two lines: {groups[lines.get(w, 0)][0][0]} / {g[0]}")
                 lines[w] = k
         self.assertEqual(kb.secrets_in(text), [])
+
+    # vocabularies of their own: an organisation's, a team's, a project's
+
+    def projects(self):
+        note(self.work, "projects/p1/glossary.md", "---\ntitle: p1 glossary\n---\n\n"
+             "- BOM = bill of materials : รายการวัตถุดิบที่ใช้ผลิตสินค้าหนึ่งชิ้น\n- ไลน์ = production line\n")
+        note(self.work, "projects/p2/glossary.md", "---\ntitle: p2 glossary\n---\n\n"
+             "- BOM = byte order mark : three bytes at the start of a UTF-8 file\n")
+        note(self.work, "projects/p1/chair.md", "---\ntitle: chair\n---\n\nThe bill of materials lists 12 parts.\n")
+        note(self.work, "projects/p2/csv.md", "---\ntitle: csv import\n---\n\nA byte order mark broke it.\n")
+        note(self.work, "other/table.md", "---\ntitle: table\n---\n\nIts bill of materials is short.\n")
+
+    def test_a_projects_words_hold_in_that_project_only(self):
+        self.projects()
+        _, out = self.run_kb("find", "BOM")
+        self.assertEqual(sorted(self.refs(out)), ["work:projects/p1/chair.md", "work:projects/p2/csv.md"])
+        self.assertIn("bill of materials [work:projects/p1]", self.err)
+        self.assertIn("byte order mark [work:projects/p2]", self.err)
+        _, out = self.run_kb("find", "--in", "work:projects/p1", "BOM")
+        self.assertEqual(self.refs(out), ["work:projects/p1/chair.md"])
+        self.assertNotIn("byte order mark", self.err)
+        # a shelf's glossary holds on all of it, the general shelf's everywhere; through both, the narrower wins
+        note(self.work, "glossary.md", "---\ntitle: work glossary\n---\n\n- สายผลิต = ไลน์\n")
+        note(self.personal, "line.md", "---\ntitle: line\n---\n\na production line at home\n")
+        _, out = self.run_kb("find", "สายผลิต")
+        self.assertNotIn("personal:line.md", self.refs(out))
+        self.assertIn("production line [work:projects/p1]", self.err)
+
+    def test_a_glossary_is_known_by_its_file_name_and_written_like_any_note(self):
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        note(self.work, "projects/p3/spec.md", "---\ntitle: spec\n---\n\nThe golden record is rebuilt nightly.\n")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "spec")
+        code, _ = self.run_kb("add", "work:projects/p3/glossary", "--source", "run 1", env={"CLAUDECODE": "1"},
+                              stdin="- GR = golden record : the one customer row all systems trust\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.refs(self.run_kb("find", "GR")[1]), ["work:projects/p3/spec.md"])
+
+    def test_kb_terms_and_kb_dict_show_each_vocabulary_where_it_holds(self):
+        self.projects()
+        note(self.general, "glossary.md", "---\ntitle: g\ntags: [glossary]\n---\n\n- SKU : stock keeping unit\n")
+        code, out = self.run_kb("terms", "--in", "work:projects/p1")
+        self.assertEqual(code, 0)
+        rows = [l.split("\t") for l in out.splitlines()]
+        self.assertIn(["everywhere", "sku : stock keeping unit", "general:glossary.md"], rows)
+        self.assertIn(["work:projects/p1", "bom = bill of materials : รายการวัตถุดิบที่ใช้ผลิตสินค้าหนึ่งชิ้น",
+                       "work:projects/p1/glossary.md"], rows)
+        self.assertNotIn("byte order mark", out)
+        self.assertIn("byte order mark", self.run_kb("terms")[1])
+        _, out = self.run_kb("dict", "bom")
+        self.assertEqual(out.splitlines()[0], "bom — 2 meanings, each where it holds")
+        self.assertIn("  [work:projects/p1] bom = bill of materials : รายการวัตถุดิบที่ใช้ผลิตสินค้าหนึ่งชิ้น\t"
+                      "work:projects/p1/glossary.md", out)
+        self.assertIn("  [work:projects/p2] bom = byte order mark : three bytes at the start of a UTF-8 file", out)
+
+    def test_context_gives_an_agent_the_definitions_of_the_questions_terms(self):
+        self.projects()
+        _, out = self.run_kb("context", "--in", "work:projects/p1", "BOM parts")
+        self.assertIn("Terms, as the library's glossaries define them", out)
+        self.assertIn("- bom [work:projects/p1]: รายการวัตถุดิบที่ใช้ผลิตสินค้าหนึ่งชิ้น "
+                      "(work:projects/p1/glossary.md)", out)
+        self.assertNotIn("byte order mark", out.partition("Map:")[0])
 
     def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,

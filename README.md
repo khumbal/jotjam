@@ -102,13 +102,21 @@ dictionary's words before it is searched (`เว็บค้าง` → `เว
 the common lexicon and overrides it: `เคส != ticket` keeps เคส away from the whole ticket line.
 `KB_LEXICON=off` leaves the lexicon out, `KB_LEXICON=<file>` uses another; a change to the file is picked up on
 the next run. Words every organisation would want belong in `library/lexicon.md` (by a pull request to this
-repo); an organisation's own words belong in its shelf's glossary.
+repo); an organisation's, a team's or a project's own words belong in a `glossary.md` of its own.
+
+Each vocabulary holds where it lives (`library/catalog.md`, Vocabularies): a project's `glossary.md` in that
+project's folder, a team's in the team's, the shelf's on the whole shelf, the general shelf's and the common
+lexicon everywhere. A search counts a word only for the notes where it holds, so BOM can be a bill of materials in
+one project and a byte order mark in the next without the two meeting; a word reached through two vocabularies
+holds where both do, and through two that are apart, nowhere. A glossary line may end with what its words mean,
+`- BOM = bill of materials : รายการวัตถุดิบ…`; `kb context` lists the definitions of the question's words (and
+where each holds) above the notes, and `kb terms --in <shelf:folder>` shows every word that holds there.
 The lexicon holds what any team says; only the shelves know what yours does (that ตัดรอบ is your cutoff, what
 you call your systems), so both feed the same dictionary.
 
 | tier | from | example | weight | reach |
 |---|---|---|---|---|
-| confirmed | a note's title with its `aliases`; a line `a = b = c` in a note tagged `glossary` | `ราคา = price = pricing` | 0.6 | groups sharing a word join |
+| confirmed | a note's title with its `aliases` (on its shelf); a line `a = b = c` of a `glossary.md` (in its folder) | `ราคา = price = pricing` | 0.6 | groups sharing a word join, where both hold |
 | common | `library/lexicon.md`, shipped with kb: about 200 meanings of everyday work in both languages — technical terms (`repo = repository = รีโป`), slang (`ล่ม = outage = down`, `ค้าง = hang = stuck`, `ขึ้นโปรด = deploy`), loanwords as people spell them (`อัพเดท = อัปเดต = update`) | `เว็บค้าง` finds `the service hung` | 0.5 | joins the shelf's groups by a shared word |
 | mined | what the notes themselves say: `ตัดรอบ (cutoff)` in two notes; `SLA (service level agreement)`, `X aka / หรือที่เรียกว่า Y`, `X ย่อมาจาก / stands for Y` in one; loanwords by PyThaiNLP's table (`ออร์เดอร์ → order`) | `gl ≈ general ledger` | 0.3–0.4 | one step: mined pairs never chain |
 | spelling | a word the library has in fewer than three notes, matched to one it has within an edit (two for a long word) | `อีเมล์ ≈ อีเมล`, `ออเดอร์ ≈ ออร์เดอร์ → order` | 0.5 | one step |
@@ -135,6 +143,7 @@ kb recent --days 7                         # the dated sections written lately, 
 kb dict ตัดรอบ                              # the library's dictionary: what means the same, and which notes say so
 kb dict --gaps                             # searches that found little: words the library lacks
 kb dict --eval                             # how far the mined pairs agree with the confirmed ones
+kb terms --in org-a:projects/p1            # the vocabulary that holds in a project: its own, its team's, the org's
 kb links "order cutoff"                    # links out and backlinks
 kb lint                                    # what would mislead a reader; --in org-a for one shelf (exit 1 if any)
 kb index [--rebuild]                       # check every file now / build the index again from nothing

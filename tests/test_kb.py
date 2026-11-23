@@ -6,6 +6,7 @@ import importlib.util
 import io
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -44,6 +45,7 @@ class KbTest(unittest.TestCase):
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CEILING_DIRECTORIES": str(self.base),
             "KB_CACHE": str(self.base / "cache"),
+            "KB_THAI": "off",  # Thai by pieces, as on a machine without PyThaiNLP; one test turns it on
         }
         kb.REGISTRY = self.base / "shelves"
         kb.shelves.cache_clear()
@@ -597,26 +599,48 @@ class KbTest(unittest.TestCase):
         self.assertIn("general:thai.md", self.refs(self.run_kb("find", "ตัดรอบ")[1]))
         self.assertNotIn("general:thai.md", self.refs(self.run_kb("find", "รอบเดือน")[1]))
 
-    def test_the_cache_is_used_when_files_are_old_and_never_trusted_over_a_changed_file(self):
-        old = 1_700_000_000
-        for root in (self.work, self.general, self.personal):
-            for p in root.rglob("*.md"):
-                os.utime(p, (old, old))
+    def test_the_index_reads_only_what_changed_and_never_trusts_itself_over_a_file(self):
         self.run_kb("find", "cutoff")
-        self.assertTrue(list((self.base / "cache").glob("general-*.json")))
+        self.assertTrue((self.base / "cache" / "index.sqlite").exists())
         with unittest.mock.patch.object(kb, "parse", wraps=kb.parse) as parsed:
             self.assertEqual(self.refs(self.run_kb("find", "cutoff")[1])[0], "general:concepts/order-cutoff.md")
-            self.assertEqual(parsed.call_count, 0)
-        note(self.general, "concepts/order-cutoff.md", "---\ntitle: order cutoff\n---\n\nnow 16:45\n")
-        _, out = self.run_kb("context", "order cutoff")
-        self.assertIn("now 16:45", out)
-        for f in (self.base / "cache").glob("*.json"):
-            f.write_text("{not json", "utf-8")
-        self.assertEqual(self.run_kb("find", "cutoff")[0], 0)
-        for f in (self.base / "cache").glob("*.json"):
+            self.assertEqual(parsed.call_count, 0)  # nothing changed: no note is read again
+            note(self.general, "concepts/order-cutoff.md", "---\ntitle: order cutoff\n---\n\nnow 16:45 pricing\n")
+            _, out = self.run_kb("find", "pricing")
+            self.assertEqual(self.refs(out), ["general:concepts/order-cutoff.md"])
+            self.assertEqual(parsed.call_count, 1)  # only the note that changed
+        (self.general / "concepts/order-cutoff.md").unlink()
+        self.assertNotIn("general:concepts/order-cutoff.md", self.run_kb("find", "cutoff")[1])
+        (self.base / "cache" / "index.sqlite").write_bytes(b"not a database" * 100)
+        for f in (self.base / "cache").glob("index.sqlite-*"):
+            f.unlink()
+        self.assertEqual(self.run_kb("find", "orders_api")[0], 0)
+        self.assertIn("could not be read", self.err)
+        for f in (self.base / "cache").glob("index.sqlite*"):
             f.unlink()
         self.run_kb("find", "cutoff", env={"KB_CACHE": "off"})
-        self.assertEqual(list((self.base / "cache").glob("*.json")), [])
+        self.assertEqual(list((self.base / "cache").glob("index.sqlite*")), [])
+
+    def test_a_git_shelf_is_followed_by_its_commits_and_its_status(self):
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        self.assertIn("work:index.md", self.refs(self.run_kb("find", "orders_api")[1]))
+        note(self.work, "late.md", "---\ntitle: late\n---\n\nzebracorn\n")   # untracked: git status
+        self.assertEqual(self.refs(self.run_kb("find", "zebracorn")[1]), ["work:late.md"])
+        self.git(self.work, "add", "late.md")
+        self.git(self.work, "commit", "-q", "-m", "late")                         # committed: git diff
+        note(self.work, "late.md", "---\ntitle: late\n---\n\nunicornzebra\n")
+        self.assertEqual(self.refs(self.run_kb("find", "unicornzebra")[1]), ["work:late.md"])
+        self.git(self.work, "checkout", "--", "late.md")                          # back as committed
+        self.assertEqual(self.refs(self.run_kb("find", "zebracorn")[1]), ["work:late.md"])
+        self.assertEqual(self.run_kb("find", "unicornzebra")[0], 2)
+        self.git(self.work, "rm", "-q", "late.md")
+        self.git(self.work, "commit", "-q", "-m", "gone")
+        self.assertEqual(self.run_kb("find", "zebracorn")[0], 2)
+        code, out = self.run_kb("index")
+        self.assertEqual(code, 0)
+        self.assertIn("notes on 3 shelves", out)
 
     def test_related_says_why_each_note_belongs(self):
         note(self.work, "cases/bug-12.md", "---\ntitle: bug 12\nsources: [orders-api CutoffService.java:88]\n---\n\n"
@@ -697,17 +721,106 @@ class KbTest(unittest.TestCase):
         self.assertIn("refund = คืนเงิน", out.splitlines())
         self.assertEqual(self.run_kb("dict", "example")[0], 2)  # inside a code fence
 
-    def test_word_forms_meet_and_a_cache_from_another_kb_is_not_used(self):
+    def test_word_forms_meet_and_an_index_from_another_kb_is_built_again(self):
         self.assertEqual({kb.stem(w) for w in ["price", "priced", "pricing", "prices"]}, {"pric"})
         self.assertEqual({kb.stem(w) for w in ["retry", "retries", "retried", "retrying"]}, {"retry"})
         old = 1_700_000_000
         for p in self.general.rglob("*.md"):
             os.utime(p, (old, old))
         self.run_kb("find", "cutoff")
-        with unittest.mock.patch.object(kb, "program", return_value="another"), \
+        with unittest.mock.patch.object(kb, "INDEX_VERSION", 999), \
                 unittest.mock.patch.object(kb, "parse", wraps=kb.parse) as parsed:
             self.run_kb("find", "cutoff")
             self.assertGreater(parsed.call_count, 0)
+            self.assertIn("from another kb", self.err)
+        self.run_kb("find", "cutoff")  # back to this kb's index
+        with unittest.mock.patch.object(kb.Analyzer, "version", 99), \
+                unittest.mock.patch.object(kb, "parse", wraps=kb.parse) as parsed:
+            self.assertEqual(self.refs(self.run_kb("find", "cutoff")[1])[0], "general:concepts/order-cutoff.md")
+            self.assertGreater(parsed.call_count, 0)
+            self.assertIn("has changed since the index was built", self.err)
+
+    # the index at scale, and its extension points
+
+    def test_notes_that_mention_the_same_ticket_are_related(self):
+        note(self.work, "cases/bug-12.md", "---\ntitle: bug 12\n---\n\nLate orders priced wrong: BUG-12.\n")
+        note(self.personal, "retro.md", "---\ntitle: retro\n---\n\nWe learned from BUG-12 and orders-api!34.\n")
+        _, out = self.run_kb("related", "bug 12")
+        self.assertIn("personal:retro.md", out)
+        self.assertIn("also mentions BUG-12", out)
+        self.assertEqual(kb.refs_in({}, "see PAY-1043, orders-api!34, MR-7 and !12\n```\nNOT-1\n```\n"),
+                         ["MR-7", "ORDERS-API!34", "PAY-1043"])
+
+    def test_a_second_retriever_is_fused_by_rank(self):
+        def newest(lib, query, where, lexicon, limit):
+            return [(1.0, n) for n in lib.all() if n.rel == "projects/side-tool.md"]
+        with unittest.mock.patch.object(kb, "RETRIEVERS", kb.RETRIEVERS + [("newest", newest)]):
+            _, out = self.run_kb("find", "orders_api")
+        # each list's first counts the same; the tie goes by shelf:path
+        self.assertEqual(self.refs(out)[:2], ["personal:projects/side-tool.md",
+                                              "work:systems/orders/services/orders-api.md"])
+
+    def test_a_big_shelf_checks_uncommitted_files_at_most_every_kb_fresh_seconds(self):
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        with unittest.mock.patch.object(kb, "BIG_SHELF", 1):
+            self.run_kb("find", "x", env={"KB_FRESH": "3600"})
+            note(self.work, "late.md", "---\ntitle: late\n---\n\nzebracorn\n")
+            self.assertEqual(self.run_kb("find", "zebracorn", env={"KB_FRESH": "3600"})[0], 2)  # not yet
+            self.assertEqual(self.run_kb("find", "zebracorn", env={"KB_FRESH": "0"})[0], 0)
+            note(self.work, "later.md", "---\ntitle: later\n---\n\nunicornzebra\n")
+            self.run_kb("index", env={"KB_FRESH": "3600"})                                     # or now
+            self.assertEqual(self.run_kb("find", "unicornzebra", env={"KB_FRESH": "3600"})[0], 0)
+
+    def test_a_shelf_taken_off_the_registry_leaves_the_index(self):
+        self.assertEqual(self.run_kb("find", "--in", "personal", "cutoff")[0], 0)
+        kb.REGISTRY.write_text(f"work = {self.work}\ngeneral = {self.general}\n", "utf-8")
+        kb.shelves.cache_clear()
+        self.assertNotIn("personal:", self.run_kb("find", "cutoff")[1])
+
+    def test_many_files_are_worked_out_in_several_processes_with_the_same_result(self):
+        for i in range(30):
+            note(self.general, f"bulk/n{i}.md", f"---\ntitle: bulk {i}\n---\n\nbulkword{i} [[order cutoff]]\n")
+        run = subprocess.run([sys.executable, str(BIN), "find", "bulkword7"], capture_output=True, text=True,
+                             env={**os.environ, **self.env, "KB_SHELVES": str(kb.REGISTRY), "KB_PARALLEL": "5"})
+        self.assertEqual(self.refs(run.stdout), ["general:bulk/n7.md"])
+        self.assertNotIn("one process", run.stderr)        # several processes did it
+        for f in (self.base / "cache").glob("index.sqlite*"):
+            f.unlink()
+        # in this process kb is not an importable module, so its work cannot be sent to other processes: it says so
+        # and does it all here, to the same result
+        self.assertEqual(self.refs(self.run_kb("find", "bulkword7", env={"KB_PARALLEL": "5"})[1]),
+                         ["general:bulk/n7.md"])
+        self.assertIn("indexing in one process", self.err)
+        _, out = self.run_kb("links", "order cutoff")
+        self.assertEqual(sum(1 for l in out.splitlines() if l.startswith("<- general:bulk/")), 30)
+
+    # Thai words (plan B: PyThaiNLP while indexing, never while searching)
+
+    @unittest.skipUnless(kb.thai_available.__call__ and __import__("importlib").util.find_spec("pythainlp"),
+                         "PyThaiNLP is not installed")
+    def test_thai_is_indexed_by_words_with_the_librarys_own_words_and_searched_without_pythainlp(self):
+        thai = {"KB_THAI": ""}
+        self.glossary()  # ตัดรอบ = cutoff: a library word PyThaiNLP's own dictionary lacks
+        note(self.work, "late.md", "---\ntitle: late orders\n---\n\nลูกค้าสั่งซื้อหลังตัดรอบแต่ได้ราคาวันเดิม\n")
+        code, out = self.run_kb("find", "ตัดรอบ", env=thai)
+        self.assertIn("work:late.md", self.refs(out))
+        db = __import__("sqlite3").connect(self.base / "cache" / "index.sqlite")
+        self.assertEqual(db.execute("select value from meta where key = 'analyzer'").fetchone()[0], "kb+pythainlp")
+        self.assertTrue(db.execute("select 1 from thai where word = 'ตัดรอบ'").fetchone())  # one word, not ตัด|รอบ
+        db.close()
+        lib = kb.Library.__new__(kb.Library)
+        with unittest.mock.patch.dict(os.environ, {**self.env, **thai}):
+            lib.__init__(sync=False)
+            self.assertEqual(lib.thai_query("ลูกค้าตัดรอบ"), ["ลูกค้า", "ตัดรอบ"])
+            lib.db.close()
+        # "ได้ราคา" is one word to PyThaiNLP; ราคา alone still finds it by its pieces
+        self.assertIn("work:late.md", self.refs(self.run_kb("find", "ราคาวันเดิม", env=thai)[1]))
+        with unittest.mock.patch.dict("sys.modules", {"pythainlp": None, "pythainlp.tokenize": None}):
+            self.assertIn("work:late.md", self.refs(self.run_kb("find", "ตัดรอบ", env=thai)[1]))
+        self.run_kb("find", "x")  # KB_THAI=off now: the index keeps its analyzer and says how to change it
+        self.assertIn("kb index --rebuild", self.err)
 
     def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,

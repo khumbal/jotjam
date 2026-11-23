@@ -43,20 +43,50 @@ Frontmatter lists may be inline (`[a, b]`) or one `- item` a line. The rest of t
 
 ## kb
 
-`bin/kb` uses only the Python 3.11+ standard library. The files are the only truth; `kb` keeps a disposable copy of
-each shelf's parsed notes in `~/.cache/kb` (`KB_CACHE=dir` moves it, `KB_CACHE=off` keeps none) and re-reads any file
-whose mtime, size or inode changed, or that changed less than two seconds before the copy was made. The copy holds
-the notes' text and stays on this machine, like the shelves without a remote. A search over a few thousand notes
-takes a fraction of a second.
+`bin/kb` uses only the Python 3.11+ standard library (SQLite with FTS5 comes with it). PyThaiNLP is optional.
 
-How it finds and weaves:
+### The index
+
+The files are the only truth. `kb` searches a SQLite index of them, `~/.cache/kb/index.sqlite` (`KB_CACHE=dir`
+moves it, `KB_CACHE=off` keeps it in memory for one run): full-text (FTS5) over names, tags, text and Thai words,
+and tables of names, links, sources, dated sections, dictionary groups and ticket ids. It holds the notes' terms and
+stays on this machine, like the shelves without a remote. Delete it any time; the next run builds it again.
+
+Every command brings it in step first, reading only what changed:
+
+- a shelf that is a git repo of its own: `git diff` from the commit the index last saw (so `kb add` and `accept`
+  show at once), and `git status` for what is not committed: on every call while a shelf has under 50,000 notes,
+  at most every `KB_FRESH` seconds (60) above that. `kb index` checks every file now. A big shelf's `git status`
+  is quicker with `git config core.untrackedCache true` (`kb init` sets it) and, on macOS and Windows,
+  `git config core.fsmonitor true`.
+- any other shelf: every file's mtime, size and inode.
+- a file whose text did not change (same hash) is not worked out again; one changed within two seconds of being
+  indexed is checked again (git's racy-clean rule). Many files at once (a first build) are worked out in several
+  processes (`KB_PARALLEL`, 2000 files). One `kb` updates the index at a time; another reads it as it is meanwhile.
+
+On a test shelf of 200,000 notes (4 cores): a first build in 90 s (107 s with PyThaiNLP), 540 MB of index; then
+`find`, `context`, `links`, `dict`, `recent` in 0.1–0.15 s and `related` in 0.15–0.2 s, start-up included. A word in
+over a fifth of the library is looked for in names and tags first, else its newest notes are taken, so even such a
+word answers in about 0.25 s.
+
+### Thai
+
+Without PyThaiNLP, Thai matches by three-letter pieces: `ตัดรอบ` finds `…หลังตัดรอบจะ…`. With it installed
+(`pip install pythainlp`; `KB_THAI=off` leaves it out), the index also keeps Thai words, cut by PyThaiNLP's `newmm`
+with the library's own Thai names, aliases and glossary words added to its dictionary, so `ตัดรอบ` is one word, not
+`ตัด|รอบ`. Only indexing uses PyThaiNLP. A search never imports it: it cuts the question by the words the index
+already holds, and still falls back to the pieces (`ราคา` finds `ได้ราคา`). The index remembers how it was built;
+after installing or removing PyThaiNLP, `kb index --rebuild` builds it the new way.
+
+### Ranking and weaving
 
 - `find` ranks by BM25: a name or alias hit first, then a tag, then the words, a rare word counting more than a
-  common one. English words meet across forms (retry / retries / retrying). Thai, written without spaces, matches
-  by three-letter pieces, so `ตัดรอบ` finds `…หลังตัดรอบจะ…`.
+  common one. It looks for every word first, then for any word when that finds too few, leaving out a word in
+  over 5% of the notes. English words meet across forms (retry / retries / retrying).
 - `related` and `context` read a graph of the library: links out and back, `superseded_by`, the sources two notes
-  both cite (a file without its `:line`), notes linked through the same note (`via`, weak through a moc or hub),
-  and similar text. `context` takes the best answers, pulls in the notes most tied to them, prints a map of the lot
+  both cite (a file without its `:line`), the ticket and MR ids two notes both mention (BUG-12, orders-api!34),
+  notes linked through the same note (`via`, weak through a moc or hub), and similar text. `context` takes the best
+  answers, pulls in the notes most tied to them, prints a map of the lot
   with the reason for each, then each note with its links to the others (`→ 2 ← 5`). A replaced note shows only the
   pointer to its successor.
 - The library is its own dictionary: a note's title with its `aliases` is one group of words that mean the same, and
@@ -74,6 +104,7 @@ kb recent --days 7                         # the dated sections written lately, 
 kb dict ตัดรอบ                              # the library's dictionary: cutoff = order cutoff = ตัดรอบ, and who says so
 kb links "order cutoff"                    # links out and backlinks
 kb lint                                    # what would mislead a reader; --in org-a for one shelf (exit 1 if any)
+kb index [--rebuild]                       # check every file now / build the index again from nothing
 echo "Retries 3 times (OrderRetry.java:42)" | kb add orders-api --source "claude run 0042"   # agents write so
 kb new org-a:systems/orders/services "orders api"     # a new note with the frontmatter skeleton
 some-agent-run | kb propose --source "run 20261123-0042"   # ```vault blocks → <shelf>/_inbox/ for review
@@ -92,8 +123,19 @@ dropped by `propose`.
 shelf that is a git repo of its own, put every byte back when the commit fails, and push only when their commit is the
 one commit ahead of the shelf's upstream.
 
+### Extension points
+
+For what comes later (embeddings, entities), the index has four seams, each in `bin/kb`:
+
+1. `ANALYZERS`: how text becomes terms, by name and version. An index from another one is rebuilt, never misread.
+2. `ENRICHERS`: what is drawn from a note beyond its words, kept by kind and version in the `derived` table.
+   `ref` (ticket and MR ids) is the first.
+3. The content hash: a note whose text did not change is not worked out again, however its file was touched.
+4. `RETRIEVERS`: each ranks on its own; with more than one, their lists are fused by rank (reciprocal rank
+   fusion), so a semantic retriever can be added beside the text one without retuning it.
+
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests
+python3 -m unittest discover -s tests      # the Thai-word test runs where PyThaiNLP is installed
 ```

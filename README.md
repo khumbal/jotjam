@@ -43,12 +43,29 @@ Frontmatter lists may be inline (`[a, b]`) or one `- item` a line. The rest of t
 
 ## kb
 
-`bin/kb` uses only the Python 3.11+ standard library. It keeps no index: it reads the files on every call.
+`bin/kb` uses only the Python 3.11+ standard library. The files are the only truth; `kb` keeps a disposable copy of
+each shelf's parsed notes in `~/.cache/kb` (`KB_CACHE=dir` moves it, `KB_CACHE=off` keeps none) and re-reads any file
+whose mtime, size or inode changed, or that changed less than two seconds before the copy was made. The copy holds
+the notes' text and stays on this machine, like the shelves without a remote. A search over a few thousand notes
+takes a fraction of a second.
+
+How it finds and weaves:
+
+- `find` ranks by BM25: a name or alias hit first, then a tag, then the words, a rare word counting more than a
+  common one. English words meet across forms (retry / retries / retrying). Thai, written without spaces, matches
+  by three-letter pieces, so `ตัดรอบ` finds `…หลังตัดรอบจะ…`.
+- `related` and `context` read a graph of the library: links out and back, `superseded_by`, the sources two notes
+  both cite (a file without its `:line`), notes linked through the same note (`via`, weak through a moc or hub),
+  and similar text. `context` takes the best answers, pulls in the notes most tied to them, prints a map of the lot
+  with the reason for each, then each note with its links to the others (`→ 2 ← 5`). A replaced note shows only the
+  pointer to its successor.
 
 ```bash
 kb find order cutoff                       # best notes first: shelf:path · title · as_of
 kb find --in org-a cutoff                  # one shelf only; --in org-a:systems/orders for one folder
-kb context --in org-a BUG-12               # the best notes + their links, as one block for an agent prompt
+kb context --in org-a BUG-12               # the best notes + the notes around them, mapped, for an agent prompt
+kb related "orders api"                    # the notes around one note, strongest first, and why
+kb recent --days 7                         # the dated sections written lately, newest first
 kb links "order cutoff"                    # links out and backlinks
 kb lint                                    # what would mislead a reader; --in org-a for one shelf (exit 1 if any)
 echo "Retries 3 times (OrderRetry.java:42)" | kb add orders-api --source "claude run 0042"   # agents write so

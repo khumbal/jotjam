@@ -43,6 +43,7 @@ class KbTest(unittest.TestCase):
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CEILING_DIRECTORIES": str(self.base),
+            "KB_CACHE": str(self.base / "cache"),
         }
         kb.REGISTRY = self.base / "shelves"
         kb.shelves.cache_clear()
@@ -581,6 +582,88 @@ class KbTest(unittest.TestCase):
         code, _ = self.run_kb("add", "work:index", "--source", "r", env=agent, stdin="see [[orders api]]\n")
         self.assertEqual(code, 0)
         self.assertIn("[[orders api]] means 2 notes", self.err)
+
+    # finding fast, weaving related notes
+
+    def refs(self, out):
+        return [l.split("\t")[0] for l in out.splitlines()]
+
+    def test_a_rare_word_outranks_a_common_one_and_word_forms_meet(self):
+        for i in range(6):
+            note(self.general, f"filler/f{i}.md", f"---\ntitle: filler {i}\n---\n\nthe order went through\n")
+        note(self.general, "retry.md", "---\ntitle: retry policy\n---\n\nAn order retries three times.\n")
+        self.assertEqual(self.refs(self.run_kb("find", "order", "retrying")[1])[0], "general:retry.md")
+        note(self.general, "thai.md", "---\ntitle: หมายเหตุ\n---\n\nคำสั่งซื้อที่เข้ามาหลังตัดรอบจะได้ราคาวันถัดไป\n")
+        self.assertIn("general:thai.md", self.refs(self.run_kb("find", "ตัดรอบ")[1]))
+        self.assertNotIn("general:thai.md", self.refs(self.run_kb("find", "รอบเดือน")[1]))
+
+    def test_the_cache_is_used_when_files_are_old_and_never_trusted_over_a_changed_file(self):
+        old = 1_700_000_000
+        for root in (self.work, self.general, self.personal):
+            for p in root.rglob("*.md"):
+                os.utime(p, (old, old))
+        self.run_kb("find", "cutoff")
+        self.assertTrue(list((self.base / "cache").glob("general-*.json")))
+        with unittest.mock.patch.object(kb, "parse", wraps=kb.parse) as parsed:
+            self.assertEqual(self.refs(self.run_kb("find", "cutoff")[1])[0], "general:concepts/order-cutoff.md")
+            self.assertEqual(parsed.call_count, 0)
+        note(self.general, "concepts/order-cutoff.md", "---\ntitle: order cutoff\n---\n\nnow 16:45\n")
+        _, out = self.run_kb("context", "order cutoff")
+        self.assertIn("now 16:45", out)
+        for f in (self.base / "cache").glob("*.json"):
+            f.write_text("{not json", "utf-8")
+        self.assertEqual(self.run_kb("find", "cutoff")[0], 0)
+        for f in (self.base / "cache").glob("*.json"):
+            f.unlink()
+        self.run_kb("find", "cutoff", env={"KB_CACHE": "off"})
+        self.assertEqual(list((self.base / "cache").glob("*.json")), [])
+
+    def test_related_says_why_each_note_belongs(self):
+        note(self.work, "cases/bug-12.md", "---\ntitle: bug 12\nsources: [orders-api CutoffService.java:88]\n---\n\n"
+             "Late orders priced wrong. See [[orders api]].\n")
+        note(self.work, "systems/orders/services/orders-api.md",
+             "---\ntitle: orders api\naliases: [orders_api]\nsources: [orders-api CutoffService.java:40]\n---\n\n"
+             "Applies [[general:order cutoff]].\n")
+        note(self.general, "concepts/old-cutoff.md",
+             '---\ntitle: old cutoff\nsuperseded_by: "[[order cutoff]]"\n---\n\nwas 16:00\n')
+        code, out = self.run_kb("related", "orders api")
+        self.assertEqual(code, 0)
+        why = {l.split("\t")[0]: l.split("\t")[3] for l in out.splitlines()}
+        self.assertIn("linked from it", why["general:concepts/order-cutoff.md"])
+        self.assertIn("links to it", why["work:cases/bug-12.md"])
+        self.assertIn("also cites orders-api cutoffservice.java", why["work:cases/bug-12.md"])
+        self.assertIn("via [[order cutoff]]", why["general:concepts/old-cutoff.md"])
+        _, out = self.run_kb("related", "old cutoff")
+        self.assertIn("replaces it", out.splitlines()[0])
+        self.assertEqual(self.run_kb("related", "index")[0], 2)
+
+    def test_context_maps_the_notes_it_weaves_and_points_past_a_replaced_one(self):
+        note(self.general, "concepts/old-cutoff.md",
+             '---\ntitle: old cutoff rule\nsuperseded_by: "[[order cutoff]]"\n---\n\nCutoff was 16:00.\n')
+        _, out = self.run_kb("context", "old cutoff rule")
+        head, _, notes = out.partition("\n\n### ")
+        self.assertIn("1. old cutoff rule — general:concepts/old-cutoff.md", head)
+        self.assertIn("REPLACED by general:concepts/order-cutoff.md", head)
+        self.assertIn("order cutoff — general:concepts/order-cutoff.md", head)
+        self.assertNotIn("16:00", out)
+        self.assertIn("Replaced by general:concepts/order-cutoff.md", notes)
+        _, out = self.run_kb("context", "orders_api")
+        self.assertRegex(out, r"### 1\. orders api — work:\S+ · as_of 2026-11-01 · → 2")
+
+    def test_recent_lists_what_was_learned_lately_newest_first(self):
+        today = kb.datetime.date.today()
+        day = lambda n: (today - kb.datetime.timedelta(days=n)).isoformat()
+        note(self.work, "a.md", f"---\ntitle: a\n---\n\nx\n\n## {day(1)} · from run 1\n\nfirst fact\n\n"
+                                f"## {day(30)} · from run 0\n\nold fact\n")
+        note(self.general, "b.md", f"---\ntitle: b\n---\n\n## {day(0)} · from run 2\n\n\nnewest fact\n")
+        code, out = self.run_kb("recent")
+        self.assertEqual(code, 0)
+        self.assertEqual([l.split("\t") for l in out.splitlines()],
+                         [[day(0), "general:b.md", "from run 2", "newest fact"],
+                          [day(1), "work:a.md", "from run 1", "first fact"]])
+        self.assertEqual(len(self.run_kb("recent", "--days", "40")[1].splitlines()), 3)
+        self.assertEqual(self.refs(self.run_kb("recent", "--in", "work")[1]), [day(1)])
+        self.assertEqual(self.run_kb("recent", "--days", "x")[0], 64)
 
     def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,

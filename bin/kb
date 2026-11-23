@@ -727,6 +727,7 @@ class Library:
             for table in ("note", "name", "link", "source", "section", "syn", "thai", "derived", "fts", "shelf",
                           "pair", "block"):
                 self.db.execute(f"delete from {table}")
+            self.db.execute("delete from meta where key = 'lexicon'")
             self.setting("analyzer_version", str(ANALYZERS[want].version))
             return self.setting("analyzer", want)
         if name != want:
@@ -760,6 +761,7 @@ class Library:
                 if registered.get(name) != root:
                     self.drop_shelf(name)
             self.analyzer = self.analyzer_name()
+            self.load_lexicon()
             # plan every shelf first: the word cutter's dictionary takes the library's words from every file about
             # to be indexed, on whichever shelf (a glossary on general cuts the Thai of a note on org-a)
             plans = [self.plan_shelf(name, root, force) for name, root in shelves().items()]
@@ -771,6 +773,29 @@ class Library:
         except BaseException:
             self.db.execute("rollback")
             raise
+
+    def load_lexicon(self):
+        """The common lexicon (library/lexicon.md, or KB_LEXICON) as groups and blocks of note 0, loaded again only
+        when the file changes."""
+        path = lexicon_path()
+        try:
+            text = path.read_text("utf-8") if path else ""
+        except OSError:
+            text = ""
+        stamp = hashlib.sha1(text.encode()).hexdigest()
+        if self.setting("lexicon") == stamp:
+            return
+        self.db.execute("delete from syn where id = 0")
+        self.db.execute("delete from block where id = 0")
+        groups, blocks = glossary_entries(text)
+        rows = []
+        for k, g in enumerate(groups):
+            ws = [w for w in dict.fromkeys(phrase(x) for x in g) if len(w) >= 2 and terms(w)]
+            rows += [(-(k + 1), w, terms(w)[0], 0) for w in ws]
+        self.db.executemany("insert into syn values (?, ?, ?, ?)", rows)
+        self.db.executemany("insert into block values (?, ?, 0)",
+                            [r for a, b in blocks for r in ((phrase(a), phrase(b)), (phrase(b), phrase(a)))])
+        self.setting("lexicon", stamp)
 
     def drop_shelf(self, name):
         for (i,) in self.db.execute("select id from note where shelf = ?", (name,)).fetchall():
@@ -1163,7 +1188,7 @@ def text_retriever(lib, query, where, lexicon, limit):
     the library's dictionary says means the same counts by its tier (0.6 confirmed, 0.3–0.5 mined or a spelling). A
     note tagged glossary is not an answer."""
     q = " ".join(query.lower().split())
-    qunits = units(q)
+    qunits = units(lexicon.split(q) if lexicon else q)
     qset = {t for u in qunits for t in u}
     qw = words(q)
     if not qset:
@@ -1230,6 +1255,14 @@ def parallel_from():
         return PARALLEL
 
 
+def lexicon_path():
+    """The common lexicon: KB_LEXICON names another file, `off` leaves it out; else library/lexicon.md beside kb."""
+    where = os.environ.get("KB_LEXICON") or ""
+    if where == "off":
+        return None
+    return Path(where).expanduser() if where else Path(__file__).resolve().parent.parent / "library" / "lexicon.md"
+
+
 def fresh_ns():
     try:
         return int(os.environ.get("KB_FRESH") or 60) * 1_000_000_000
@@ -1237,7 +1270,8 @@ def fresh_ns():
         return 60_000_000_000
 
 
-TIERS = {"same": 0.6, "spelling": 0.5, "abbr": 0.4, "stands": 0.4, "paren": 0.3, "aka": 0.3, "translit": 0.3}
+TIERS = {"same": 0.6, "common": 0.5, "spelling": 0.5, "abbr": 0.4, "stands": 0.4, "paren": 0.3, "aka": 0.3,
+         "translit": 0.3}
 STRONG = {"abbr", "stands", "aka", "translit"}   # one note (or PyThaiNLP's table) says it plainly enough
 # ("paren" needs two: brackets hold many things besides a translation)
 
@@ -1271,12 +1305,18 @@ class Lexicon:
     def __init__(self, lib):
         self.lib, self.db, self.memo = lib, lib.db, {}
 
-    def closure(self, start):
+    def closure(self, start, common=True, avoid=()):
+        """The words joined to these through confirmed groups (and the common lexicon's, unless `common` is off),
+        never through a group (a line) that holds a word in `avoid`."""
         seen, todo = set(start), list(start)
+        only = "" if common else " and id != 0"
         while todo and len(seen) < 200:
             w = todo.pop()
-            for (g,) in self.db.execute("select grp from syn where word = ?", (w,)).fetchall():
-                for (x,) in self.db.execute("select word from syn where grp = ?", (g,)):
+            for (g,) in self.db.execute(f"select grp from syn where word = ?{only}", (w,)).fetchall():
+                members = [x for (x,) in self.db.execute("select word from syn where grp = ?", (g,))]
+                if avoid and any(x in avoid for x in members):
+                    continue
+                for x in members:
                     if x not in seen:
                         seen.add(x)
                         todo.append(x)
@@ -1322,16 +1362,53 @@ class Lexicon:
         for t in WORD.findall(norm(text).lower()):
             for part in re.split(r"([\u0e00-\u0e7f]+)", t):
                 if THAI.search(part):
-                    out += self.lib.thai_query(part) or [part]
+                    out += self.lib.thai_query(part) or self.cut(part)
                 elif part.strip(".-"):
                     out += [stem(x) for x in LATIN.findall(part)]
         return out
 
+    def split(self, query):
+        """The question with each Thai run spaced into the dictionary's words (เว็บค้าง → เว็บ ค้าง), so each is
+        searched as a word of its own; a run it cannot cut stays whole."""
+        out = []
+        for w in norm(query).split():
+            out.append(re.sub(r"[\u0e00-\u0e7f]+", lambda m: " ".join(
+                self.lib.thai_query(m.group(0)) or self.cut(m.group(0))), w))
+        return " ".join(out)
+
+    def cut(self, run):
+        """A Thai run cut by the dictionary's own Thai words, longest first, three letters at least; what is left
+        between them stays whole (ระบบล่มตอนเช้า → ระบบ|ล่ม|ตอนเช้า when ระบบ and ล่ม are known)."""
+        if not hasattr(self, "thai_known"):
+            thai = ("\u0e00", "\u0e80")     # words that start with a Thai letter: a range of the word indexes
+            found = {w for (w,) in self.db.execute(
+                "select distinct word from syn where word >= ? and word < ?", thai)} | {w for (w,) in self.db.execute(
+                "select distinct a from pair where a >= ? and a < ?", thai)}
+            self.thai_known = {w for w in found if " " not in w}
+            self.thai_longest = max(map(len, self.thai_known), default=0)
+        out, rest, i = [], "", 0
+        while i < len(run):
+            for j in range(min(len(run), i + self.thai_longest), i + 2, -1):
+                if run[i:j] in self.thai_known:
+                    out += [rest] if rest else []
+                    out.append(run[i:j])
+                    rest, i = "", j
+                    break
+            else:
+                rest += run[i]
+                i += 1
+        return out + ([rest] if rest else [])
+
     def partners(self, w, qt=()):
-        """[(word, weight, kind)] that mean the same as w: its group, then its mined pairs, less what is blocked."""
-        stop = self.blocked(w) | {w}
+        """[(word, weight, kind)] that mean the same as w: its confirmed group, the common lexicon's, then its mined
+        pairs, less what is blocked."""
+        blocked = self.blocked(w)
+        stop = blocked | {w}
         inside = lambda x: bool(qt) and set(terms(x)) <= set(qt)
-        out = [(x, TIERS["same"], "same") for x in self.closure([w]) if x not in stop and not inside(x)]
+        mine = self.closure([w], common=False, avoid=blocked)
+        out = [(x, TIERS["same"], "same") for x in mine if x not in stop and not inside(x)]
+        out += [(x, TIERS["common"], "common") for x in self.closure([w], avoid=blocked)
+                if x not in mine and x not in stop and not inside(x) and not self.common(x)]
         have = {x for x, _, _ in out} | stop
         for x, kind, _ in self.mined(w):
             if x not in have and not inside(x) and not self.common(x):
@@ -1375,8 +1452,9 @@ class Lexicon:
             seen |= {x for x, _, _ in others}
             if others:
                 out.append((w, others))
-        # the nearest spellings the library does have
-        for token in dict.fromkeys(qw):
+        # the nearest spellings the library does have, of the words as typed (not their stems)
+        typed = [t for w in WORD.findall(norm(query).lower()) for t in (self.cut(w) if THAI.search(w) else [w])]
+        for token in dict.fromkeys(typed):
             # a word the library hardly has (fewer than three notes), known to the dictionary or not
             if len(token) < 4 or len(self.lib.lexical(units(token), None, limit=3)) >= 3:
                 continue
@@ -1403,7 +1481,8 @@ class Lexicon:
         return self.lib.ordered(self.lib.notes(i for (i,) in self.db.execute(
             "select distinct id from pair where a = ? and b = ?", (a, b))))
 
-    def groups(self):
+    def groups(self, common=False):
+        """Every group of the library's own (aliases, glossaries); with `common`, the lexicon's too."""
         parent = {}
 
         def find(x):
@@ -1413,7 +1492,7 @@ class Lexicon:
                 x = parent[x]
             return x
         last = {}
-        for g, w in self.db.execute("select grp, word from syn order by grp"):
+        for g, w in self.db.execute(f"select grp, word from syn{'' if common else ' where id != 0'} order by grp"):
             find(w)
             if g in last:
                 parent[find(w)] = find(last[g])
@@ -1724,9 +1803,9 @@ def cmd_dict(args):
         for g in groups:
             print(clean(" = ".join(g)))
         mined = lexicon.active_pairs()
-        if mined:
-            print(f"kb: {len(groups)} confirmed groups; {len(mined)} pairs mined from the notes "
-                  f"(`kb dict <word>` shows them)", file=sys.stderr)
+        common = lib.db.execute("select count(distinct grp) from syn where id = 0").fetchone()[0]
+        print(f"kb: {len(groups)} groups of the library's own; {len(mined)} pairs mined from the notes; {common} "
+              f"lines of the common lexicon (`kb dict <word>` shows any word)", file=sys.stderr)
         return 0 if groups or mined else 2
     w = lexicon.lookup(word)
     near = [] if w else lexicon.near(phrase(word))
@@ -1743,6 +1822,8 @@ def cmd_dict(args):
     said = lexicon.said(group)
     if said:
         print(clean(f"  confirmed by: {', '.join(n.ref for n in said)}"))
+    if any(lib.db.execute("select 1 from syn where word = ? and id = 0", (x,)).fetchone() for x in group):
+        print(clean(f"  common lexicon: {lexicon_path()}"))
     for x, kind, n in lexicon.mined(w):
         if x in group:
             continue

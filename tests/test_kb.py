@@ -46,6 +46,7 @@ class KbTest(unittest.TestCase):
             "GIT_CEILING_DIRECTORIES": str(self.base),
             "KB_CACHE": str(self.base / "cache"),
             "KB_THAI": "off",  # Thai by pieces, as on a machine without PyThaiNLP; one test turns it on
+            "KB_LEXICON": "off",  # the library's own words only; the common lexicon's tests turn it on
         }
         kb.REGISTRY = self.base / "shelves"
         kb.shelves.cache_clear()
@@ -918,6 +919,58 @@ class KbTest(unittest.TestCase):
         self.assertIn("ออร์เดอร์ (spelling)", self.err)
         _, out = self.run_kb("dict", "cutoff", env=thai)
         self.assertIn("≈ ตัดรอบ\tparen", out)              # ระบบ|จะ|ตัด|รอบ: ตัดรอบ, not รอบ
+
+    # the common lexicon: everyday Thai and English, technical words and slang
+
+    def slang(self):
+        note(self.work, "i1.md", "---\ntitle: production outage\n---\n\nThe orders service hung; we restarted it.\n")
+        note(self.work, "i2.md", "---\ntitle: เว็บล่มวันจันทร์\n---\n\nเช้าวันจันทร์ระบบล่ม ลูกค้าเข้าเว็บไม่ได้\n")
+        note(self.work, "up.md", "---\ntitle: อัปเดตแอป\n---\n\nการอัปเดตแอปต้องผ่าน UAT ก่อน\n")
+        note(self.work, "dep.md", "---\ntitle: how we deploy\n---\n\nEvery deployment to prod uses the pipeline.\n")
+        return {"KB_LEXICON": ""}
+
+    def test_the_common_lexicon_finds_thai_slang_and_english_terms_either_way(self):
+        on = self.slang()
+        self.assertIn("work:i1.md", self.refs(self.run_kb("find", "ระบบล่ม", env=on)[1]))  # ล่ม = outage
+        self.assertIn("work:i2.md", self.refs(self.run_kb("find", "outage", env=on)[1]))
+        self.assertIn("work:i1.md", self.refs(self.run_kb("find", "เว็บค้าง", env=on)[1]))  # ค้าง = hung
+        self.assertIn("work:up.md", self.refs(self.run_kb("find", "อัพเดท", env=on)[1]))  # a loanword spelt anew
+        self.assertIn("work:dep.md", self.refs(self.run_kb("find", "ขึ้นโปรด", env=on)[1]))
+        self.assertIn("(common)", self.err)
+        _, out = self.run_kb("dict", "ล่ม", env=on)
+        self.assertIn("outage", out.splitlines()[0])
+        self.assertIn("common lexicon:", out)
+        self.assertNotIn("work:i1.md", self.refs(self.run_kb("find", "ระบบล่ม")[1]))         # KB_LEXICON=off
+
+    def test_a_shelf_overrides_and_extends_the_common_lexicon(self):
+        on = self.slang()
+        note(self.work, "t.md", "---\ntitle: t\n---\n\nOpen a ticket for it.\n")
+        note(self.general, "glossary.md", "---\ntitle: g\ntags: [glossary]\n---\n\n- เคส != ticket\n"
+             "- ล่ม = งานล่ม\n")
+        self.run_kb("find", "เคส", env=on)
+        self.assertNotIn("ticket", self.err)
+        self.assertNotIn("ทิกเก็ต", self.err)                 # the whole line of ticket is kept away
+        self.run_kb("find", "งานล่ม", env=on)                   # the shelf's word joins the lexicon's group
+        self.assertIn("งานล่ม ≈ ", self.err)
+        self.assertIn("outage (common)", self.err)
+        mine = self.base / "my-lexicon.md"
+        mine.write_text("- zebracorn = unicornzebra\n", "utf-8")
+        note(self.work, "z.md", "---\ntitle: z\n---\n\nunicornzebra here\n")
+        self.assertEqual(self.refs(self.run_kb("find", "zebracorn", env={"KB_LEXICON": str(mine)})[1]), ["work:z.md"])
+        mine.write_text("- zebracorn = horse\n", "utf-8")    # a changed file is loaded again
+        self.assertEqual(self.run_kb("find", "zebracorn", env={"KB_LEXICON": str(mine)})[0], 2)
+
+    def test_the_shipped_lexicon_keeps_each_word_to_one_line(self):
+        text = (BIN.parent.parent / "library" / "lexicon.md").read_text("utf-8")
+        groups, blocks = kb.glossary_entries(text)
+        self.assertGreater(len(groups), 150)
+        lines = {}
+        for k, g in enumerate(groups):
+            for w in {kb.phrase(x) for x in g}:
+                self.assertTrue(len(w) >= 2 and kb.terms(w), w)
+                self.assertNotIn(w, lines, f"{w!r} is on two lines: {groups[lines.get(w, 0)][0]} / {g[0]}")
+                lines[w] = k
+        self.assertEqual(kb.secrets_in(text), [])
 
     def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,

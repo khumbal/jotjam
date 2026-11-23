@@ -9,6 +9,7 @@ of knowledge has its own home and its own access. **This repo holds no notes and
 | `bin/kb` | the librarian: find, cite and grow notes across the shelves |
 | `library/catalog.md` | how the library is arranged: the shelves, the folders inside one, the kinds of note |
 | `library/librarian.md` | the rules for keeping it: shelving, writing, who writes |
+| `library/lexicon.md` | the common lexicon: everyday Thai and English work words, technical terms and slang, one meaning a line |
 | `templates/` | note skeletons per kind (Obsidian's Templates plugin can point here) |
 | `shelves.example` | the shape of the shelf registry |
 
@@ -94,12 +95,21 @@ after installing or removing PyThaiNLP, `kb index --rebuild` builds it the new w
 
 ### The dictionary
 
-It grows from the notes, with no one to approve it; every pair can be traced to what says it (`kb dict <word>`).
-No general word list is used: none knows that ตัดรอบ is a cutoff, or what a team calls its systems.
+A question finds a note however either was worded: Thai or English, the technical word or the one people say. The
+dictionary starts from a common lexicon of everyday work words and grows from the notes, with no one to approve
+it; every pair can be traced to what says it (`kb dict <word>`). A Thai run in the question is cut into the
+dictionary's words before it is searched (`เว็บค้าง` → `เว็บ ค้าง`), PyThaiNLP or not. A shelf's glossary adds to
+the common lexicon and overrides it: `เคส != ticket` keeps เคส away from the whole ticket line.
+`KB_LEXICON=off` leaves the lexicon out, `KB_LEXICON=<file>` uses another; a change to the file is picked up on
+the next run. Words every organisation would want belong in `library/lexicon.md` (by a pull request to this
+repo); an organisation's own words belong in its shelf's glossary.
+The lexicon holds what any team says; only the shelves know what yours does (that ตัดรอบ is your cutoff, what
+you call your systems), so both feed the same dictionary.
 
 | tier | from | example | weight | reach |
 |---|---|---|---|---|
 | confirmed | a note's title with its `aliases`; a line `a = b = c` in a note tagged `glossary` | `ราคา = price = pricing` | 0.6 | groups sharing a word join |
+| common | `library/lexicon.md`, shipped with kb: about 200 meanings of everyday work in both languages — technical terms (`repo = repository = รีโป`), slang (`ล่ม = outage = down`, `ค้าง = hang = stuck`, `ขึ้นโปรด = deploy`), loanwords as people spell them (`อัพเดท = อัปเดต = update`) | `เว็บค้าง` finds `the service hung` | 0.5 | joins the shelf's groups by a shared word |
 | mined | what the notes themselves say: `ตัดรอบ (cutoff)` in two notes; `SLA (service level agreement)`, `X aka / หรือที่เรียกว่า Y`, `X ย่อมาจาก / stands for Y` in one; loanwords by PyThaiNLP's table (`ออร์เดอร์ → order`) | `gl ≈ general ledger` | 0.3–0.4 | one step: mined pairs never chain |
 | spelling | a word the library has in fewer than three notes, matched to one it has within an edit (two for a long word) | `อีเมล์ ≈ อีเมล`, `ออเดอร์ ≈ ออร์เดอร์ → order` | 0.5 | one step |
 

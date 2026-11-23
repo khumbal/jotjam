@@ -89,11 +89,32 @@ after installing or removing PyThaiNLP, `kb index --rebuild` builds it the new w
   answers, pulls in the notes most tied to them, prints a map of the lot
   with the reason for each, then each note with its links to the others (`→ 2 ← 5`). A replaced note shows only the
   pointer to its successor.
-- The library is its own dictionary: a note's title with its `aliases` is one group of words that mean the same, and
-  so is each line `ราคา = price = pricing` in a note tagged `glossary` (each shelf starts with one). `find` and
-  `context` search the other words of a group too, at 0.6 of the word asked, and say what they added. The glossary
-  note itself is not an answer. No outside word list is used: a general dictionary does not know that ตัดรอบ is a
-  cutoff, or what a team calls its systems.
+- The library is its own dictionary (below): `find` and `context` also search the words it says mean the same as
+  the ones asked, and say what they added.
+
+### The dictionary
+
+It grows from the notes, with no one to approve it; every pair can be traced to what says it (`kb dict <word>`).
+No general word list is used: none knows that ตัดรอบ is a cutoff, or what a team calls its systems.
+
+| tier | from | example | weight | reach |
+|---|---|---|---|---|
+| confirmed | a note's title with its `aliases`; a line `a = b = c` in a note tagged `glossary` | `ราคา = price = pricing` | 0.6 | groups sharing a word join |
+| mined | what the notes themselves say: `ตัดรอบ (cutoff)` in two notes; `SLA (service level agreement)`, `X aka / หรือที่เรียกว่า Y`, `X ย่อมาจาก / stands for Y` in one; loanwords by PyThaiNLP's table (`ออร์เดอร์ → order`) | `gl ≈ general ledger` | 0.3–0.4 | one step: mined pairs never chain |
+| spelling | a word the library has in fewer than three notes, matched to one it has within an edit (two for a long word) | `อีเมล์ ≈ อีเมล`, `ออเดอร์ ≈ ออร์เดอร์ → order` | 0.5 | one step |
+
+- Thai is read one way however it was typed: no zero-width marks, `ํา` as `ำ`, `เเ` as `แ`, a tone mark after the
+  vowel above. A dictionary word matches only a whole word of the question (`รอบ` never inside `ตัดรอบ`).
+- A word in over 5% of the notes is never added to a search. A line `a != b` in a glossary stops a pair, whatever
+  else says so; `kb lint` reports a block that a confirmed group contradicts, and a group grown past 12 words.
+- A search that found fewer than three notes is noted beside the index (`gaps.tsv`: the question only, on this
+  machine). `kb dict --gaps` lists them, most asked first, with what they find now and near spellings: words
+  worth a glossary line. `kb dict --eval` measures the mined pairs against the confirmed groups (how many agree,
+  which clash, how many confirmed Thai–English and abbreviation pairs the notes also state) and how many past gaps
+  are answered now.
+- Without PyThaiNLP a Thai word next to brackets is taken only as a run of ten letters or fewer, and there is no
+  loanword table; with it, the word cutter finds the word (a three-letter one joined to the word before unless
+  that is a stop word: `ระบบ|จะ|ตัด|รอบ (cutoff)` → `ตัดรอบ`).
 
 ```bash
 kb find order cutoff                       # best notes first: shelf:path · title · as_of
@@ -101,7 +122,9 @@ kb find --in org-a cutoff                  # one shelf only; --in org-a:systems/
 kb context --in org-a BUG-12               # the best notes + the notes around them, mapped, for an agent prompt
 kb related "orders api"                    # the notes around one note, strongest first, and why
 kb recent --days 7                         # the dated sections written lately, newest first
-kb dict ตัดรอบ                              # the library's dictionary: cutoff = order cutoff = ตัดรอบ, and who says so
+kb dict ตัดรอบ                              # the library's dictionary: what means the same, and which notes say so
+kb dict --gaps                             # searches that found little: words the library lacks
+kb dict --eval                             # how far the mined pairs agree with the confirmed ones
 kb links "order cutoff"                    # links out and backlinks
 kb lint                                    # what would mislead a reader; --in org-a for one shelf (exit 1 if any)
 kb index [--rebuild]                       # check every file now / build the index again from nothing

@@ -26,6 +26,10 @@
   - `--source` says who and which run, and the text cites where each claim comes from.
   - `kb add` refuses text that looks like it holds a secret (a key, a token, `password: …`).
   - Two words for one thing (a Thai and an English term, a system's nickname): add a line to the shelf's
-    glossary, `kb add <shelf>:glossary --source … <<< "- ตัดรอบ = cutoff"`, so later searches find both.
+    glossary, `kb add <shelf>:glossary --source … <<< "- ตัดรอบ = cutoff"`, so later searches find both. Write a
+    term's other language beside it the first time (`ตัดรอบ (cutoff)`, `SLA (service level agreement)`).
+  - When a search found little and you found the answer another way, add the words that would have found it to
+    the glossary. `kb dict --gaps` lists what searches lacked; `kb dict <word>` shows a word's pairs and where they
+    come from. A pair that is wrong: `kb add <shelf>:glossary <<< "- a != b"`.
 - Shelve by `library/catalog.md` and follow `library/librarian.md`: the narrowest shelf and folder, no secrets or
   customer data. Organisations and systems go by their real names.

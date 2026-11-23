@@ -52,4 +52,4 @@ A note says its kind in `tags`. The set is open: a new kind is a new tag.
 | `concept` | explains a term | `templates/note.md` |
 | `runbook` | lists the steps to do something | `templates/note.md` |
 | `work-kind` | says what a kind of work is and how to handle it | `templates/note.md` |
-| `glossary` | lists words that mean the same, `a = b = c` one meaning a line | `templates/glossary.md` |
+| `glossary` | lists words that mean the same, `a = b = c` one meaning a line; `a != b` keeps two apart | `templates/glossary.md` |

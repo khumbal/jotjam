@@ -4,7 +4,8 @@ These hold for the owner and for every agent that reads or writes knowledge.
 
 ## Shelving
 - One note, one subject. Put it on the narrowest shelf and folder that fit (`library/catalog.md`).
-- A note never names a company: an organisation is its code. No secrets, passwords, tokens or customer data.
+- Name organisations and systems by their real names. No secrets, passwords, tokens or customer data:
+  `kb add` and `kb accept` refuse text that looks like it holds a secret, `kb propose` drops it, `kb lint` finds it.
 - Link rather than copy. A note that needs another shelf's note links to it with `[[shelf:note]]`.
 
 ## Writing
@@ -16,6 +17,10 @@ These hold for the owner and for every agent that reads or writes knowledge.
   what replaces it; the owner may also set `superseded_by: "[[new note]]"` (quoted, as YAML needs; a link in
   frontmatter counts like one in the text).
 - A renamed note keeps its old name in `aliases`, so old links still resolve.
+- Two words for one thing are told to the library once: as `aliases` of the note that defines it, or as a line
+  `ตัดรอบ = cutoff` in the shelf's glossary (a note tagged `glossary`; agents append lines with `kb add`). Both
+  feed `kb dict`, and `kb find` / `kb context` search every word of a group. Keep a group to one meaning: a word
+  that joins two groups merges them.
 - A link may name a note nobody has written yet. It marks one worth writing.
 
 ## Who writes
@@ -30,3 +35,7 @@ These hold for the owner and for every agent that reads or writes knowledge.
 - A new shelf starts with `kb init <name> <path>`. Its remote is the owner's choice per shelf: an organisation's
   shelf lives where that organisation allows its data to live, or nowhere but this machine.
 - `_inbox/` holds proposals and is never committed.
+- `kb lint` before a push: it lists what would mislead a reader or an agent — frontmatter `kb` cannot read, a
+  link that means more than one note, a `superseded_by` that names no note, a title or alias two notes share,
+  a date that is no date or lies ahead, a secret, invisible characters, a file that is not UTF-8. A link to a note
+  nobody wrote yet is not a problem.

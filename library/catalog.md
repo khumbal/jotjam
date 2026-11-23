@@ -8,7 +8,7 @@ and these rules, never a shelf's notes.
 
 | shelf | holds | name |
 |---|---|---|
-| an organisation | what one organisation runs and the work done there | its **code**, never its name (`org-a`) |
+| an organisation | what one organisation runs and the work done there | its name or code, `a-z 0-9 -` (`acme`) |
 | `general` | what holds for any work: methods, tools, concepts | `general` |
 | `personal` | the owner's own projects: POCs, tools, side work | `personal` |
 | a subject | a body of knowledge big enough to share apart (a language, a domain) | its subject |
@@ -20,6 +20,7 @@ organisation's shelf, as a new project.
 
 ```
 index.md                 the map of this shelf (a moc)
+glossary.md              this shelf's words that mean the same (`kb init` starts it)
 systems/<system>/        a system, whichever team owns it
   index.md               what it is, who owns it, its repos
   services/<service>.md  one note per microservice: its job, its APIs, who it calls [[…]]
@@ -51,3 +52,4 @@ A note says its kind in `tags`. The set is open: a new kind is a new tag.
 | `concept` | explains a term | `templates/note.md` |
 | `runbook` | lists the steps to do something | `templates/note.md` |
 | `work-kind` | says what a kind of work is and how to handle it | `templates/note.md` |
+| `glossary` | lists words that mean the same, `a = b = c` one meaning a line | `templates/glossary.md` |

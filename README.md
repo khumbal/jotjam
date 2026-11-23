@@ -59,6 +59,11 @@ How it finds and weaves:
   and similar text. `context` takes the best answers, pulls in the notes most tied to them, prints a map of the lot
   with the reason for each, then each note with its links to the others (`→ 2 ← 5`). A replaced note shows only the
   pointer to its successor.
+- The library is its own dictionary: a note's title with its `aliases` is one group of words that mean the same, and
+  so is each line `ราคา = price = pricing` in a note tagged `glossary` (each shelf starts with one). `find` and
+  `context` search the other words of a group too, at 0.6 of the word asked, and say what they added. The glossary
+  note itself is not an answer. No outside word list is used: a general dictionary does not know that ตัดรอบ is a
+  cutoff, or what a team calls its systems.
 
 ```bash
 kb find order cutoff                       # best notes first: shelf:path · title · as_of
@@ -66,6 +71,7 @@ kb find --in org-a cutoff                  # one shelf only; --in org-a:systems/
 kb context --in org-a BUG-12               # the best notes + the notes around them, mapped, for an agent prompt
 kb related "orders api"                    # the notes around one note, strongest first, and why
 kb recent --days 7                         # the dated sections written lately, newest first
+kb dict ตัดรอบ                              # the library's dictionary: cutoff = order cutoff = ตัดรอบ, and who says so
 kb links "order cutoff"                    # links out and backlinks
 kb lint                                    # what would mislead a reader; --in org-a for one shelf (exit 1 if any)
 echo "Retries 3 times (OrderRetry.java:42)" | kb add orders-api --source "claude run 0042"   # agents write so

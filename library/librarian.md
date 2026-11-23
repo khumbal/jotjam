@@ -17,6 +17,10 @@ These hold for the owner and for every agent that reads or writes knowledge.
   what replaces it; the owner may also set `superseded_by: "[[new note]]"` (quoted, as YAML needs; a link in
   frontmatter counts like one in the text).
 - A renamed note keeps its old name in `aliases`, so old links still resolve.
+- Two words for one thing are told to the library once: as `aliases` of the note that defines it, or as a line
+  `ตัดรอบ = cutoff` in the shelf's glossary (a note tagged `glossary`; agents append lines with `kb add`). Both
+  feed `kb dict`, and `kb find` / `kb context` search every word of a group. Keep a group to one meaning: a word
+  that joins two groups merges them.
 - A link may name a note nobody has written yet. It marks one worth writing.
 
 ## Who writes

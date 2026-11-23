@@ -665,6 +665,50 @@ class KbTest(unittest.TestCase):
         self.assertEqual(self.refs(self.run_kb("recent", "--in", "work")[1]), [day(1)])
         self.assertEqual(self.run_kb("recent", "--days", "x")[0], 64)
 
+    # the library's dictionary
+
+    def glossary(self):
+        note(self.general, "glossary.md", "---\ntitle: general glossary\ntags: [glossary]\n---\n\n"
+             "```\n- example = ignored\n```\n\n- ราคา = price = pricing\n- คืนเงิน = refund\n- ตัดรอบ = cutoff\n")
+
+    def test_a_word_finds_notes_written_with_a_word_that_means_the_same(self):
+        self.glossary()
+        note(self.work, "refund.md", "---\ntitle: refund flow\n---\n\nA refund goes back to the card.\n")
+        _, out = self.run_kb("find", "คืนเงิน")
+        self.assertEqual(self.refs(out), ["work:refund.md"])  # the glossary itself is not an answer
+        self.assertIn("คืนเงิน = refund", self.err)
+        _, out = self.run_kb("find", "ตัดรอบ")  # = cutoff, an alias of order cutoff: one group
+        self.assertEqual(self.refs(out)[0], "general:concepts/order-cutoff.md")
+        self.assertIn("personal:projects/side-tool.md", self.refs(out))  # "reads the cutoff too"
+        _, out = self.run_kb("context", "ราคา")
+        self.assertIn("Also searched, from the library's dictionary: ราคา = price = pricing", out)
+        self.assertIn("general:concepts/order-cutoff.md", out)  # "takes the next day's price"
+        self.assertEqual(self.refs(self.run_kb("find", "glossary")[1]), ["general:glossary.md"])
+
+    def test_dict_shows_a_words_group_where_it_is_said_and_what_defines_it(self):
+        self.glossary()
+        code, out = self.run_kb("dict", "PRICING")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[:2], ["price = pricing = ราคา", "  said by: general:glossary.md"])
+        _, out = self.run_kb("dict", "cutoff")
+        self.assertIn("cutoff = order cutoff = ตัดรอบ", out)
+        self.assertIn("general:concepts/order-cutoff.md\torder cutoff\tas_of -\tAfter 15:30", out)
+        _, out = self.run_kb("dict")
+        self.assertIn("refund = คืนเงิน", out.splitlines())
+        self.assertEqual(self.run_kb("dict", "example")[0], 2)  # inside a code fence
+
+    def test_word_forms_meet_and_a_cache_from_another_kb_is_not_used(self):
+        self.assertEqual({kb.stem(w) for w in ["price", "priced", "pricing", "prices"]}, {"pric"})
+        self.assertEqual({kb.stem(w) for w in ["retry", "retries", "retried", "retrying"]}, {"retry"})
+        old = 1_700_000_000
+        for p in self.general.rglob("*.md"):
+            os.utime(p, (old, old))
+        self.run_kb("find", "cutoff")
+        with unittest.mock.patch.object(kb, "program", return_value="another"), \
+                unittest.mock.patch.object(kb, "parse", wraps=kb.parse) as parsed:
+            self.run_kb("find", "cutoff")
+            self.assertGreater(parsed.call_count, 0)
+
     def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,
                                      env={"CLAUDECODE": "1"})[0], 1)
@@ -675,6 +719,7 @@ class KbTest(unittest.TestCase):
         self.assertIn("personal", kb.shelves())
         self.assertIn("team-x", kb.shelves())
         self.assertTrue((self.base / "team-x/.git").is_dir())
+        self.assertIn("tags: [glossary]", (self.base / "team-x/glossary.md").read_text("utf-8"))
         self.assertIn("_inbox/", (self.base / "team-x/.gitignore").read_text("utf-8"))
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "other"), tty=True)[0], 1)
         self.assertEqual(self.run_kb("init", "Bad Name", str(self.base / "bad"), tty=True)[0], 64)

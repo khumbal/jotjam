@@ -222,6 +222,35 @@ For Claude Code, in the project (or user) settings:
 {"mcpServers": {"kb": {"command": "kb", "args": ["mcp"]}}}
 ```
 
+#### Recall
+
+`kb context` answers a question an agent thought to ask. `kb recall` brings a note to mind when the work merely
+mentions its subject, the way a name reminds a person of what they know about it:
+
+- It acts only on what a prompt *names*: an identifier (`customerDocId`, `ORDER_SUBMITTED`, `TX120R`,
+  `E-BADMAKERID`), a ticket or MR (`BUG-740`, `!784`), a code file (`src/OrderPolicy.java` names
+  `OrderPolicy.java`), a note's alias or a glossary word. Thai typed against a word (`ตามBUG-740`) does not hide it.
+  Each word must be held by a few notes only (at most a fiftieth of the library, 3 to 25). An all-capitals acronym
+  counts only when a note is named by it (`TRANSREF`, not `HTML`), and a map's names (a shelf, a project) name a
+  place, not a thing. A pasted log has at most 40 of its words looked up, counting only words some
+  note holds (its timestamps, trace and request ids, which no note holds, are not looked up).
+- A prompt that names nothing (`commit + push`, `ok`, `ทำต่อ`) recalls nothing. It costs no tokens.
+- What it recalls is the notes that hold the most of those words as whole words, at most 3, in about 800 tokens.
+  The context is asked about the named words, not the prompt, so a long prompt does not crowd out the notes.
+
+As a Claude Code hook, in a project's `.claude/settings.local.json`:
+
+```json
+{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "kb recall --hook", "timeout": 10}]}]}}
+```
+
+The hook reminds each session of a note once, keeping a record in the index's folder for 7 days. It never fails a
+prompt: on an error or a wrong option it says nothing on stdout (why, on stderr). Two prompts of one session
+answered at the same moment may both remind of a note.
+
+Measured on 934 real prompts from three projects: 46 recalled something, and 44 of those were the note the prompt
+was about. Prompts about a subject without naming one (`consent ทำงานยังไง`) stay with `kb context`.
+
 ### Extension points
 
 For what comes later (embeddings, entities), the index has four seams, each in `bin/kb`:

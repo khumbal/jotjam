@@ -276,11 +276,111 @@ class KbTest(unittest.TestCase):
         _, out = self.run_kb("related", "orders")
         self.assertNotIn("work:index.md", out)                        # maps and glossaries are not neighbours
 
+    # recall: a note comes to mind when a prompt names its subject, and nothing does when the prompt names nothing
+
+    def recall_shelf(self):
+        note(self.work, "cases/doc-id.md", "---\ntitle: card order misses its doc id\naliases: [BUG-740]\n---\n\n"
+             "TX120R left customerDocId empty; the host said E-BADMAKERID. Fixed in !784. Built as HTML.\n")
+        note(self.work, "cases/transref.md", "---\ntitle: TRANSREF on every leg\n---\n\nSend it on buy and sell.\n")
+        note(self.work, "projects/px12/index.md", "---\ntitle: project px12\naliases: [PX12]\ntags: [moc]\n---\n\n"
+             "- [[card order misses its doc id]]\n")
+        note(self.work, "cases/px12-scope.md", "---\ntitle: scope\n---\n\nPX12 covers card orders.\n")
+        for k in range(5):
+            note(self.work, f"cases/common-{k}.md", f"---\ntitle: common {k}\n---\n\nEvery one says ZZ_EVERYWHERE.\n")
+
+    def test_identifiers_are_the_words_a_program_or_a_tracker_writes(self):
+        self.assertEqual(kb.identifiers("creditCard.transactionDate A4 Q5 E-BADMAKERID !784 FL-51 OrderPolicy.java "
+                                        "tx120r HTML ok ตัดรอบ ORDER_SUBMITTED."),
+                         ["creditCard", "transactionDate", "E-BADMAKERID", "!784", "FL-51", "OrderPolicy.java",
+                          "tx120r", "HTML", "ORDER_SUBMITTED"])
+
+    def test_recall_brings_up_the_note_a_prompt_names_and_nothing_for_a_prompt_that_names_nothing(self):
+        self.recall_shelf()
+        doc = "work:cases/doc-id.md"
+        for prompt in ("นอกจาก customerDocId มี field อื่นไหม", "why E-BADMAKERID again", "fix ตาม !784",
+                       "BUG-740 ยังไม่ปิด"):
+            code, out = self.run_kb("recall", prompt)
+            self.assertEqual(code, 0, prompt)
+            self.assertIn(f"1. card order misses its doc id — {doc}", out, prompt)
+        self.assertIn("TRANSREF on every leg — work:cases/transref.md", self.run_kb("recall", "ECHANNEL TRANSREF")[1])
+        for prompt in ("commit + push + Draft MR", "ok", "ทำ HTML ให้หน่อย",   # an acronym no note is named by
+                       "!7840", "ปรับ PX12 ด้วย",                             # a map's name names a place
+                       "ZZ_EVERYWHERE อีกแล้ว"):                              # a word most notes hold
+            self.assertEqual(self.run_kb("recall", prompt), (2, ""), prompt)
+        self.assertEqual(self.run_kb("recall")[0], 64)
+
+    def test_recall_reads_what_thai_typing_and_long_prompts_name_and_keeps_to_its_budget(self):
+        json = __import__("json")
+        self.recall_shelf()
+        note(self.work, "glossary.md", "---\ntitle: glossary\ntags: [glossary]\n---\n\n- เลขที่ใบอนุญาต = licence no\n")
+        note(self.work, "cases/licence.md", "---\ntitle: licence on the form\n---\n\nแบบฟอร์มต้องมีเลขที่ใบอนุญาตของผู้แนะนำ\n")
+        note(self.work, "src-file.md", "---\ntitle: policy class\n---\n\nSee OrderPolicy.java for the rule.\n")
+        doc = "1. card order misses its doc id — work:cases/doc-id.md"
+        for prompt in ("ดูcustomerDocIdหน่อย", "ตามBUG-740", "!784ครับ", "E-BADMAKERIDอีกแล้ว",
+                       "ก" * 2_500 + " customerDocId",                  # named past where the prompt is searched
+                       "".join(f"10:00:{k:02d}.{k}23Z INFO u{k}x{k} ok\n" for k in range(60)) + "ERROR customerDocId",
+                       "".join(f"trace {k:08x}-8b52-4c1d-a{k:03d}-{k:012x} req-{k}a-x9\n" for k in range(60))
+                       + "ERROR customerDocId"):
+            self.assertIn(doc, self.run_kb("recall", prompt)[1], prompt[-20:])
+        self.assertIn("licence on the form — work:cases/licence.md", self.run_kb("recall", "ใส่เลขที่ใบอนุญาตด้วย")[1])
+        self.assertIn("policy class — work:src-file.md",
+                      self.run_kb("recall", "แก้ src/main/java/OrderPolicy.java")[1])
+        _, out = self.run_kb("recall", "BUG-740 ยังไม่ปิด")
+        self.assertIn("names: BUG-740\n", out.replace("bug-740", "BUG-740"))   # one word, however it was found
+        long = "นอกจาก customerDocId " + "ข้อความยาวมาก " * 400 + " ".join(f"ZQ{k}X_{k}" for k in range(300))
+        _, out = self.run_kb("recall", "--json", "--budget", "400", long)
+        data = json.loads(out)
+        self.assertEqual(data["named"], ["customerDocId"])
+        self.assertEqual(data["question"], "customerDocId")                  # the named words, not the prompt
+        self.assertTrue(data["notes"][0]["sections"])
+        self.assertLessEqual(kb.tokens_of(self.run_kb("recall", "--budget", "400", long)[1]), 520)
+        self.assertEqual(self.run_kb("recall", "--in", "general", "customerDocId")[0], 2)
+        for k in range(3):     # held by exactly as many notes as a word may be: still a name
+            note(self.general, f"cap/{k}.md", f"---\ntitle: cap {k}\n---\n\nZZ_CAPPED here.\n")
+        self.assertEqual(self.run_kb("recall", "ZZ_CAPPED")[0], 0)
+
+    def test_the_recall_hook_reminds_once_a_session_and_never_fails_the_prompt(self):
+        json = __import__("json")
+        self.recall_shelf()
+
+        def hook(session, prompt, raw=None):
+            code, out = self.run_kb("recall", "--hook", stdin=raw if raw is not None else json.dumps(
+                {"session_id": session, "prompt": prompt, "hook_event_name": "UserPromptSubmit"}))
+            self.assertEqual(code, 0)
+            return json.loads(out)["hookSpecificOutput"] if out else None
+
+        said = hook("s-1", "customerDocId ยังว่าง")
+        self.assertEqual(said["hookEventName"], "UserPromptSubmit")
+        self.assertIn("because the prompt names customerDocId", said["additionalContext"])
+        self.assertIn('<note n="1" ref="work:cases/doc-id.md"', said["additionalContext"])
+        self.assertIsNone(hook("s-1", "E-BADMAKERID อีกแล้ว"))       # already in mind this session
+        self.assertIsNotNone(hook("s-2", "E-BADMAKERID อีกแล้ว"))
+        self.assertIsNone(hook("s-1", "commit + push"))
+        self.assertIsNone(hook("s-1", "", raw="not json"))
+        self.assertIn("kb recall: JSONDecodeError", self.err)
+        self.assertIsNone(hook("s-1", "", raw=""))
+        for wrong in (["--hook", "text too"], ["--hook", "--in", "nowhere"], ["--hook", "--budget", "x"]):
+            self.assertEqual(self.run_kb("recall", *wrong, stdin="{}"), (0, ""), wrong)   # set up wrong: still quiet
+        self.assertIn("usage: kb recall", self.err)
+
+    def test_the_recall_record_keeps_a_week_and_counts_the_notes_it_named(self):
+        json = __import__("json")
+        self.recall_shelf()
+        folder = self.base / "cache" / "recall"
+        folder.mkdir(parents=True)
+        stale, part = folder / "old.json", folder / "old.123.part"
+        for f in (stale, part):
+            f.write_text("[]", "utf-8")
+            os.utime(f, (0, 0))
+        self.run_kb("recall", "--hook", stdin=json.dumps({"session_id": "a/../b", "prompt": "customerDocId"}))
+        self.assertFalse(stale.exists() or part.exists())
+        self.assertEqual(json.loads((folder / "a____b.json").read_text("utf-8")), ["work:cases/doc-id.md"])
+
     # the library as tools for an agent (MCP over stdio)
 
     def mcp(self, *messages, env=None):
         json = __import__("json")
-        run = subprocess.run([sys.executable, str(BIN), "mcp"], capture_output=True, text=True, timeout=60,
+        run = subprocess.run([sys.executable, str(BIN), "mcp"], check=False, capture_output=True, text=True, timeout=60,
                              input="".join(m if isinstance(m, str) else json.dumps(m) + "\n" for m in messages),
                              env={**os.environ, **self.env, "KB_SHELVES": str(kb.REGISTRY), **(env or {})})
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -1188,7 +1288,7 @@ class KbTest(unittest.TestCase):
 
     def test_the_shipped_lexicon_keeps_each_word_to_one_line(self):
         text = (BIN.parent.parent / "library" / "lexicon.md").read_text("utf-8")
-        groups, blocks = kb.glossary_entries(text)
+        groups, _ = kb.glossary_entries(text)
         self.assertGreater(len(groups), 150)
         lines = {}
         for k, (g, _) in enumerate(groups):

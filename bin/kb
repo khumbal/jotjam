@@ -29,7 +29,10 @@ finds, cites and grows the shelves registered in ~/.config/kb/shelves (or $KB_SH
     kb lint [--in SHELF[:PATH]]     what would mislead a reader: unreadable frontmatter, ambiguous links, dead
                                     superseded_by, clashing names, bad or future dates, secrets, hidden characters
     kb add <note> --source S        stdin as a dated section of the note (or a new note at a free shelf:path),
-                                    committed in its shelf — how an agent writes
+                                    committed in its shelf — how an agent writes; a new note's text may open with
+                                    a frontmatter block of title, aliases, tags, sources
+    kb add <shelf[:folder]> --from DIR --source S   every .md under DIR as that note under shelf[:folder], all
+                                    checked before any is written, in one commit
     kb new <shelf:folder> <title>   a new note with the frontmatter skeleton (the owner, in a terminal)
     kb propose --source S           store the ```vault blocks read on stdin as proposals in <shelf>/_inbox/
     kb inbox                        the proposals waiting, as shelf:id
@@ -141,7 +144,9 @@ def split_ref(ref):
 
 def unquote(value):
     value = value.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        return re.sub(r'\\(["\\])', r"\1", value[1:-1])
+    if len(value) >= 2 and value[0] == value[-1] == "'":
         return value[1:-1]
     return value
 
@@ -904,9 +909,11 @@ class Library:
         """(name, root, files to index, files gone, head, when checked, dirty files, the shelf's row)."""
         row = self.db.execute("select head, checked, dirty, notes from shelf where name = ?", (name,)).fetchone()
         now = time.time_ns()
-        top = git(root, "rev-parse", "--show-toplevel")
-        own = top.returncode == 0 and Path(top.stdout.strip()).resolve() == root.resolve()
-        head = git(root, "rev-parse", "-q", "--verify", "HEAD").stdout.strip() if own else ""
+        # one call for both: the top line, then HEAD's sha (nothing on a repo with no commit yet)
+        top = git(root, "rev-parse", "--show-toplevel", "--verify", "-q", "HEAD")
+        lines = top.stdout.splitlines()
+        own = top.returncode == 0 and bool(lines) and Path(lines[0]).resolve() == root.resolve()
+        head = lines[1].strip() if own and len(lines) == 2 else ""
         known = {r: (m, s, i, h, x) for r, m, s, i, h, x in self.db.execute(
             "select rel, mtime, size, ino, hash, indexed from note where shelf = ?", (name,))} if (
             force or row is None or not own) else None
@@ -2841,55 +2848,89 @@ def own_repo(shelf):
     return f"{shelf} ({root}) is not a git repo of its own: run `git init` there first"
 
 
-def record(shelf, note, path, source, body):
-    """Append one dated section (or start the note with it) and commit that file alone in its shelf. On any
-    failure every byte goes back and only what this call created is removed; returns the error, else None."""
+HEADER_KEYS = ("title", "aliases", "tags", "sources")
+
+
+def split_header(body):
+    """(the keys of a frontmatter block that opens the text, or None; the text after it)."""
+    end = FENCE_END.search(body, 4) if body.startswith("---\n") else None
+    if not end or any(line.strip() and not re.match(r"^(?:[A-Za-z_][\w-]*:|\s*-\s)", line)
+                      for line in body[4:end.start()].splitlines()):
+        return None, body
+    meta, rest = parse(body)
+    return meta, rest.strip()
+
+
+def header_of(meta, path):
+    """A new note's frontmatter from the keys an agent gave (title, aliases, tags, sources), one line a value."""
+    def one(v):
+        v = " ".join(clean(str(v)).split())
+        if v and (v[0] in "[]{}&*!|>'\"%@`#,?:-" or ": " in v or " #" in v or v.endswith(":")):
+            return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        return v
+    today = datetime.date.today().isoformat()
+    lines = [f"title: {one((meta or {}).get('title') or '') or path.stem}"]
+    for key in ("aliases", "tags", "as_of", "sources"):
+        if key == "as_of":
+            lines.append(f"as_of: {today}")
+            continue
+        items = [one(v) for v in as_list((meta or {}).get(key)) if one(v)]
+        lines.append(f"{key}: []" if not items else f"{key}:\n" + "\n".join(f"- {i}" for i in items))
+    return "---\n" + "\n".join(lines) + "\n---\n"
+
+
+def record(shelf, items, source, subject):
+    """Append one dated section to each (note, path, text, header) — or start the note with its header and the
+    section — and commit those files, and only them, in one commit of their shelf. On any failure every byte goes
+    back and only what this call created is removed; returns the error, else None."""
     root = shelves()[shelf]
-    rel = path.relative_to(root).as_posix()
+    rels = [path.relative_to(root).as_posix() for _, path, _, _ in items]
     where = git(root, "rev-parse", "--path-format=absolute", "--git-path", "kb.lock")
     if where.returncode != 0:
         return (where.stderr or where.stdout).strip()
     try:
         with open(where.stdout.strip(), "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            pending = git(root, "status", "--porcelain", "--", rel)
-            if pending.returncode != 0 or pending.stdout.strip():
-                return f"{rel} has changes not committed yet: commit or drop them first, so this commit is only its own"
-            return write_section(root, rel, shelf, note, path, source, body)
+            pending = git(root, "status", "--porcelain", "-z", "--no-renames", "--", *rels)
+            if pending.returncode != 0 or pending.stdout.strip("\0"):
+                first = pending.stdout.split("\0")[0][3:] if pending.stdout.strip("\0") else rels[0]
+                return f"{first} has changes not committed yet: commit or drop them first, so this commit is only its own"
+            return write_sections(root, shelf, rels, items, source, subject)
     except OSError as e:
         return str(e)
 
 
-def write_section(root, rel, shelf, note, path, source, body):
-    today = datetime.date.today().isoformat()
-    section = f"\n## {today} · from {source}\n\n{body}\n"
-    before = path.read_bytes() if note else None
-    made = [d for d in [path.parent, *path.parent.parents] if d.is_relative_to(root) and not d.exists()]
-    scope = rel.split("/")[0] if "/" in rel else shelf
-    created = False
+def write_sections(root, shelf, rels, items, source, subject):
+    section = f"\n## {datetime.date.today().isoformat()} · from {source}\n\n"
+    before = {path: path.read_bytes() for note, path, _, _ in items if note}
+    made = sorted({d for _, path, _, _ in items for d in [path.parent, *path.parent.parents]
+                   if d.is_relative_to(root) and not d.exists()}, key=lambda d: -len(d.parts))
+    created = []
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a" if note else "x", encoding="utf-8", newline="") as f:
-            created = not note
-            if not note:
-                f.write(f"---\ntitle: {path.stem}\naliases: []\ntags: []\nas_of: {today}\nsources: []\n---\n")
-            f.write(section)
-        done = git(root, "add", "--", rel)
+        for note, path, body, header in items:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a" if note else "x", encoding="utf-8", newline="") as f:
+                if not note:
+                    created.append(path)
+                    f.write(header)
+                f.write(f"{section}{body}\n")
+        done = git(root, "add", "--", *rels)
         if done.returncode == 0:
-            done = git(root, "commit", "-m", f"docs({scope}): {path.stem} from {source}", "--", rel)
+            tops = {r.split("/")[0] if "/" in r else shelf for r in rels}
+            scope = tops.pop() if len(tops) == 1 else shelf
+            done = git(root, "commit", "-m", f"docs({scope}): {subject} from {source}", "--", *rels)
         error = None if done.returncode == 0 else (done.stderr or done.stdout).strip()
     except OSError as e:
         error = str(e)
     if error is not None:
-        if note:
-            path.write_bytes(before)
-        elif created:
+        for path, data in before.items():
+            path.write_bytes(data)
+        for path in created:
             path.unlink(missing_ok=True)
-        if not note:
-            for d in made:
-                if d.exists() and not any(d.iterdir()):
-                    d.rmdir()
-        git(root, "reset", "-q", "--", rel)
+        for d in made:
+            if d.exists() and not any(d.iterdir()):
+                d.rmdir()
+        git(root, "reset", "-q", "--", *rels)
     return error
 
 
@@ -2920,28 +2961,73 @@ def screened(body, shelf, what):
     return None
 
 
-def cmd_add(args):
-    """An agent's (or the owner's) knowledge, straight onto its shelf: stdin becomes one dated section of the note,
-    or a new note at a free shelf:path. Append only: nothing already written is changed."""
-    i = args.index("--source") if "--source" in args else -1
-    source = " ".join(clean(args[i + 1]).split()) if 0 <= i < len(args) - 1 else ""
-    name = " ".join(args[:i] + args[i + 2:] if i >= 0 else args).strip()
-    if not source or not name:
-        return fail("usage: kb add <note | shelf:path> --source <run / peer / date>   (the text on stdin)")
-    body = unforged(clean(sys.stdin.read()).replace(DEFUSED, "[[").strip())
+def add_item(name, text, what):
+    """(shelf, (note, path, text, header), 0) for one `kb add`, or (None, why it cannot be written, exit code)."""
+    meta, text = split_header(clean(text).replace(DEFUSED, "[["))
+    body = unforged(text.strip())
     if not body:
-        return fail("kb add: no text on stdin")
+        return None, f"kb add: no text {'on stdin' if what == 'the text' else 'in ' + what}", 64
     target = target_of(name)
     if not target:
-        return fail(f"{name} names no single note, nor a free shelf:path: name one by shelf:path")
+        return None, f"{name} names no single note, nor a free shelf:path: name one by shelf:path", 64
     shelf, note, path = target
-    why = own_repo(shelf) or screened(body, shelf, "the text")
-    if why:
-        return fail(why, 1)
-    error = record(shelf, note, path, source, body)
+    if meta is not None and note:
+        return None, f"{what}: a frontmatter block starts a new note only; {note.ref}'s header is the owner's", 64
+    if meta and set(meta) - set(HEADER_KEYS):
+        return None, f"{what}: a new note's header takes {', '.join(HEADER_KEYS)} only, not " \
+                     f"{', '.join(sorted(set(meta) - set(HEADER_KEYS)))}", 64
+    why = own_repo(shelf) or screened(body + "\n" + "\n".join(str(v) for v in (meta or {}).values()), shelf, what)
+    return (None, why, 1) if why else (shelf, (note, path, body, None if note else header_of(meta, path)), 0)
+
+
+def cmd_add(args):
+    """An agent's (or the owner's) knowledge, straight onto its shelf: stdin becomes one dated section of the note,
+    or a new note at a free shelf:path, which may open with its own frontmatter (title, aliases, tags, sources).
+    `--from DIR` does the same for every .md under DIR, at the same path under shelf[:folder], in one commit.
+    Append only: nothing already written is changed."""
+    def flag(key):
+        i = args.index(key) if key in args else -1
+        return (args[i + 1] if 0 <= i < len(args) - 1 else ""), ({i, i + 1} if i >= 0 else set())
+    source, s_at = flag("--source")
+    folder, f_at = flag("--from")
+    source = " ".join(clean(source).split())
+    name = " ".join(a for k, a in enumerate(args) if k not in s_at | f_at).strip()
+    if not source or not name or ("--from" in args and not folder):
+        return fail("usage: kb add <note | shelf:path> --source <run / peer / date>   (the text on stdin)\n"
+                    "       kb add <shelf[:folder]> --from <dir> --source <run>   (every .md under dir, one commit)")
+    if not folder:
+        shelf, item, code = add_item(name, sys.stdin.read(), "the text")
+        if shelf is None:
+            return fail(item, code)
+        items = [item]
+    else:
+        base, files = Path(folder), sorted(Path(folder).rglob("*.md"))
+        files = [f for f in files if not any(p[:1] in "._" for p in f.relative_to(base).parts)
+                 and not f.is_symlink() and f.is_file()]
+        if not files:
+            return fail(f"no .md files under {folder}")
+        prefix = name if name.endswith(":") else name.rstrip("/") + ("/" if ":" in name else ":")
+        items, shelf = [], None
+        for f in files:
+            rel = f.relative_to(base).with_suffix("").as_posix()
+            try:
+                text = f.read_text("utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                return fail(f"nothing written — {f}: {e.__class__.__name__}")
+            got, item, code = add_item(prefix + rel, text, f.as_posix())
+            if got is None:
+                return fail(f"nothing written — {item}", code)
+            shelf = got
+            items.append(item)
+        if len({path for _, path, _, _ in items}) != len(items):
+            return fail("nothing written — two files name the same note", 1)
+    subject = items[0][1].stem if len(items) == 1 else f"{len(items)} notes"
+    error = record(shelf, items, source, subject)
     if error is not None:
         return fail(f"not committed, nothing changed — {error}", 1)
-    print(f"committed {shelf}:{path.relative_to(shelves()[shelf]).as_posix()}")
+    root = shelves()[shelf]
+    for _, p, _, _ in items:
+        print(f"committed {shelf}:{p.relative_to(root).as_posix()}")
     push_if_alone(shelf)
     return 0
 
@@ -2964,7 +3050,7 @@ def cmd_accept(args):
     print(f"{shelf}:{p.stem} -> {shelf}:{rel}{'' if note else ' (new note)'} · from {source}\n\n{body}\n")
     if not by_user():
         return 1
-    error = record(shelf, note, path, source, body)
+    error = record(shelf, [(note, path, body, None if note else header_of(None, path))], source, path.stem)
     if error is not None:
         return fail(f"not committed, nothing changed — {error}", 1)
     p.unlink()

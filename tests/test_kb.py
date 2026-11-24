@@ -110,6 +110,7 @@ class KbTest(unittest.TestCase):
     def git(self, root, *a):
         return subprocess.run(
             ["git", "-C", str(root), *a],
+            check=False,
             capture_output=True,
             text=True,
             env={**os.environ, **self.env},
@@ -548,6 +549,78 @@ class KbTest(unittest.TestCase):
         self.assertEqual(self.run_kb("add", "general:concepts/x", "--source", "r", env=agent, stdin="x")[0], 1)
         self.assertFalse((self.general / "concepts/x.md").exists())
 
+    def test_a_new_note_takes_its_header_from_the_text_and_an_old_one_never(self):
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        agent = {"CLAUDECODE": "1"}
+        code, _ = self.run_kb("add", "work:glossary", "--source", "r", env=agent,
+                              stdin="---\ntitle: work words\naliases: [ศัพท์งาน]\ntags: [glossary]\n---\n"
+                                    "- ตัดรอบ = cutoff\n")
+        self.assertEqual(code, 0)
+        meta, body = kb.parse((self.work / "glossary.md").read_text("utf-8"))
+        self.assertEqual((meta["title"], meta["aliases"], meta["tags"]), ("work words", ["ศัพท์งาน"], ["glossary"]))
+        self.assertNotIn("title:", body)
+        self.assertEqual(kb.frontmatter_problems((self.work / "glossary.md").read_text("utf-8")), [])
+        self.assertIn("[work] ตัดรอบ = cutoff\twork:glossary.md", self.run_kb("dict", "cutoff")[1])
+        self.assertEqual(self.run_kb("add", "work:plain", "--source", "r", env=agent, stdin="---\nnot a header\n---\nx")[0], 0)
+        meta, body = kb.parse((self.work / "plain.md").read_text("utf-8"))
+        self.assertEqual(meta["title"], "plain")
+        self.assertIn("---\nnot a header\n---\nx", body)
+        hostile = {"title": 'a: b #c', "aliases": ["#P32-BUY-33", 'say "hi" \\ there', "[x]"], "tags": ["case"]}
+        self.assertEqual({k: v for k, v in kb.parse(kb.header_of(hostile, Path("n.md")))[0].items() if k in hostile},
+                         hostile)
+        self.assertEqual(self.run_kb("add", "work:s", "--source", "r", env=agent,
+                                     stdin="---\naliases: [password: hunter2hunter2]\n---\nx")[0], 1)
+        self.assertFalse((self.work / "s.md").exists())
+        api = self.work / "systems/orders/services/orders-api.md"
+        before = api.read_text("utf-8")
+        for name, header in [("orders_api", "---\ntitle: taken\n---\nx"), ("work:n", "---\nowner: me\n---\nx")]:
+            self.assertEqual(self.run_kb("add", name, "--source", "r", env=agent, stdin=header)[0], 64)
+        self.assertEqual(api.read_text("utf-8"), before)
+        self.assertFalse((self.work / "n.md").exists())
+
+    def test_add_from_a_folder_writes_every_note_in_one_commit_or_none(self):
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        agent = {"CLAUDECODE": "1"}
+        src = self.base / "drafts"
+        note(src, "a/payout-skips-reinvest.md", "---\ntitle: Payout skips reinvest\naliases: [P32-BUY-33]\n---\nA.\n")
+        note(src, "b.md", "B.\n")
+        note(src, "_skip/c.md", "C.\n")
+        code, out = self.run_kb("add", "work:cases", "--from", str(src), "--source", "run 9", env=agent)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[:2], ["committed work:cases/a/payout-skips-reinvest.md",
+                                                "committed work:cases/b.md"])
+        self.assertEqual(self.git(self.work, "log", "--format=%s", "-1").stdout.strip(),
+                         "docs(cases): 2 notes from run 9")
+        self.assertEqual(self.git(self.work, "status", "--short").stdout, "")
+        self.assertEqual(self.run_kb("find", "P32-BUY-33")[1].split("\t")[0], "work:cases/a/payout-skips-reinvest.md")
+        head = self.git(self.work, "rev-parse", "HEAD").stdout
+        note(src, "d.md", "D.\n")
+        note(src, "e.md", "password: hunter2hunter2\n")
+        self.assertEqual(self.run_kb("add", "work:cases", "--from", str(src), "--source", "r", env=agent)[0], 64)
+        (src / "a/payout-skips-reinvest.md").unlink()
+        (src / "b.md").unlink()
+        self.assertEqual(self.run_kb("add", "work:cases", "--from", str(src), "--source", "r", env=agent)[0], 1)
+        (src / "e.md").unlink()
+        outside = self.base / "outside.txt"
+        outside.write_text("not for the shelf\n", "utf-8")
+        (src / "link.md").symlink_to(outside)
+        b_note = self.work / "cases/b.md"
+        b_note.write_text(b_note.read_text("utf-8") + "owner's draft\n", "utf-8")
+        note(src, "b.md", "more B.\n")
+        self.assertEqual(self.run_kb("add", "work:cases", "--from", str(src), "--source", "r", env=agent)[0], 1)
+        self.assertIn("cases/b.md has changes not committed yet", self.err)
+        self.assertTrue(b_note.read_text("utf-8").endswith("owner's draft\n"))
+        self.assertFalse((self.work / "cases/d.md").exists())
+        self.git(self.work, "checkout", "--", "cases/b.md")
+        self.assertEqual(self.run_kb("add", "work:cases", "--from", str(src), "--source", "r", env=agent)[0], 0)
+        self.assertFalse((self.work / "cases/link.md").exists())
+        self.assertTrue(b_note.read_text("utf-8").endswith("more B.\n"))
+        self.assertEqual(self.git(self.work, "rev-list", "--count", f"{head.strip()}..HEAD").stdout.strip(), "1")
+
     def test_add_keeps_to_its_own_bytes_and_its_own_line(self):
         self.git(self.work, "init", "-q")
         self.git(self.work, "add", "-A")
@@ -934,7 +1007,8 @@ class KbTest(unittest.TestCase):
     def test_many_files_are_worked_out_in_several_processes_with_the_same_result(self):
         for i in range(30):
             note(self.general, f"bulk/n{i}.md", f"---\ntitle: bulk {i}\n---\n\nbulkword{i} [[order cutoff]]\n")
-        run = subprocess.run([sys.executable, str(BIN), "find", "bulkword7"], capture_output=True, text=True,
+        run = subprocess.run([sys.executable, str(BIN), "find", "bulkword7"], check=False, capture_output=True,
+                             text=True,
                              env={**os.environ, **self.env, "KB_SHELVES": str(kb.REGISTRY), "KB_PARALLEL": "5"})
         self.assertEqual(self.refs(run.stdout), ["general:bulk/n7.md"])
         self.assertNotIn("one process", run.stderr)        # several processes did it
@@ -956,7 +1030,7 @@ class KbTest(unittest.TestCase):
         thai = {"KB_THAI": ""}
         self.glossary()  # ตัดรอบ = cutoff: a library word PyThaiNLP's own dictionary lacks
         note(self.work, "late.md", "---\ntitle: late orders\n---\n\nลูกค้าสั่งซื้อหลังตัดรอบแต่ได้ราคาวันเดิม\n")
-        code, out = self.run_kb("find", "ตัดรอบ", env=thai)
+        _, out = self.run_kb("find", "ตัดรอบ", env=thai)
         self.assertIn("work:late.md", self.refs(out))
         db = __import__("sqlite3").connect(self.base / "cache" / "index.sqlite")
         self.assertEqual(db.execute("select value from meta where key = 'analyzer'").fetchone()[0], "kb+pythainlp")

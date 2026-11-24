@@ -18,9 +18,14 @@ These hold for the owner and for every agent that reads or writes knowledge.
   frontmatter counts like one in the text).
 - A renamed note keeps its old name in `aliases`, so old links still resolve.
 - Two words for one thing are told to the library once: as `aliases` of the note that defines it, or as a line
-  `ตัดรอบ = cutoff` in the shelf's glossary (a note tagged `glossary`; agents append lines with `kb add`). Both
-  feed `kb dict`, and `kb find` / `kb context` search every word of a group. Keep a group to one meaning: a word
-  that joins two groups merges them.
+  `ตัดรอบ = cutoff` in a glossary (agents append lines with `kb add`). Writing the English beside the Thai the
+  first time, `ตัดรอบ (cutoff)`, or `SLA (service level agreement)`, teaches it too. Keep a group to one meaning:
+  a word that joins two groups merges them. A pair that is wrong is stopped by a glossary line `a != b`, never by
+  deleting what says it.
+- Put a word in the narrowest glossary it holds in: the project's (`projects/<p>/glossary.md`), the team's, the
+  system's, the organisation's (the shelf's `glossary.md`), or the general shelf's for any work. Say what a word
+  means after it: `- BOM = bill of materials : รายการวัตถุดิบที่ใช้ผลิตสินค้าหนึ่งชิ้น`, or `- golden record : the one
+  customer row all systems trust` for a word with no other name. `kb context` hands those definitions to agents.
 - A link may name a note nobody has written yet. It marks one worth writing.
 
 ## Who writes

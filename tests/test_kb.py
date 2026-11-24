@@ -199,7 +199,7 @@ class KbTest(unittest.TestCase):
         self.assertIn('<section n="2" heading="Refunds" lines="', out)
         self.assertIn("needs a second approver", out)
         self.assertNotIn("Line 59 about", out)                       # the long sections are left out …
-        self.assertIn("§1 Layout (lines 8–69)", out)                  # … and listed, with how to read them
+        self.assertIn("§1 Layout · §3 Other — kb show work:runbook.md", out)  # … and listed, with how to read
         self.assertIn('stale="yes"', out)                              # as_of 2020: re-check its source
         code, out = self.run_kb("show", "work:runbook§1")
         self.assertEqual(code, 0)
@@ -231,6 +231,49 @@ class KbTest(unittest.TestCase):
         rows = json.loads(out)
         self.assertEqual(rows[0]["ref"], "general:concepts/order-cutoff.md")
         self.assertGreater(rows[0]["score"], 0)
+
+    # what dogfooding taught: the budget goes to the answer, maps are not answers, how a question is asked is not
+    # what it is about
+
+    def shop(self):
+        note(self.work, "index.md", "---\ntitle: shop\ntags: [moc]\n---\n\n- [[deploy runbook]] · [[orders api]] · "
+             "[[refund runbook]] · [[order cutoff]]\n")
+        note(self.work, "deploy.md", "---\ntitle: deploy runbook\n---\n\nHow we ship.\n\n## Pipeline\n\n"
+             + "Merge, build, sync staging, promote to prod by hand.\n" * 6 + "\n## Freeze\n\n"
+             "No deploys after 15:00 on Fridays.\n")
+        note(self.work, "orders.md", "---\ntitle: orders\n---\n\nTakes orders; [[deploy runbook]] ships it.\n\n"
+             "## Owners\n\nteam checkout, on-call by PagerDuty\n")
+        for k in range(4):
+            note(self.work, f"n{k}.md", f"---\ntitle: neighbour {k}\n---\n\nSee [[deploy runbook]]. " + "filler " * 80
+                 + "\n")
+
+    def test_the_budget_goes_to_the_sections_that_answer_before_the_notes_around_them(self):
+        self.shop()
+        _, out = self.run_kb("context", "--budget", "500", "can we deploy on friday afternoon")
+        self.assertIn('heading="Freeze"', out)
+        self.assertIn("No deploys after 15:00 on Fridays.", out)
+        self.assertLessEqual(kb.tokens_of(out), 520)
+        mapped = out.partition("<map>")[2].partition("</map>")[0]
+        self.assertNotIn("work:index.md", mapped)                     # a map of links is not an answer
+        self.assertNotIn("work:orders.md · as_of - · answers", mapped)   # `on` (on-call) is how it is asked
+        self.assertIn("1. deploy runbook — work:deploy.md", mapped)
+
+    def test_how_a_question_is_asked_does_not_find_notes(self):
+        self.shop()
+        note(self.work, "rota.md", "---\ntitle: rota\n---\n\nWe can be on call on weekends.\n")
+        refs = self.refs(self.run_kb("find", "can", "we", "deploy", "on", "friday")[1])
+        self.assertEqual(refs[0], "work:deploy.md")
+        self.assertNotIn("work:rota.md", refs)                        # it holds only `can`, `we` and `on`
+        self.assertEqual(self.run_kb("find", "how", "can", "we")[0], 0)  # only stop words: searched as they are
+
+    def test_a_note_name_that_misses_says_which_notes_were_meant(self):
+        self.shop()
+        self.assertEqual(self.run_kb("show", "deploy rnbook")[0], 2)
+        self.assertIn("did you mean work:deploy.md (deploy runbook)", self.err)
+        self.run_kb("related", "index")
+        self.assertIn("notes are named 'index': work:index.md, general:index.md", self.err)
+        _, out = self.run_kb("related", "orders")
+        self.assertNotIn("work:index.md", out)                        # maps and glossaries are not neighbours
 
     # the library as tools for an agent (MCP over stdio)
 
@@ -271,6 +314,7 @@ class KbTest(unittest.TestCase):
         self.assertTrue(got[6]["result"]["isError"])
         self.assertFalse(got[7]["result"]["isError"])
         self.assertIn("Nothing in the library answers that.", got[7]["result"]["content"][0]["text"])
+        self.assertNotIn("\n ", got[3]["result"]["content"][0]["text"])          # compact JSON: tokens cost
         self.assertEqual(got[8]["error"]["code"], -32601)
         self.assertEqual(got[None]["error"]["code"], -32700)
 

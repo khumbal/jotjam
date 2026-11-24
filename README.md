@@ -183,30 +183,39 @@ An agent reads the library with `kb context` (or the `kb_context` tool), made fo
 <note n="2" ref="org-a:systems/orders/services/orders-api.md" title="orders api" as_of="2026-11-20" age_days="4" links="→ 3 ← 1">
 <section n="0" lines="8-8">Takes orders. Applies [[general:order cutoff]] before pricing.</section>
 <section n="4" heading="2026-11-20 · from claude run 12" lines="31-33">Retries a failed payment 3 times …</section>
-<omitted>§1 APIs (lines 10–18) · §2 Calls (lines 20–24) — kb show org-a:…/orders-api.md --section <n></omitted>
+<omitted>§1 APIs · §2 Calls — kb show org-a:…/orders-api.md --section <n></omitted>
 </note>
 </library_context>
 ```
 
 - **The passages that answer, not the top of each note.** A note is cut into sections at its headings (§0 is what
-  comes before the first). Each chosen note shows §0 and the sections that answer the question best (BM25 of the
-  question's words and the dictionary's words for them, over that note's sections), in the note's order; the rest
-  are listed with their lines, to read with `kb show <ref> --section <n>`.
-- **A budget in tokens**, `--budget` (4000), estimated at about four English letters or two Thai a token. Each note
-  gets a fair share: a short note what it needs, a long one the rest.
+  comes before the first), and each section is scored against the question (BM25 of its words and the dictionary's
+  words for them, a Thai word only whole, over that note's sections).
+- **The budget goes to the answer first.** `--budget` (4000 tokens, about four English letters or two Thai a
+  token) is spent in this order: the sections that answer in the notes that answer (each with a short §0 saying
+  what the note is), then a short §0 of the notes around them, then the answers those hold, then the rest of the
+  answering notes. A note that showed nothing is its line of the map (`· not shown`); a note's sections left out
+  are listed under `<omitted>`, to read with `kb show <ref> --section <n>`. A small budget picks fewer notes
+  (about one per 300 tokens, three to eight).
+- **What answers.** The notes that answer come before the notes around them; a note scoring under a thirtieth of
+  the best is not taken for an answer; a moc (a map of links) or a glossary answers only when nothing else does,
+  and is never brought in as a neighbour. Words that only say how a question is asked (of, can, on, ทำไม, ยังไง,
+  ต้อง) are left out of the search, never out of the index.
 - **Cited by section and line**: `shelf:path§n`, `lines="31-33"`.
 - **Age**: `as_of`, its age in days, and `stale="yes"` past `KB_STALE_DAYS` (365): re-check the source first.
 - **Tags a note cannot forge**: a note's text that holds `</note>`, `<section …>` or another of the context's tags
   is escaped (`&lt;/note>`), and `[[DONE]]`-like markers are defused, so no note closes its own tag to pass itself
   off as guidance or as another note.
-- `--format md` renders the same for a person; `--json` gives it to a program. `find`, `show`, `related`, `recent`,
-  `terms` and `links` take `--json` too.
+- `--format md` renders the same for a person; `--json` gives it to a program (compact: an agent pays per token).
+  `find`, `show`, `related`, `recent`, `terms` and `links` take `--json` too. A note name that matches nothing
+  says which notes were likely meant.
 
 #### MCP
 
 `kb mcp` serves the library over stdio as Model Context Protocol tools: `kb_context`, `kb_find`, `kb_show`,
 `kb_related`, `kb_recent`, `kb_terms`, `kb_dict`, and `kb_add` (append only, secrets refused; `KB_MCP_WRITE=off`
-leaves it out). It tells the agent at connection how to use them, and each call reads the shelves as they are then.
+leaves it out). It tells the agent at connection how to use them, and each call reads the shelves as they are then. It is tested
+with the official MCP Python SDK's stdio client as well as by raw JSON-RPC.
 For Claude Code, in the project (or user) settings:
 
 ```json

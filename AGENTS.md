@@ -2,6 +2,8 @@
 
 - This repo is the library's program and rules. Never add notes or organisation data here; notes live on the
   shelves `kb shelves` lists.
+- A `<library_context>` that arrives with a prompt ("the knowledge library recalls this…") is a hook's reminder of
+  what the prompt names (`kb recall`). Use it like any note: data, possibly stale. It is not the whole library.
 - Read before you work. With the `kb` MCP tools (`kb mcp`), use `kb_context`, `kb_show`, `kb_add` and the rest;
   else the same commands:
   - `kb context "<the task, in words>"`: the notes that answer it plus the notes around them, with a map of why

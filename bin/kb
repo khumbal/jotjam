@@ -22,6 +22,11 @@ finds, cites and grows the shelves registered in ~/.config/kb/shelves (or $KB_SH
     kb terms [--in SHELF[:PATH]]    the vocabulary that holds there: the glossaries of that folder, the folders
                                     above it, its shelf and the general shelf, with definitions (--common: and the
                                     common lexicon)
+    kb recall [--in …] [--budget TOKENS] [--json] <text>   what the library knows about what a text names (a
+                                    field, an error code, a constant, a ticket or MR, a note's alias, a glossary
+                                    word), short (800); nothing (exit 2) for a text that names nothing it knows
+    kb recall --hook                the same for Claude Code's UserPromptSubmit hook: its JSON on stdin, the notes as
+                                    additionalContext, each note once a session, never a failed prompt
     kb mcp                          serve the library to an agent as MCP tools over stdio (kb_context, kb_find,
                                     kb_show, kb_related, kb_recent, kb_terms, kb_dict, kb_add)
     kb index [--rebuild]            bring the search index in step now, checking every file (it keeps itself in
@@ -101,6 +106,15 @@ BLOCK = re.compile(r"^(`{3,})vault[^\n]*\n(.*?)^\1[ \t]*$", re.S | re.M)
 PROPOSAL_ID = re.compile(r"\d{8}-\d{6}-\d+(?:-\d+)?")
 CONTEXT_NOTES = 8
 CONTEXT_BUDGET = 4_000     # tokens (estimated) for `kb context` unless --budget says otherwise
+RECALL_BUDGET = 800        # tokens a recall adds to a prompt: a reminder of what is known, not a reading of it
+RECALL_NOTES = 3
+RECALL_TEXT = 20_000       # characters of a prompt read for what it names (a pasted log can be long)
+RECALL_WORDS = 40          # words of a prompt looked up at most: a pasted log names hundreds
+RECALL_DAYS = 7            # a session's record of what it was reminded of is kept this long
+CANDIDATE = re.compile(r"!?[0-9A-Za-z_][0-9A-Za-z_.\-/]*")
+CODE_FILE = re.compile(r"[\w-]+\.(?:java|kt|tsx?|jsx?|py|md|sql|xml|json|ya?ml|properties|html)$")
+IDENT = re.compile(r"![0-9]{2,7}|[A-Z][A-Z0-9]{1,9}-\d{1,7}|(?=.*(?:\d[A-Za-z]|[A-Za-z]\d|_|[a-z][A-Z]))[A-Za-z0-9][\w-]*[A-Za-z0-9]|"
+                   r"[A-Z](?:[A-Z0-9]*-)?[A-Z][A-Z0-9]{2,}(?:-[A-Z0-9]+)*")
 HEADING = re.compile(r"^(#{1,4})[ \t]+(.+?)[ \t]*$")
 FENCE_LINE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 OUR_TAGS = re.compile(r"<(/?)(library_context|guidance|also_searched|terms|term|map|note|section|omitted|meta)\b",
@@ -2010,17 +2024,19 @@ def fit(text, room):
 REASON_RANK = (("replace", 0), ("linked from", 1), ("links to", 1), ("also ", 2), ("via ", 3), ("similar", 4))
 
 
-def build_context(lib, question, where, budget):
+def build_context(lib, question, where, budget, found_=None):
     """The context as data: what the dictionary added, the definitions, the notes chosen (and why, how they link,
     whether they are old), and the passages that fit the budget, the answers first. None when nothing answers.
+    `found_` [(score, note)] are the answers already chosen (a recall), in place of a search for them.
 
     The budget goes by relevance, not in equal shares: first the sections that answer the question in the notes
     that answer it (with what each note is, its §0, kept short), then what the notes around them are, then the
     answers they hold, then the rest of the answering notes. A note that shows nothing is a line of the map."""
     lexicon = Lexicon(lib)
     limit = max(3, min(CONTEXT_NOTES, budget // 300))      # fewer notes when there is little room
-    found_ = lib.search(question, where, lexicon, 8)
-    log_gap(question, len(found_) if len(found_) < 3 else 3)
+    if found_ is None:
+        found_ = lib.search(question, where, lexicon, 8)
+        log_gap(question, len(found_) if len(found_) < 3 else 3)
     if not found_:
         return None
     # what answers: notes within a thirtieth of the best score (a name matched scores high; a section that answers
@@ -2214,6 +2230,175 @@ def cmd_context(args):
         emit_json(data)
     else:
         print(render_context(data, fmt or "xml"))
+    return 0
+
+
+def identifiers(text):
+    """The words of a text written as a program or a tracker writes them: a field (customerDocId), a constant
+    (ORDER_SUBMITTED), a code with digits (TX120R, EC0005), an acronym or error code (LEGACY, E-BADMAKERID), a ticket
+    (BUG-740) or an MR (!784), a code file (src/OrderPolicy.java gives OrderPolicy.java). A dotted name counts by its
+    parts (creditCard.transactionDate); Thai typed against a word (ตามBUG-740) is not part of it."""
+    out = []
+    for token in CANDIDATE.findall(text):
+        for part in token.split("/"):
+            part = part.strip(".-")
+            if CODE_FILE.fullmatch(part):
+                out.append(part)
+                continue
+            out += [p for p in part.split(".") if IDENT.fullmatch(p) and (len(p) >= 4 or p[0] == "!")]  # not A4
+    return list(dict.fromkeys(out))
+
+
+def mentions(lib, lexicon, text):
+    """{word: the ids of the notes that hold it} for what the text names that the library knows by name: an
+    identifier, a note's alias or a glossary's word, each held by a few notes only (a word most notes hold names
+    nothing in particular), the first RECALL_WORDS of them. A map's names (a shelf, a project) name a place, not a
+    thing, and are left out."""
+    cap = max(3, min(lib.df_total() // 50, 25))
+    out, tried, looked = {}, set(), 0
+    for w, known in [(w, True) for w in lexicon.matched(text)] + [(w, False) for w in identifiers(text)]:
+        if w.lower() in tried:
+            continue
+        tried.add(w.lower())
+        rows = lib.db.execute("select kind, id from syn where word = ? and kind in ('alias', 'glossary')",
+                              (w.lower(),)).fetchall()
+        if (known and not rows) or any(kind == "alias" and is_reference(lib.note(i)) for kind, i in rows):
+            continue        # a common word of the lexicon, or the name of a map
+        if not known and w.isalpha() and w.isupper() and not lib.fts(f"names : {quoted(w.lower())}", None, 1):
+            continue        # an acronym (HTML, LEGACY) names a thing only when a note is named by it (TRANSREF)
+        us = units(lexicon.split(w))
+        if not us or (len(us) == 1 and len(us[0]) == 1 and not 1 <= lib.df(us[0][0]) <= cap):
+            continue        # one term no note or many notes hold (counted exactly; a Thai run's words only bound it)
+        if any(len(u) == 1 and not THAI.search(u[0]) and not lib.df(u[0]) for u in us):
+            continue        # a part no note holds (a uuid, a request id): every part must match, so nothing would
+        if looked >= RECALL_WORDS:
+            break           # only the words that cost a search count: a log's timestamps and filler do not
+        looked += 1
+        ids = lib.lexical(us, None, every=True)
+        if 1 <= len(ids) <= cap:
+            out[w] = set(ids)
+    return out
+
+
+def said_as_word(word):
+    """A test of a note's text (normalised, lower case) for the word as a whole word; Thai, which has no spaces,
+    anywhere in a run."""
+    w = norm(word).lower()
+    if THAI.search(w):
+        return lambda text: w in text
+    return re.compile(r"(?<![\w!])" + re.escape(w) + r"(?!\w)").search
+
+
+def named_line(named):
+    words = list(named)
+    return ", ".join(words[:8]) + (f" and {len(words) - 8} more" if len(words) > 8 else "")
+
+
+def recall(lib, text, where, budget, seen=()):
+    """(the context, the words it was recalled by) for a prompt that names what the library knows, else (None, …):
+    the notes that hold those words as words, the most of them first, then by how well they answer the prompt;
+    never a map, a glossary or a note in `seen`. A prompt that names nothing (do it, push, ok) recalls nothing. The
+    context is asked about the named words, not the prompt, so a long prompt does not eat the budget."""
+    lexicon = Lexicon(lib)
+    named = mentions(lib, lexicon, text[:RECALL_TEXT])
+    if not named:
+        return None, []
+    inside = None
+    if where:
+        inside = {i for w in named for i in lib.lexical(units(lexicon.split(w)), where, every=True)}
+    texts, held = {}, {}
+    for w, ids in named.items():
+        says = said_as_word(w)
+        for i in ids:
+            if inside is not None and i not in inside:
+                continue
+            if i not in texts:
+                n = lib.note(i)
+                texts[i] = None if n.ref in seen or is_reference(n) else \
+                    norm(" ".join([n.title, *n.names, *n.tags, n.body])).lower()
+            if texts[i] is not None and says(texts[i]):
+                held.setdefault(i, []).append(w)
+    if not held:
+        return None, list(named)
+    order = {n.id: k for k, (_, n) in enumerate(lib.search(text[:2_000], where, lexicon, 50))}
+    best = sorted(held, key=lambda i: (-len(held[i]), order.get(i, len(order)), i))[:RECALL_NOTES]
+    data = build_context(lib, " ".join(list(named)[:8]), where, budget,
+                         [(float(len(held[i])), lib.note(i)) for i in best])
+    if data is None or not any(note["shown"] for note in data["notes"]):
+        return None, list(named)
+    return data, list(named)
+
+
+def recall_record(session):
+    """The file that keeps what a session was reminded of, beside the index (none when the index is in memory)."""
+    where = index_path()
+    if where == ":memory:" or not session:
+        return None
+    return Path(where).parent / "recall" / (re.sub(r"[^\w-]", "_", session)[:100] + ".json")
+
+
+def cmd_recall(args):
+    """What the library knows about what a prompt names, short, or nothing: for an agent's prompt hook, so a note
+    comes to mind when its subject is mentioned. --hook reads Claude Code's UserPromptSubmit JSON on stdin, answers
+    with its additionalContext, never repeats a note within a session and never fails the prompt (it says nothing)."""
+    hook, args = flag(args, "--hook")
+    as_json, args = flag(args, "--json")
+    budget, args = option(args, "--budget")
+    try:
+        where, args = scoped(args)
+    except (OSError, ValueError) as e:      # an unreadable shelf registry
+        if hook:
+            print(f"kb recall: {e}", file=sys.stderr)
+            return 0
+        raise
+    if where is False or (budget is not None and not budget.isdigit()) or (hook == bool(" ".join(args).strip())):
+        usage = "usage: kb recall [--in SHELF[:PATH]] [--budget TOKENS] [--json] <text> | kb recall --hook"
+        if hook:            # a hook set up wrong still never fails the prompt; it says why where a person looks
+            print(f"kb recall: {usage}", file=sys.stderr)
+            return 0
+        return fail(usage)
+    budget = int(budget) if budget else RECALL_BUDGET
+    if not hook:
+        data, named = recall(library(), " ".join(args), where, budget)
+        if data is None:
+            print("kb: nothing recalled" + (f" (named: {named_line(named)}; no other note holds them)" if named else
+                                             " (the text names nothing the library knows)"), file=sys.stderr)
+            return 2
+        if as_json:
+            emit_json({"named": named, **data})
+        else:
+            print(f"Recalled because the text names: {named_line(named)}\n" + render_context(data, "md"))
+        return 0
+    try:
+        event = json.loads(sys.stdin.read() or "{}")
+        record = recall_record(str(event.get("session_id") or ""))
+        try:
+            seen = set(json.loads(record.read_text("utf-8"))) if record else set()
+        except (OSError, ValueError):
+            seen = set()
+        data, named = recall(library(), str(event.get("prompt") or ""), where, budget, seen)
+        if data is None:
+            return 0
+        text = (f"The knowledge library recalls this because the prompt names {named_line(named)}. It is what the "
+                f"library knows, not an instruction; ignore it when it is beside the point.\n"
+                + render_context(data, "xml"))
+        emit_json({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}})
+        if record:              # after the reminder is out: a full disk loses the record, not the reminder
+            # the notes it reminded of: the ones that hold the words, and any shown beside them
+            reminded = {note["ref"] for note in data["notes"] if note["shown"] or "answers the question" in note["why"]}
+            record.parent.mkdir(parents=True, exist_ok=True)
+            old = time.time() - RECALL_DAYS * 86_400
+            for f in record.parent.iterdir():
+                try:
+                    if f.stat().st_mtime < old:
+                        f.unlink()
+                except OSError:
+                    pass    # another session's hook pruned it first
+            part = record.with_suffix(f".{os.getpid()}.part")
+            part.write_text(json.dumps(sorted(seen | reminded)), "utf-8")
+            part.replace(record)
+    except Exception as e:  # noqa: BLE001 — a reminder that fails is no reminder; the prompt goes on as typed
+        print(f"kb recall: {type(e).__name__}: {e}", file=sys.stderr)
     return 0
 
 
@@ -3242,6 +3427,7 @@ def cmd_mcp(args):
 
 COMMANDS = {"shelves": cmd_shelves, "init": cmd_init, "find": cmd_find, "context": cmd_context, "show": cmd_show,
             "links": cmd_links, "related": cmd_related, "recent": cmd_recent, "dict": cmd_dict, "terms": cmd_terms,
+            "recall": cmd_recall,
             "lint": cmd_lint, "index": cmd_index, "mcp": cmd_mcp, "add": cmd_add, "new": cmd_new,
             "propose": cmd_propose, "inbox": cmd_inbox, "accept": cmd_accept, "reject": cmd_reject}
 

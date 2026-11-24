@@ -39,8 +39,15 @@ Free markdown. Link a note on the same shelf with [[order cutoff]] or [[cutoff|a
 shelf with [[general:order cutoff]].
 ```
 
-Frontmatter lists may be inline (`[a, b]`) or one `- item` a line. The rest of the format and its rules are in
-`library/librarian.md`.
+Frontmatter lists may be inline (`[a, b]`) or one `- item` a line. `aliases` are other names of the note's
+subject: a link resolves by them and the dictionary takes them to mean the same as its title. `codes` are the
+words that point to a note without being a name of it (error codes, message ids, a popup's text): `find`,
+`context` and `recall` find the note by them, but they join no synonyms and resolve no link, so two notes may
+share one. Three keys route a problem: `owner` (who owns
+the subject), `fix_in` (where a change for it is made) and `ask` (whom to ask about what); a note that lacks one
+takes it from the systems its text links to and the `index.md` of the folders above it (`library/catalog.md`
+§ Routes).
+The rest of the format and its rules are in `library/librarian.md`.
 
 ## kb
 
@@ -181,6 +188,7 @@ An agent reads the library with `kb context` (or the `kb_context` tool), made fo
 5. old cutoff rule — general:concepts/old-cutoff.md · as_of 2025-01-01 (692 days, stale: re-check its source) …
 </map>
 <note n="2" ref="org-a:systems/orders/services/orders-api.md" title="orders api" as_of="2026-11-20" age_days="4" links="→ 3 ← 1">
+<route>owner: [[org-a:teams/orders]] · fix in: orders-api: src/order/** · ask: a host error → [[org-a:teams/host]] (from org-a:systems/orders/index.md)</route>
 <section n="0" lines="8-8">Takes orders. Applies [[general:order cutoff]] before pricing.</section>
 <section n="4" heading="2026-11-20 · from claude run 12" lines="31-33">Retries a failed payment 3 times …</section>
 <omitted>§1 APIs · §2 Calls — kb show org-a:…/orders-api.md --section <n></omitted>
@@ -202,6 +210,9 @@ An agent reads the library with `kb context` (or the `kb_context` tool), made fo
   and is never brought in as a neighbour. Words that only say how a question is asked (of, can, on, ทำไม, ยังไง,
   ต้อง) are left out of the search, never out of the index.
 - **Cited by section and line**: `shelf:path§n`, `lines="31-33"`.
+- **Where it goes**: each note shown carries its route (`<route>`: owner, fix in, ask), its own or inherited, each
+  inherited part saying the note it comes from; a note whose route is the same as one shown before says
+  `<route same_as="n"/>`.
 - **Age**: `as_of`, its age in days, and `stale="yes"` past `KB_STALE_DAYS` (365): re-check the source first.
 - **Tags a note cannot forge**: a note's text that holds `</note>`, `<section …>` or another of the context's tags
   is escaped (`&lt;/note>`), and `[[DONE]]`-like markers are defused, so no note closes its own tag to pass itself
@@ -230,12 +241,16 @@ mentions its subject, the way a name reminds a person of what they know about it
 - It acts only on what a prompt *names*: an identifier (`customerDocId`, `ORDER_SUBMITTED`, `TX120R`,
   `E-BADMAKERID`), a ticket or MR (`BUG-740`, `!784`), a code file (`src/OrderPolicy.java` names
   `OrderPolicy.java`), a note's alias or a glossary word. Thai typed against a word (`ตามBUG-740`) does not hide it.
-  Each word must be held by a few notes only (at most a fiftieth of the library, 3 to 25). An all-capitals acronym
-  counts only when a note is named by it (`TRANSREF`, not `HTML`), and a map's names (a shelf, a project) name a
+  Each word must be held by a few notes only (at most a fiftieth of the library, 3 to 25); a note that gathers
+  many things by design (a system, a service, a flow, a symptom, a team) does not count against an identifier's
+  few, up to three times as many notes in all. An all-capitals acronym
+  counts only when a note is named or coded by it (`TRANSREF`, not `HTML`), and a map's names (a shelf, a project) name a
   place, not a thing. A pasted log has at most 40 of its words looked up, counting only words some
   note holds (its timestamps, trace and request ids, which no note holds, are not looked up).
 - A prompt that names nothing (`commit + push`, `ok`, `ทำต่อ`) recalls nothing. It costs no tokens.
-- What it recalls is the notes that hold the most of those words as whole words, at most 3, in about 800 tokens.
+- What it recalls is the notes that hold the most of those words as whole words, at most 3, in about 800 tokens;
+  of notes that hold as many, a case, a symptom or a flow comes before a system, and a system before a team (the
+  route already says whom to ask). A recall's route is its gist: the owner, one place to fix, two whom-to-asks.
   The context is asked about the named words, not the prompt, so a long prompt does not crowd out the notes.
 
 As a Claude Code hook, in a project's `.claude/settings.local.json`:
@@ -248,8 +263,10 @@ The hook reminds each session of a note once, keeping a record in the index's fo
 prompt: on an error or a wrong option it says nothing on stdout (why, on stderr). Two prompts of one session
 answered at the same moment may both remind of a note.
 
-Measured on 934 real prompts from three projects: 46 recalled something, and 44 of those were the note the prompt
-was about. Prompts about a subject without naming one (`consent ทำงานยังไง`) stay with `kb context`.
+Measured on 934 real prompts from three projects, on a shelf of 231 cases: 46 recalled something, and 44 of
+those were the note the prompt was about. With the shelf's systems, flows, symptoms and teams added (385 notes),
+63 recalled; every prompt recalled before still was, most now with the symptom or flow it belongs to as well.
+Prompts about a subject without naming one (`consent ทำงานยังไง`) stay with `kb context`.
 
 ### Extension points
 

@@ -29,15 +29,35 @@ systems/<system>/        a system, whichever team owns it
 projects/<project>/      a piece of work the owner takes part in
   index.md               what, for whom, when, which systems [[…]]
   glossary.md            the project's own words: its jargon, what its abbreviations stand for
+  flows/<flow>.md        the project's own path through screens, services and hosts, step by step to the code
+  symptoms/<symptom>.md  what a reporter sees, the causes it can have, how to tell them apart, where each is fixed
   cases/<id>.md          one defect, ticket or incident: symptom, cause, fix, links
   decisions/<date-topic>.md   a ruling: what, who, when, why
-teams/<team>/            who owns what (roles, not private data)
-  glossary.md            the team's own words
+teams/<team>.md          a team or role: what it owns, what to ask it, how to reach it, its people (name and role)
+teams/<team>/glossary.md the team's own words
 ways-of-working/         how this organisation works: message kinds, review and deploy steps
 ```
 
 A system has one home; every project that touches it links to it. Below the shelf these are plain folders: `kb`
 enforces none of them, so the layout can grow without a code change.
+
+## Routes: who owns it, where it is fixed, whom to ask
+
+Three frontmatter keys tell an agent where a problem goes, each a list:
+
+| key | says | example |
+|---|---|---|
+| `owner` | who owns the subject | `"[[org-a:teams/orders]]"` |
+| `fix_in` | where a change for it is made: repo, path or `Class#method`, what is there | `"orders-api: src/order/Cutoff.java (cutoff rules)"` |
+| `ask` | whom to ask about which kind of question, one a line | `"a requirement or a BRD rule → [[org-a:teams/ba]]"` |
+
+A note that lacks one takes it from the systems and services its text links to (a link in its frontmatter, a
+route's own included, does not count; a system or a service takes none from what it links to), then from the
+`index.md` of each folder above it, the nearest first: `owner` and `fix_in` from the nearest that says them, `ask` from all of them. So a
+case that links its system already says who owns it and whom to ask; it adds only what is its own (the file the
+fix went into). `kb context` and `kb recall` show each note's route, and where each part comes from. A link in
+frontmatter is quoted (`"[[x]]"`); unquoted, YAML reads it as a list and `kb lint` says so. Point `ask` at a team
+note rather than a person: people change, and a team note takes a new dated section when they do.
 
 ## Vocabularies
 
@@ -60,6 +80,8 @@ A note says its kind in `tags`. The set is open: a new kind is a new tag.
 | `flow` | follows a path across services | `templates/note.md` |
 | `project` | describes a piece of work | `templates/project.md` |
 | `case` | records one defect, ticket or incident | `templates/case.md` |
+| `symptom` | maps what a reporter sees to its causes, how to tell them apart, where each is fixed; its error codes and popup text in `codes` | `templates/symptom.md` |
+| `team` | says what a team or role owns, what to ask it and who is in it | `templates/team.md` |
 | `decision` | records a ruling | `templates/decision.md` |
 | `concept` | explains a term | `templates/note.md` |
 | `runbook` | lists the steps to do something | `templates/note.md` |

@@ -669,7 +669,7 @@ class KbTest(unittest.TestCase):
         meta, body = kb.parse((self.work / "plain.md").read_text("utf-8"))
         self.assertEqual(meta["title"], "plain")
         self.assertIn("---\nnot a header\n---\nx", body)
-        hostile = {"title": 'a: b #c', "aliases": ["#P32-BUY-33", 'say "hi" \\ there', "[x]"], "tags": ["case"]}
+        hostile = {"title": 'a: b #c', "aliases": ["#BUG-33", 'say "hi" \\ there', "[x]"], "tags": ["case"]}
         self.assertEqual({k: v for k, v in kb.parse(kb.header_of(hostile, Path("n.md")))[0].items() if k in hostile},
                          hostile)
         self.assertEqual(self.run_kb("add", "work:s", "--source", "r", env=agent,
@@ -813,22 +813,23 @@ class KbTest(unittest.TestCase):
         self.git(self.work, "commit", "-q", "-m", "init")
         agent = {"CLAUDECODE": "1"}
         src = self.base / "drafts"
-        note(src, "a/payout-skips-reinvest.md", "---\ntitle: Payout skips reinvest\naliases: [P32-BUY-33]\n---\nA.\n")
+        note(src, "a/late-order-next-day-price.md",
+             "---\ntitle: Late order next day price\naliases: [BUG-33]\n---\nA.\n")
         note(src, "b.md", "B.\n")
         note(src, "_skip/c.md", "C.\n")
         code, out = self.run_kb("add", "work:cases", "--from", str(src), "--source", "run 9", env=agent)
         self.assertEqual(code, 0)
-        self.assertEqual(out.splitlines()[:2], ["committed work:cases/a/payout-skips-reinvest.md",
+        self.assertEqual(out.splitlines()[:2], ["committed work:cases/a/late-order-next-day-price.md",
                                                 "committed work:cases/b.md"])
         self.assertEqual(self.git(self.work, "log", "--format=%s", "-1").stdout.strip(),
                          "docs(cases): 2 notes from run 9")
         self.assertEqual(self.git(self.work, "status", "--short").stdout, "")
-        self.assertEqual(self.run_kb("find", "P32-BUY-33")[1].split("\t")[0], "work:cases/a/payout-skips-reinvest.md")
+        self.assertEqual(self.run_kb("find", "BUG-33")[1].split("\t")[0], "work:cases/a/late-order-next-day-price.md")
         head = self.git(self.work, "rev-parse", "HEAD").stdout
         note(src, "d.md", "D.\n")
         note(src, "e.md", "password: hunter2hunter2\n")
         self.assertEqual(self.run_kb("add", "work:cases", "--from", str(src), "--source", "r", env=agent)[0], 64)
-        (src / "a/payout-skips-reinvest.md").unlink()
+        (src / "a/late-order-next-day-price.md").unlink()
         (src / "b.md").unlink()
         self.assertEqual(self.run_kb("add", "work:cases", "--from", str(src), "--source", "r", env=agent)[0], 1)
         (src / "e.md").unlink()

@@ -30,8 +30,8 @@
   ```
 
   - The note is named by its shelf:path, file name, title or alias. A free shelf:path starts a new note.
-  - Name a new note by what it is about (`payout-order-still-requires-reinvest-account`), never by a ticket or
-    tracking code: put the code in `aliases`, so `[[P32-BUY-33]]` and `kb find` still reach it. A new note's text
+  - Name a new note by what it is about (`late-order-takes-next-day-price`), never by a ticket or tracking
+    code: put the code in `aliases`, so `[[BUG-12]]` and `kb find` still reach it. A new note's text
     may open with a frontmatter block of `title`, `aliases` (other names of it), `codes` (error codes, message ids,
     popup text that lead to it), `tags`, `sources` and the route `owner`, `fix_in`, `ask` (`library/catalog.md`
     § Routes); an existing note's header is the owner's. Give a case only the route

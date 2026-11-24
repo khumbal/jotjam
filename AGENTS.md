@@ -9,6 +9,8 @@
   - `kb context "<the task, in words>"`: the notes that answer it plus the notes around them, with a map of why
     each is there and how they link (→ / ←), and the passages that answer best, each section numbered with its
     lines. A note marked REPLACED points to the one to read instead; one marked stale needs its source re-checked.
+    A note's `<route>` says who owns its subject, where a change for it is made (`fix in`) and whom to ask about
+    what: go there before you guess, and re-check a `fix in` path before you edit it.
   - `kb show <shelf:path> --section <n>`: a section the context left out (it lists them under `<omitted>`).
   - `kb related <note>`: follow a thread from one note (links, replacements, shared sources, similar text).
   - `kb recent --days 7`: what the library learned lately. `kb find` lists matches only.
@@ -30,8 +32,10 @@
   - The note is named by its shelf:path, file name, title or alias. A free shelf:path starts a new note.
   - Name a new note by what it is about (`payout-order-still-requires-reinvest-account`), never by a ticket or
     tracking code: put the code in `aliases`, so `[[P32-BUY-33]]` and `kb find` still reach it. A new note's text
-    may open with a frontmatter block of `title`, `aliases`, `tags`, `sources`; an existing note's header is the
-    owner's.
+    may open with a frontmatter block of `title`, `aliases` (other names of it), `codes` (error codes, message ids,
+    popup text that lead to it), `tags`, `sources` and the route `owner`, `fix_in`, `ask` (`library/catalog.md`
+    § Routes); an existing note's header is the owner's. Give a case only the route
+    that is its own (the file its fix went into); its system and project already say the rest.
   - Many notes at once: write them as files under a folder, then `kb add <shelf[:folder]> --from <dir> --source …`.
     Every file is checked before any is written, and the whole set lands in one commit.
   - Your text becomes one dated section, `## <date> · from <source>`, committed in that shelf alone.

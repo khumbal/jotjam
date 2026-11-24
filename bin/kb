@@ -35,7 +35,7 @@ finds, cites and grows the shelves registered in ~/.config/kb/shelves (or $KB_SH
                                     superseded_by, clashing names, bad or future dates, secrets, hidden characters
     kb add <note> --source S        stdin as a dated section of the note (or a new note at a free shelf:path),
                                     committed in its shelf — how an agent writes; a new note's text may open with
-                                    a frontmatter block of title, aliases, tags, sources
+                                    a frontmatter block of title, aliases, codes, tags, sources, owner, fix_in, ask
     kb add <shelf[:folder]> --from DIR --source S   every .md under DIR as that note under shelf[:folder], all
                                     checked before any is written, in one commit
     kb new <shelf:folder> <title>   a new note with the frontmatter skeleton (the owner, in a terminal)
@@ -111,13 +111,15 @@ RECALL_NOTES = 3
 RECALL_TEXT = 20_000       # characters of a prompt read for what it names (a pasted log can be long)
 RECALL_WORDS = 40          # words of a prompt looked up at most: a pasted log names hundreds
 RECALL_DAYS = 7            # a session's record of what it was reminded of is kept this long
+RECALL_GATHER = 3          # times as many notes may hold a word a prompt names when the rest are notes that gather
+GATHERS = {"system", "service", "flow", "symptom", "team"}   # notes that name many things' words by design
 CANDIDATE = re.compile(r"!?[0-9A-Za-z_][0-9A-Za-z_.\-/]*")
 CODE_FILE = re.compile(r"[\w-]+\.(?:java|kt|tsx?|jsx?|py|md|sql|xml|json|ya?ml|properties|html)$")
 IDENT = re.compile(r"![0-9]{2,7}|[A-Z][A-Z0-9]{1,9}-\d{1,7}|(?=.*(?:\d[A-Za-z]|[A-Za-z]\d|_|[a-z][A-Z]))[A-Za-z0-9][\w-]*[A-Za-z0-9]|"
                    r"[A-Z](?:[A-Z0-9]*-)?[A-Z][A-Z0-9]{2,}(?:-[A-Z0-9]+)*")
 HEADING = re.compile(r"^(#{1,4})[ \t]+(.+?)[ \t]*$")
 FENCE_LINE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
-OUR_TAGS = re.compile(r"<(/?)(library_context|guidance|also_searched|terms|term|map|note|section|omitted|meta)\b",
+OUR_TAGS = re.compile(r"<(/?)(library_context|guidance|also_searched|terms|term|map|note|section|omitted|meta|route)\b",
                       re.I)
 
 
@@ -548,6 +550,7 @@ def analyze(item):
     stem_ = rel.rsplit("/", 1)[-1].removesuffix(".md")
     title = str(meta.get("title") or stem_)
     aliases = [str(a) for a in as_list(meta.get("aliases")) if str(a).strip()]
+    codes = [str(c) for c in as_list(meta.get("codes")) if str(c).strip()]   # found by, never a name or a synonym
     names = sorted({n.lower() for n in [stem_, title, *aliases] if n})
     tags = sorted({str(t).lower().lstrip("#") for t in as_list(meta.get("tags"))})
     values = " ".join(str(v) for value in meta.values() for v in as_list(value))
@@ -567,12 +570,12 @@ def analyze(item):
         for g, meaning, kind in groups) if ws]
     blocks = [(phrase(a), phrase(b)) for a, b in blocks if phrase(a) and phrase(b) and phrase(a) != phrase(b)]
     body_terms = terms(body)
-    name_terms = terms(" ".join([title, *aliases, stem_]))
+    name_terms = terms(" ".join([title, *aliases, stem_, *codes]))
     weight = Counter(body_terms)
     for t in name_terms:
         weight[t] += 3
     analyzer = current_analyzer()
-    thai = analyzer.words(body + "\n" + " ".join(names))
+    thai = analyzer.words(body + "\n" + " ".join(names + codes))
     pairs = mine_pairs(body, analyzer if isinstance(analyzer, ThaiWords) else None)
     pairs += [(a, b, "translit") for a, b in analyzer.translit(thai)]
     return rel, {
@@ -614,7 +617,7 @@ def current_analyzer():
 
 # the index
 
-INDEX_VERSION = 3          # what the index keeps, and how: another version is rebuilt from the files
+INDEX_VERSION = 4          # what the index keeps, and how: another version is rebuilt from the files
 RACY_NS = 2_000_000_000    # a file changed within 2 s of being indexed is checked again (git's racy-clean rule)
 BIG_SHELF = 50_000         # a shelf this big runs `git status` at most every KB_FRESH seconds, not every call
 PARALLEL = 2_000           # this many files to index at once are worked out in several processes
@@ -2022,9 +2025,58 @@ def fit(text, room):
 
 
 REASON_RANK = (("replace", 0), ("linked from", 1), ("links to", 1), ("also ", 2), ("via ", 3), ("similar", 4))
+ROUTE = ("owner", "fix_in", "ask")      # who owns a subject, where it is fixed, whom to ask about what
+ROUTE_MOST = {"owner": 2, "fix_in": 3, "ask": 4}   # values a route shows, nearest first: a reminder, not the list
+ROUTE_CHARS = 160                       # a value longer than this is cut; its note has it whole
+RECALL_ROUTE = {"owner": 2, "fix_in": 1, "ask": 2}   # a recall's route: the gist, so the note's text still fits
+RECALL_LAST = ({"team"}, {"system"})    # a recall shows what a thing is before whom to ask (its route says that)
 
 
-def build_context(lib, question, where, budget, found_=None):
+def route_of(lib, g, n, most=ROUTE_MOST):
+    """Who owns a note's subject, where it is fixed and whom to ask, {key: [{value, from: the ref it comes from, or
+    None for the note's own}]}: the note's own `owner`, `fix_in`, `ask`; what it lacks, from the systems and services
+    its text links to (not a system or a service itself: its route is its own and its folders'), then from the
+    index of each folder above it, the nearest first. `owner` and `fix_in` come from the
+    nearest that has them; `ask` gathers them all, since each names whom to ask about one kind of question. So a
+    case says where to fix and whom to ask without repeating what its system and project already say."""
+    chain = [n]
+    if not n.tags & {"system", "service"}:       # a system's or a service's route is its own and its folders'
+        said = {lib.resolve(link.strip(), home=n.shelf) for link in LINK.findall(n.body)}   # not a route's links
+        chain += [m for m in g.out(n) if m in said and m.tags & {"system", "service"}]
+    parts = n.rel.split("/")[:-1]
+    for k in range(len(parts), -1, -1):        # by path only: a name `index` is every folder's
+        rel = "/".join(parts[:k] + ["index"])
+        for m in lib.notes(i for (i,) in lib.db.execute("select id from note where shelf = ? and relkey = ?",
+                                                         (n.shelf, rel.lower()))):
+            if m not in chain:
+                chain.append(m)
+    out = {}
+    for m in chain:
+        for key in ROUTE:
+            values = [v if len(v) <= ROUTE_CHARS else v[:ROUTE_CHARS - 1] + "…"
+                      for v in (" ".join(clean(str(x)).split()) for x in as_list(m.meta.get(key))) if v]
+            if not values or (key != "ask" and key in out):
+                continue
+            have = {r["value"] for r in out.get(key, [])}
+            out.setdefault(key, []).extend({"value": v, "from": None if m == n else m.ref}
+                                           for v in dict.fromkeys(values) if v not in have)
+    return {key: values[:most[key]] for key, values in out.items()}
+
+
+def route_line(route):
+    """A route as one line, `owner: … · fix in: … · ask: …`, an inherited value followed by where it is from."""
+    parts = []
+    for key in ROUTE:
+        groups = {}
+        for r in route.get(key, []):
+            groups.setdefault(r["from"], []).append(r["value"])
+        if groups:
+            parts.append(key.replace("_", " ") + ": " + "; ".join(
+                ", ".join(values) + (f" (from {src})" if src else "") for src, values in groups.items()))
+    return " · ".join(parts)
+
+
+def build_context(lib, question, where, budget, found_=None, route_most=ROUTE_MOST):
     """The context as data: what the dictionary added, the definitions, the notes chosen (and why, how they link,
     whether they are old), and the passages that fit the budget, the answers first. None when nothing answers.
     `found_` [(score, note)] are the answers already chosen (a recall), in place of a search for them.
@@ -2094,7 +2146,10 @@ def build_context(lib, question, where, budget, found_=None):
         data["notes"].append(note_json(
             n, n=number[n], why=why(n), replaced_by=old.ref if old else None,
             links_out=[number[m] for m in g.out(n) if m in number],
-            links_in=[number[m] for m in (g.back(n) or []) if m in number], sections=[], omitted=[]))
+            links_in=[number[m] for m in (g.back(n) or []) if m in number], sections=[], omitted=[],
+            route=route_of(lib, g, n, route_most)))
+    routes = [route_line(note["route"]) for note in data["notes"]]
+    routes_said = set()          # a route costs its tokens once; a note with the same one says `same_as`
     left = budget - tokens_of(render_context(data, "xml"))
     wanted = question_units(lexicon, question, scope)
     top_pull = max(pull[n] for n in chosen) or 1
@@ -2115,7 +2170,8 @@ def build_context(lib, question, where, budget, found_=None):
     shown = {i: {} for i in range(len(chosen))}
     for tier, _, i, k, most in sorted(plan, key=lambda p: p[:2]):
         n, sec = chosen[i], chosen[i].sections[k]
-        overhead = (0 if shown[i] else note_cost(n)) + section_cost(sec) - tokens_of(neutral(sec["text"]))
+        route = 0 if shown[i] or not routes[i] else 8 if routes[i] in routes_said else tokens_of(routes[i]) + 6
+        overhead = (0 if shown[i] else note_cost(n)) + route + section_cost(sec) - tokens_of(neutral(sec["text"]))
         room = min(left - overhead, most) if most else left - overhead
         if room < 25:
             continue
@@ -2124,6 +2180,7 @@ def build_context(lib, question, where, budget, found_=None):
             continue                                  # the rest only whole; an answer cut only where worth it
         shown[i][k] = {"n": sec["n"], "heading": sec["heading"], "lines": sec["lines"], "text": text, "cut": cut}
         left -= overhead + tokens_of(text)
+        routes_said.add(routes[i])
     for i, n in enumerate(chosen):
         note = data["notes"][i]
         note["sections"] = [shown[i][k] for k in sorted(shown[i])]
@@ -2137,6 +2194,12 @@ def render_context(data, fmt):
     """The context for a model (`xml`: tagged, each note's text between its own tags) or a person (`md`). A note
     that shows nothing (the budget went to better answers) is its line of the map alone."""
     notes = [note for note in data["notes"] if note.get("shown", True) and (note["sections"] or note["replaced_by"])]
+    routes, said = {}, {}          # a route said once; a note with the same one points to the first
+    for note in notes:
+        line = route_line(note.get("route") or {})
+        if line:
+            routes[note["n"]] = (line, said.get(line))
+            said.setdefault(line, note["n"])
     if fmt == "md":
         out = [data["guidance"]]
         if data["also_searched"]:
@@ -2154,6 +2217,9 @@ def render_context(data, fmt):
                     (f" · {ties}" if ties else "")]
             if note["replaced_by"]:
                 body.append(f"Replaced by {note['replaced_by']}; read that note instead.")
+            if note["n"] in routes:
+                line, same = routes[note["n"]]
+                body.append(f"Route: the same as {same}." if same else f"Route: {line}")
             for sec in note["sections"]:
                 body.append((f"§{sec['n']} {sec['heading']} (lines {sec['lines'][0]}–{sec['lines'][1]})\n"
                              if sec["heading"] else "") + sec["text"])
@@ -2182,6 +2248,9 @@ def render_context(data, fmt):
         body = [head]
         if note["replaced_by"]:
             body.append(f"Replaced by {note['replaced_by']}; read that note instead.")
+        if note["n"] in routes:
+            line, same = routes[note["n"]]
+            body.append(f'<route same_as="{same}"/>' if same else f"<route>{neutral(clean(line))}</route>")
         for sec in note["sections"]:
             body.append(f'<section n="{sec["n"]}"' + (f' heading="{attr(sec["heading"])}"' if sec["heading"] else "")
                         + f' lines="{sec["lines"][0]}-{sec["lines"][1]}"' + (' cut="yes"' if sec["cut"] else "")
@@ -2253,7 +2322,9 @@ def mentions(lib, lexicon, text):
     """{word: the ids of the notes that hold it} for what the text names that the library knows by name: an
     identifier, a note's alias or a glossary's word, each held by a few notes only (a word most notes hold names
     nothing in particular), the first RECALL_WORDS of them. A map's names (a shelf, a project) name a place, not a
-    thing, and are left out."""
+    thing, and are left out. A note that gathers many things by design (a system, a flow, a symptom, a team) names
+    the identifiers of all of them, so it does not count against an identifier's few: up to RECALL_GATHER times as
+    many notes may hold one when the rest are those. A word of the dictionary counts every note."""
     cap = max(3, min(lib.df_total() // 50, 25))
     out, tried, looked = {}, set(), 0
     for w, known in [(w, True) for w in lexicon.matched(text)] + [(w, False) for w in identifiers(text)]:
@@ -2267,7 +2338,8 @@ def mentions(lib, lexicon, text):
         if not known and w.isalpha() and w.isupper() and not lib.fts(f"names : {quoted(w.lower())}", None, 1):
             continue        # an acronym (HTML, LEGACY) names a thing only when a note is named by it (TRANSREF)
         us = units(lexicon.split(w))
-        if not us or (len(us) == 1 and len(us[0]) == 1 and not 1 <= lib.df(us[0][0]) <= cap):
+        most = cap if known else cap * RECALL_GATHER
+        if not us or (len(us) == 1 and len(us[0]) == 1 and not 1 <= lib.df(us[0][0]) <= most):
             continue        # one term no note or many notes hold (counted exactly; a Thai run's words only bound it)
         if any(len(u) == 1 and not THAI.search(u[0]) and not lib.df(u[0]) for u in us):
             continue        # a part no note holds (a uuid, a request id): every part must match, so nothing would
@@ -2275,7 +2347,7 @@ def mentions(lib, lexicon, text):
             break           # only the words that cost a search count: a log's timestamps and filler do not
         looked += 1
         ids = lib.lexical(us, None, every=True)
-        if 1 <= len(ids) <= cap:
+        if 1 <= len(ids) <= most and (known or sum(1 for i in ids if not lib.note(i).tags & GATHERS) <= cap):
             out[w] = set(ids)
     return out
 
@@ -2314,16 +2386,20 @@ def recall(lib, text, where, budget, seen=()):
                 continue
             if i not in texts:
                 n = lib.note(i)
+                codes = [str(c) for c in as_list(n.meta.get("codes"))]
                 texts[i] = None if n.ref in seen or is_reference(n) else \
-                    norm(" ".join([n.title, *n.names, *n.tags, n.body])).lower()
+                    norm(" ".join([n.title, *n.names, *n.tags, *codes, n.body])).lower()
             if texts[i] is not None and says(texts[i]):
                 held.setdefault(i, []).append(w)
     if not held:
         return None, list(named)
     order = {n.id: k for k, (_, n) in enumerate(lib.search(text[:2_000], where, lexicon, 50))}
-    best = sorted(held, key=lambda i: (-len(held[i]), order.get(i, len(order)), i))[:RECALL_NOTES]
+    def last(i):
+        tags = lib.note(i).tags
+        return next((k + 1 for k, kinds in enumerate(reversed(RECALL_LAST)) if tags & kinds), 0)
+    best = sorted(held, key=lambda i: (-len(held[i]), last(i), order.get(i, len(order)), i))[:RECALL_NOTES]
     data = build_context(lib, " ".join(list(named)[:8]), where, budget,
-                         [(float(len(held[i])), lib.note(i)) for i in best])
+                         [(float(len(held[i])), lib.note(i)) for i in best], RECALL_ROUTE)
     if data is None or not any(note["shown"] for note in data["notes"]):
         return None, list(named)
     return data, list(named)
@@ -2737,6 +2813,8 @@ def frontmatter_problems(text):
     for i, line in enumerate(text[4:end.start()].splitlines(), 2):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
+        if BARE_LINK.match(line):
+            out.append((i, "frontmatter", 'a link in a value needs quotes ("[[note]]"): YAML reads [[note]] as a list'))
         if re.match(r"^\s*-\s+", line) and last is not None:
             continue
         key, sep, _ = line.partition(":")
@@ -3033,7 +3111,8 @@ def own_repo(shelf):
     return f"{shelf} ({root}) is not a git repo of its own: run `git init` there first"
 
 
-HEADER_KEYS = ("title", "aliases", "tags", "sources")
+HEADER_KEYS = ("title", "aliases", "codes", "tags", "sources", *ROUTE)
+BARE_LINK = re.compile(r"^((?:[A-Za-z_][\w-]*:|\s*-)[ \t]*)(\[\[[^\n]*\]\])[ \t]*$", re.M)   # YAML reads it as a list
 
 
 def split_header(body):
@@ -3042,12 +3121,15 @@ def split_header(body):
     if not end or any(line.strip() and not re.match(r"^(?:[A-Za-z_][\w-]*:|\s*-\s)", line)
                       for line in body[4:end.start()].splitlines()):
         return None, body
-    meta, rest = parse(body)
+    def quoted_link(m):
+        return m.group(1).rstrip() + " " + json.dumps(m.group(2), ensure_ascii=False)
+    meta, rest = parse(body[:4] + BARE_LINK.sub(quoted_link, body[4:end.start()]) + body[end.start():])
     return meta, rest.strip()
 
 
 def header_of(meta, path):
-    """A new note's frontmatter from the keys an agent gave (title, aliases, tags, sources), one line a value."""
+    """A new note's frontmatter from the keys an agent gave (title, aliases, tags, sources, and codes, owner, fix_in,
+    ask when given), one line a value."""
     def one(v):
         v = " ".join(clean(str(v)).split())
         if v and (v[0] in "[]{}&*!|>'\"%@`#,?:-" or ": " in v or " #" in v or v.endswith(":")):
@@ -3055,11 +3137,13 @@ def header_of(meta, path):
         return v
     today = datetime.date.today().isoformat()
     lines = [f"title: {one((meta or {}).get('title') or '') or path.stem}"]
-    for key in ("aliases", "tags", "as_of", "sources"):
+    for key in ("aliases", "codes", "tags", "as_of", "sources", *ROUTE):
         if key == "as_of":
             lines.append(f"as_of: {today}")
             continue
         items = [one(v) for v in as_list((meta or {}).get(key)) if one(v)]
+        if key in ("codes", *ROUTE) and not items:
+            continue
         lines.append(f"{key}: []" if not items else f"{key}:\n" + "\n".join(f"- {i}" for i in items))
     return "---\n" + "\n".join(lines) + "\n---\n"
 
@@ -3167,7 +3251,8 @@ def add_item(name, text, what):
 
 def cmd_add(args):
     """An agent's (or the owner's) knowledge, straight onto its shelf: stdin becomes one dated section of the note,
-    or a new note at a free shelf:path, which may open with its own frontmatter (title, aliases, tags, sources).
+    or a new note at a free shelf:path, which may open with its own frontmatter (title, aliases, codes, tags,
+    sources, owner, fix_in, ask).
     `--from DIR` does the same for every .md under DIR, at the same path under shelf[:folder], in one commit.
     Append only: nothing already written is changed."""
     def flag(key):
@@ -3271,7 +3356,8 @@ MCP_IN = {"type": "string", "description": "Keep to a shelf or folder: `org-a` o
 MCP_TOOLS = [
     {"name": "kb_context", "description": "The notes that answer a question and the notes woven around them, as one "
      "tagged block for your context: why each was chosen, how they link, the passages that answer best (cited "
-     "shelf:path§n with lines), age and staleness, and the definitions of the question's terms.",
+     "shelf:path§n with lines), age and staleness, each note's route (who owns its subject, where it is fixed, whom "
+     "to ask about what) and the definitions of the question's terms.",
      "inputSchema": {"type": "object", "properties": {
          "question": {"type": "string", "description": "The task or question, in words (Thai or English)."},
          "in": MCP_IN, "budget": {"type": "integer", "description": "Tokens to fill, about (default 4000)."}},
@@ -3303,7 +3389,10 @@ MCP_TOOLS = [
      "annotations": {"readOnlyHint": True}},
     {"name": "kb_add", "description": "Write what you learned: the text becomes one dated section of the note (or a "
      "new note at a free shelf:path), naming its source, committed in its shelf alone. Append only; text that looks "
-     "like a secret is refused. Cite where each claim comes from (file:line, ticket, MR).",
+     "like a secret is refused. Cite where each claim comes from (file:line, ticket, MR). A new note's text may "
+     "open with a frontmatter block: title, aliases (its other names), codes (error codes, message ids, quoted text "
+     "that point to it but are no name of it), tags, sources, and owner, fix_in, ask (who owns its subject, where it "
+     "is fixed, whom to ask about what).",
      "inputSchema": {"type": "object", "properties": {
          "note": {"type": "string", "description": "An existing note (shelf:path, name or alias) or a free "
                   "shelf:path; `org-a:projects/p1/glossary` for a project's glossary."},

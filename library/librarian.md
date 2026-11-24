@@ -4,13 +4,20 @@ These hold for the owner and for every agent that reads or writes knowledge.
 
 ## Shelving
 - One note, one subject. Put it on the narrowest shelf and folder that fit (`library/catalog.md`).
-- Name organisations and systems by their real names. No secrets, passwords, tokens or customer data:
+- Name organisations and systems by their real names. A person goes on an organisation's shelf by name and work
+  role only, in the team note they belong to: never an employee number, a phone number or an e-mail address.
+- No secrets, passwords, tokens or customer data:
   `kb add` and `kb accept` refuse text that looks like it holds a secret, `kb propose` drops it, `kb lint` finds it.
 - Link rather than copy. A note that needs another shelf's note links to it with `[[shelf:note]]`.
 
 ## Writing
 - Every frontmatter key is optional and an unknown key is kept. The common ones: `title`, `aliases`, `tags`,
-  `as_of`, `sources`, `superseded_by`.
+  `as_of`, `sources`, `superseded_by`, and the route: `owner`, `fix_in`, `ask` (`library/catalog.md`). Say a route
+  at the highest note it holds for (a system, a project, a folder's index), and in a case only what is its own.
+- Every `fix_in` path is one you opened in the repo; name the branch you read in `sources`.
+- `aliases` are other names of the same thing, and the dictionary treats them as meaning the same as the title.
+  An error code, a message id, a field name or a popup's text that leads to a note but is no name of it goes in
+  `codes`: searches and recall find the note by it, and many notes may share it without joining their meanings.
 - Cite the source of a claim (a file and line, a ticket, an MR, a meeting with its date) in `sources` or in the text.
 - Knowledge grows by a dated section (`## 2026-11-23 · from …`); a note reads as of its newest one when that is
   later than `as_of`. Nothing is rewritten or deleted. An agent marks an outdated note with a section that links to

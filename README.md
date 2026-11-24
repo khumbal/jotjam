@@ -9,6 +9,7 @@ of knowledge has its own home and its own access. **This repo holds no notes and
 | `bin/kb` | the librarian: find, cite and grow notes across the shelves |
 | `library/catalog.md` | how the library is arranged: the shelves, the folders inside one, the kinds of note |
 | `library/librarian.md` | the rules for keeping it: shelving, writing, who writes |
+| `library/lexicon.md` | the common lexicon: everyday Thai and English work words, technical terms and slang, one meaning a line |
 | `templates/` | note skeletons per kind (Obsidian's Templates plugin can point here) |
 | `shelves.example` | the shape of the shelf registry |
 
@@ -89,11 +90,49 @@ after installing or removing PyThaiNLP, `kb index --rebuild` builds it the new w
   answers, pulls in the notes most tied to them, prints a map of the lot
   with the reason for each, then each note with its links to the others (`→ 2 ← 5`). A replaced note shows only the
   pointer to its successor.
-- The library is its own dictionary: a note's title with its `aliases` is one group of words that mean the same, and
-  so is each line `ราคา = price = pricing` in a note tagged `glossary` (each shelf starts with one). `find` and
-  `context` search the other words of a group too, at 0.6 of the word asked, and say what they added. The glossary
-  note itself is not an answer. No outside word list is used: a general dictionary does not know that ตัดรอบ is a
-  cutoff, or what a team calls its systems.
+- The library is its own dictionary (below): `find` and `context` also search the words it says mean the same as
+  the ones asked, and say what they added.
+
+### The dictionary
+
+A question finds a note however either was worded: Thai or English, the technical word or the one people say. The
+dictionary starts from a common lexicon of everyday work words and grows from the notes, with no one to approve
+it; every pair can be traced to what says it (`kb dict <word>`). A Thai run in the question is cut into the
+dictionary's words before it is searched (`เว็บค้าง` → `เว็บ ค้าง`), PyThaiNLP or not. A shelf's glossary adds to
+the common lexicon and overrides it: `เคส != ticket` keeps เคส away from the whole ticket line.
+`KB_LEXICON=off` leaves the lexicon out, `KB_LEXICON=<file>` uses another; a change to the file is picked up on
+the next run. Words every organisation would want belong in `library/lexicon.md` (by a pull request to this
+repo); an organisation's, a team's or a project's own words belong in a `glossary.md` of its own.
+
+Each vocabulary holds where it lives (`library/catalog.md`, Vocabularies): a project's `glossary.md` in that
+project's folder, a team's in the team's, the shelf's on the whole shelf, the general shelf's and the common
+lexicon everywhere. A search counts a word only for the notes where it holds, so BOM can be a bill of materials in
+one project and a byte order mark in the next without the two meeting; a word reached through two vocabularies
+holds where both do, and through two that are apart, nowhere. A glossary line may end with what its words mean,
+`- BOM = bill of materials : รายการวัตถุดิบ…`; `kb context` lists the definitions of the question's words (and
+where each holds) above the notes, and `kb terms --in <shelf:folder>` shows every word that holds there.
+The lexicon holds what any team says; only the shelves know what yours does (that ตัดรอบ is your cutoff, what
+you call your systems), so both feed the same dictionary.
+
+| tier | from | example | weight | reach |
+|---|---|---|---|---|
+| confirmed | a note's title with its `aliases` (on its shelf); a line `a = b = c` of a `glossary.md` (in its folder) | `ราคา = price = pricing` | 0.6 | groups sharing a word join, where both hold |
+| common | `library/lexicon.md`, shipped with kb: about 200 meanings of everyday work in both languages — technical terms (`repo = repository = รีโป`), slang (`ล่ม = outage = down`, `ค้าง = hang = stuck`, `ขึ้นโปรด = deploy`), loanwords as people spell them (`อัพเดท = อัปเดต = update`) | `เว็บค้าง` finds `the service hung` | 0.5 | joins the shelf's groups by a shared word |
+| mined | what the notes themselves say: `ตัดรอบ (cutoff)` in two notes; `SLA (service level agreement)`, `X aka / หรือที่เรียกว่า Y`, `X ย่อมาจาก / stands for Y` in one; loanwords by PyThaiNLP's table (`ออร์เดอร์ → order`) | `gl ≈ general ledger` | 0.3–0.4 | one step: mined pairs never chain |
+| spelling | a word the library has in fewer than three notes, matched to one it has within an edit (two for a long word) | `อีเมล์ ≈ อีเมล`, `ออเดอร์ ≈ ออร์เดอร์ → order` | 0.5 | one step |
+
+- Thai is read one way however it was typed: no zero-width marks, `ํา` as `ำ`, `เเ` as `แ`, a tone mark after the
+  vowel above. A dictionary word matches only a whole word of the question (`รอบ` never inside `ตัดรอบ`).
+- A word in over 5% of the notes is never added to a search. A line `a != b` in a glossary stops a pair, whatever
+  else says so; `kb lint` reports a block that a confirmed group contradicts, and a group grown past 12 words.
+- A search that found fewer than three notes is noted beside the index (`gaps.tsv`: the question only, on this
+  machine). `kb dict --gaps` lists them, most asked first, with what they find now and near spellings: words
+  worth a glossary line. `kb dict --eval` measures the mined pairs against the confirmed groups (how many agree,
+  which clash, how many confirmed Thai–English and abbreviation pairs the notes also state) and how many past gaps
+  are answered now.
+- Without PyThaiNLP a Thai word next to brackets is taken only as a run of ten letters or fewer, and there is no
+  loanword table; with it, the word cutter finds the word (a three-letter one joined to the word before unless
+  that is a stop word: `ระบบ|จะ|ตัด|รอบ (cutoff)` → `ตัดรอบ`).
 
 ```bash
 kb find order cutoff                       # best notes first: shelf:path · title · as_of
@@ -101,7 +140,10 @@ kb find --in org-a cutoff                  # one shelf only; --in org-a:systems/
 kb context --in org-a BUG-12               # the best notes + the notes around them, mapped, for an agent prompt
 kb related "orders api"                    # the notes around one note, strongest first, and why
 kb recent --days 7                         # the dated sections written lately, newest first
-kb dict ตัดรอบ                              # the library's dictionary: cutoff = order cutoff = ตัดรอบ, and who says so
+kb dict ตัดรอบ                              # the library's dictionary: what means the same, and which notes say so
+kb dict --gaps                             # searches that found little: words the library lacks
+kb dict --eval                             # how far the mined pairs agree with the confirmed ones
+kb terms --in org-a:projects/p1            # the vocabulary that holds in a project: its own, its team's, the org's
 kb links "order cutoff"                    # links out and backlinks
 kb lint                                    # what would mislead a reader; --in org-a for one shelf (exit 1 if any)
 kb index [--rebuild]                       # check every file now / build the index again from nothing

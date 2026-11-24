@@ -46,6 +46,7 @@ class KbTest(unittest.TestCase):
             "GIT_CEILING_DIRECTORIES": str(self.base),
             "KB_CACHE": str(self.base / "cache"),
             "KB_THAI": "off",  # Thai by pieces, as on a machine without PyThaiNLP; one test turns it on
+            "KB_LEXICON": "off",  # the library's own words only; the common lexicon's tests turn it on
         }
         kb.REGISTRY = self.base / "shelves"
         kb.shelves.cache_clear()
@@ -713,7 +714,8 @@ class KbTest(unittest.TestCase):
         self.glossary()
         code, out = self.run_kb("dict", "PRICING")
         self.assertEqual(code, 0)
-        self.assertEqual(out.splitlines()[:2], ["price = pricing = ราคา", "  said by: general:glossary.md"])
+        self.assertEqual(out.splitlines()[:2], ["price = pricing = ราคา",
+                                                "  [everywhere] ราคา = price = pricing\tgeneral:glossary.md"])
         _, out = self.run_kb("dict", "cutoff")
         self.assertIn("cutoff = order cutoff = ตัดรอบ", out)
         self.assertIn("general:concepts/order-cutoff.md\torder cutoff\tas_of -\tAfter 15:30", out)
@@ -821,6 +823,220 @@ class KbTest(unittest.TestCase):
             self.assertIn("work:late.md", self.refs(self.run_kb("find", "ตัดรอบ", env=thai)[1]))
         self.run_kb("find", "x")  # KB_THAI=off now: the index keeps its analyzer and says how to change it
         self.assertIn("kb index --rebuild", self.err)
+
+    # the dictionary learns from the notes, with no one to approve it
+
+    def test_thai_typed_many_ways_reads_one_way(self):
+        self.assertEqual([kb.norm(a) for a in ["ทํา", "เเก้", "ตัด\u200bรอบ", "กี่่", "ก่ิน"]],
+                         ["ทำ", "แก้", "ตัดรอบ", "กี่", "กิ่น"])
+        note(self.work, "do.md", "---\ntitle: do\n---\n\nต้องทำใบแจ้งหนี้ใหม่\n")
+        self.assertEqual(self.refs(self.run_kb("find", "ทํา")[1]), ["work:do.md"])
+        self.assertEqual(self.refs(self.run_kb("find", "ใบเเจ้งหนี้")[1]), ["work:do.md"])
+
+    def test_notes_teach_the_dictionary_what_they_say_means_the_same(self):
+        note(self.work, "sla.md", "---\ntitle: sla\n---\n\nWe keep the SLA (service level agreement) with sales.\n")
+        note(self.work, "terms.md", "---\ntitle: terms\n---\n\nThe service level agreement is 99.9%.\n")
+        note(self.work, "gl.md", "---\ntitle: gl\n---\n\nThe general ledger, aka GL, closes nightly.\n")
+        note(self.work, "bill.md", "---\ntitle: bill\n---\n\nใบแจ้งหนี้ หรือที่เรียกว่า invoice ส่งทุกวัน\n")
+        note(self.work, "inv.md", "---\ntitle: inv\n---\n\nEvery invoice is numbered.\n")
+        _, out = self.run_kb("find", "SLA")
+        self.assertIn("work:terms.md", self.refs(out))     # says only "service level agreement"
+        self.assertIn("sla ≈ service level agreement [work] (abbr)", self.err)
+        self.assertIn("work:inv.md", self.refs(self.run_kb("find", "ใบแจ้งหนี้")[1]))
+        self.assertIn("gl ≈ general ledger [work] (abbr)", (self.run_kb("find", "GL"), self.err)[1])
+        # brackets hold many things: one note saying `ตัดรอบ (cutoff)` is not enough, two are
+        note(self.work, "a.md", "---\ntitle: a\n---\n\nเรื่อง ตัดรอบ (cutoff) ของระบบ\n")
+        note(self.work, "en.md", "---\ntitle: en\n---\n\nThe cutoff is 15:30.\n")
+        self.assertNotIn("work:en.md", self.refs(self.run_kb("find", "ตัดรอบ")[1]))
+        note(self.work, "b.md", "---\ntitle: b\n---\n\nหลัง ตัดรอบ (cutoff) ราคาเปลี่ยน\n")
+        self.assertIn("work:en.md", self.refs(self.run_kb("find", "ตัดรอบ")[1]))
+        _, out = self.run_kb("dict", "cutoff")
+        self.assertIn("≈ ตัดรอบ\tparen, 2 notes: work:a.md, work:b.md\tused", out)
+
+    def test_mined_pairs_never_chain_and_a_block_stops_any_pair(self):
+        note(self.work, "x.md", "---\ntitle: x\n---\n\nThe alpha store, aka beta store, opens.\n")
+        note(self.work, "y.md", "---\ntitle: y\n---\n\nThe beta store, aka gamma store, closes.\n")
+        note(self.work, "g.md", "---\ntitle: g\n---\n\nonly gamma store here\n")
+        self.run_kb("find", "alpha store")
+        self.assertIn("beta store [work] (aka)", self.err)     # said on the work shelf: holds there
+        self.assertNotIn("gamma", self.err)                  # alpha ≈ beta ≈ gamma does not make alpha ≈ gamma
+        note(self.general, "glossary.md", "---\ntitle: glossary\ntags: [glossary]\n---\n\n"
+             "- alpha store != beta store\n- cutoff != order cutoff\n")
+        self.run_kb("find", "alpha store")
+        self.assertNotIn("beta store", self.err)
+        self.run_kb("find", "cutoff")                        # a block beats an alias too
+        self.assertNotIn("order cutoff", self.err)
+        _, out = self.run_kb("dict", "cutoff")
+        self.assertIn("!= order cutoff", out)
+        _, out = self.run_kb("lint")
+        self.assertIn("dictionary\tblock\tcutoff != order cutoff, yet aliases or a glossary say they mean the same",
+                      out)
+
+    def test_a_word_the_library_hardly_has_finds_a_near_spelling_it_does_have(self):
+        note(self.work, "rec.md", "---\ntitle: reconciliation\n---\n\nnightly\n")
+        note(self.work, "th.md", "---\ntitle: ใบแจ้งหนี้\n---\n\nmonthly\n")
+        self.run_kb("find", "reconcilation")
+        self.assertIn("reconcilation ≈ reconciliation (spelling)", self.err)
+        self.assertEqual(self.refs(self.run_kb("find", "ใบแจงหนี้")[1]), ["work:th.md"])
+        _, out = self.run_kb("dict", "reconcilation")
+        self.assertIn("near spellings: reconciliation", out)
+
+    def test_searches_that_find_little_are_kept_for_the_dictionary(self):
+        for _ in range(2):
+            self.run_kb("find", "zebrafish")
+        self.run_kb("find", "orders_api")
+        code, out = self.run_kb("dict", "--gaps")
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[0].split("\t")[0::2], ["2", "finds 0 now"])
+        self.assertIn("zebrafish", out)
+        self.assertEqual((self.base / "cache" / "gaps.tsv").read_text("utf-8").count("zebrafish"), 2)
+        for f in (self.base / "cache").glob("*"):
+            f.unlink()
+        self.run_kb("find", "zebrafish", env={"KB_CACHE": "off"})
+        self.assertFalse((self.base / "cache" / "gaps.tsv").exists())
+
+    def test_dict_eval_measures_mined_pairs_against_the_confirmed_ones(self):
+        note(self.general, "glossary.md", "---\ntitle: glossary\ntags: [glossary]\n---\n\n"
+             "- ตัดรอบ = cutoff\n- ราคา = price\n- rate = throughput\n")
+        for i in range(2):
+            note(self.work, f"c{i}.md", f"---\ntitle: c{i}\n---\n\nเรื่อง ตัดรอบ (cutoff) {i}\n")
+            note(self.work, f"r{i}.md", f"---\ntitle: r{i}\n---\n\nThe rate (ราคา) {i}\n")
+        code, out = self.run_kb("dict", "--eval")
+        self.assertEqual(code, 0)
+        self.assertIn("agree with the confirmed groups: 1/2 (50%)", out)
+        self.assertIn("clash: rate ≈ ราคา (paren)", out)
+        # ตัดรอบ–cutoff, ตัดรอบ–order cutoff (an alias of cutoff), ราคา–price: the notes state the first
+        self.assertIn("pairs the notes also state: 1/3", out)
+
+    @unittest.skipUnless(__import__("importlib").util.find_spec("pythainlp"), "PyThaiNLP is not installed")
+    def test_loanwords_and_thai_word_edges_with_pythainlp(self):
+        thai = {"KB_THAI": ""}
+        note(self.work, "th.md", "---\ntitle: th\n---\n\nออร์เดอร์ ใหม่เข้าระบบ\n")
+        note(self.work, "en.md", "---\ntitle: en\n---\n\nA new order arrives.\n")
+        for i in range(2):
+            note(self.work, f"c{i}.md", f"---\ntitle: c{i}\n---\n\nระบบจะตัดรอบ (cutoff) ตอนบ่าย {i}\n")
+        _, out = self.run_kb("find", "ออเดอร์", env=thai)   # a near spelling, then the loanword table
+        self.assertIn("work:en.md", self.refs(out))
+        self.assertIn("ออร์เดอร์ (spelling)", self.err)
+        _, out = self.run_kb("dict", "cutoff", env=thai)
+        self.assertIn("≈ ตัดรอบ\tparen", out)              # ระบบ|จะ|ตัด|รอบ: ตัดรอบ, not รอบ
+
+    # the common lexicon: everyday Thai and English, technical words and slang
+
+    def slang(self):
+        note(self.work, "i1.md", "---\ntitle: production outage\n---\n\nThe orders service hung; we restarted it.\n")
+        note(self.work, "i2.md", "---\ntitle: เว็บล่มวันจันทร์\n---\n\nเช้าวันจันทร์ระบบล่ม ลูกค้าเข้าเว็บไม่ได้\n")
+        note(self.work, "up.md", "---\ntitle: อัปเดตแอป\n---\n\nการอัปเดตแอปต้องผ่าน UAT ก่อน\n")
+        note(self.work, "dep.md", "---\ntitle: how we deploy\n---\n\nEvery deployment to prod uses the pipeline.\n")
+        return {"KB_LEXICON": ""}
+
+    def test_the_common_lexicon_finds_thai_slang_and_english_terms_either_way(self):
+        on = self.slang()
+        self.assertIn("work:i1.md", self.refs(self.run_kb("find", "ระบบล่ม", env=on)[1]))  # ล่ม = outage
+        self.assertIn("work:i2.md", self.refs(self.run_kb("find", "outage", env=on)[1]))
+        self.assertIn("work:i1.md", self.refs(self.run_kb("find", "เว็บค้าง", env=on)[1]))  # ค้าง = hung
+        self.assertIn("work:up.md", self.refs(self.run_kb("find", "อัพเดท", env=on)[1]))  # a loanword spelt anew
+        self.assertIn("work:dep.md", self.refs(self.run_kb("find", "ขึ้นโปรด", env=on)[1]))
+        self.assertIn("(common)", self.err)
+        _, out = self.run_kb("dict", "ล่ม", env=on)
+        self.assertIn("outage", out.splitlines()[0])
+        self.assertIn("[everywhere] outage = down", out)
+        self.assertIn("common lexicon", out)
+        self.assertNotIn("work:i1.md", self.refs(self.run_kb("find", "ระบบล่ม")[1]))         # KB_LEXICON=off
+
+    def test_a_shelf_overrides_and_extends_the_common_lexicon(self):
+        on = self.slang()
+        note(self.work, "t.md", "---\ntitle: t\n---\n\nOpen a ticket for it.\n")
+        note(self.general, "glossary.md", "---\ntitle: g\ntags: [glossary]\n---\n\n- เคส != ticket\n"
+             "- ล่ม = งานล่ม\n")
+        self.run_kb("find", "เคส", env=on)
+        self.assertNotIn("ticket", self.err)
+        self.assertNotIn("ทิกเก็ต", self.err)                 # the whole line of ticket is kept away
+        self.run_kb("find", "งานล่ม", env=on)                   # the shelf's word joins the lexicon's group
+        self.assertIn("งานล่ม ≈ ", self.err)
+        self.assertIn("outage (common)", self.err)
+        mine = self.base / "my-lexicon.md"
+        mine.write_text("- zebracorn = unicornzebra\n", "utf-8")
+        note(self.work, "z.md", "---\ntitle: z\n---\n\nunicornzebra here\n")
+        self.assertEqual(self.refs(self.run_kb("find", "zebracorn", env={"KB_LEXICON": str(mine)})[1]), ["work:z.md"])
+        mine.write_text("- zebracorn = horse\n", "utf-8")    # a changed file is loaded again
+        self.assertEqual(self.run_kb("find", "zebracorn", env={"KB_LEXICON": str(mine)})[0], 2)
+
+    def test_the_shipped_lexicon_keeps_each_word_to_one_line(self):
+        text = (BIN.parent.parent / "library" / "lexicon.md").read_text("utf-8")
+        groups, blocks = kb.glossary_entries(text)
+        self.assertGreater(len(groups), 150)
+        lines = {}
+        for k, (g, _) in enumerate(groups):
+            for w in {kb.phrase(x) for x in g}:
+                self.assertTrue(len(w) >= 2 and kb.terms(w), w)
+                self.assertNotIn(w, lines, f"{w!r} is on two lines: {groups[lines.get(w, 0)][0][0]} / {g[0]}")
+                lines[w] = k
+        self.assertEqual(kb.secrets_in(text), [])
+
+    # vocabularies of their own: an organisation's, a team's, a project's
+
+    def projects(self):
+        note(self.work, "projects/p1/glossary.md", "---\ntitle: p1 glossary\n---\n\n"
+             "- BOM = bill of materials : รายการวัตถุดิบที่ใช้ผลิตสินค้าหนึ่งชิ้น\n- ไลน์ = production line\n")
+        note(self.work, "projects/p2/glossary.md", "---\ntitle: p2 glossary\n---\n\n"
+             "- BOM = byte order mark : three bytes at the start of a UTF-8 file\n")
+        note(self.work, "projects/p1/chair.md", "---\ntitle: chair\n---\n\nThe bill of materials lists 12 parts.\n")
+        note(self.work, "projects/p2/csv.md", "---\ntitle: csv import\n---\n\nA byte order mark broke it.\n")
+        note(self.work, "other/table.md", "---\ntitle: table\n---\n\nIts bill of materials is short.\n")
+
+    def test_a_projects_words_hold_in_that_project_only(self):
+        self.projects()
+        _, out = self.run_kb("find", "BOM")
+        self.assertEqual(sorted(self.refs(out)), ["work:projects/p1/chair.md", "work:projects/p2/csv.md"])
+        self.assertIn("bill of materials [work:projects/p1]", self.err)
+        self.assertIn("byte order mark [work:projects/p2]", self.err)
+        _, out = self.run_kb("find", "--in", "work:projects/p1", "BOM")
+        self.assertEqual(self.refs(out), ["work:projects/p1/chair.md"])
+        self.assertNotIn("byte order mark", self.err)
+        # a shelf's glossary holds on all of it, the general shelf's everywhere; through both, the narrower wins
+        note(self.work, "glossary.md", "---\ntitle: work glossary\n---\n\n- สายผลิต = ไลน์\n")
+        note(self.personal, "line.md", "---\ntitle: line\n---\n\na production line at home\n")
+        _, out = self.run_kb("find", "สายผลิต")
+        self.assertNotIn("personal:line.md", self.refs(out))
+        self.assertIn("production line [work:projects/p1]", self.err)
+
+    def test_a_glossary_is_known_by_its_file_name_and_written_like_any_note(self):
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        note(self.work, "projects/p3/spec.md", "---\ntitle: spec\n---\n\nThe golden record is rebuilt nightly.\n")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "spec")
+        code, _ = self.run_kb("add", "work:projects/p3/glossary", "--source", "run 1", env={"CLAUDECODE": "1"},
+                              stdin="- GR = golden record : the one customer row all systems trust\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.refs(self.run_kb("find", "GR")[1]), ["work:projects/p3/spec.md"])
+
+    def test_kb_terms_and_kb_dict_show_each_vocabulary_where_it_holds(self):
+        self.projects()
+        note(self.general, "glossary.md", "---\ntitle: g\ntags: [glossary]\n---\n\n- SKU : stock keeping unit\n")
+        code, out = self.run_kb("terms", "--in", "work:projects/p1")
+        self.assertEqual(code, 0)
+        rows = [l.split("\t") for l in out.splitlines()]
+        self.assertIn(["everywhere", "sku : stock keeping unit", "general:glossary.md"], rows)
+        self.assertIn(["work:projects/p1", "bom = bill of materials : รายการวัตถุดิบที่ใช้ผลิตสินค้าหนึ่งชิ้น",
+                       "work:projects/p1/glossary.md"], rows)
+        self.assertNotIn("byte order mark", out)
+        self.assertIn("byte order mark", self.run_kb("terms")[1])
+        _, out = self.run_kb("dict", "bom")
+        self.assertEqual(out.splitlines()[0], "bom — 2 meanings, each where it holds")
+        self.assertIn("  [work:projects/p1] bom = bill of materials : รายการวัตถุดิบที่ใช้ผลิตสินค้าหนึ่งชิ้น\t"
+                      "work:projects/p1/glossary.md", out)
+        self.assertIn("  [work:projects/p2] bom = byte order mark : three bytes at the start of a UTF-8 file", out)
+
+    def test_context_gives_an_agent_the_definitions_of_the_questions_terms(self):
+        self.projects()
+        _, out = self.run_kb("context", "--in", "work:projects/p1", "BOM parts")
+        self.assertIn("Terms, as the library's glossaries define them", out)
+        self.assertIn("- bom [work:projects/p1]: รายการวัตถุดิบที่ใช้ผลิตสินค้าหนึ่งชิ้น "
+                      "(work:projects/p1/glossary.md)", out)
+        self.assertNotIn("byte order mark", out.partition("Map:")[0])
 
     def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,

@@ -13,9 +13,12 @@ finds, cites and grows the shelves registered in ~/.config/kb/shelves (or $KB_SH
     kb related <note>               the notes around it, strongest first, and why: links, replacements, shared
                                     sources, shared neighbours, similar text
     kb recent [--in …] [--days N]   the dated sections written in the last N days (7), newest first
-    kb dict [word]                  the library's dictionary: the words that mean the same as a word (a note's
-                                    title and aliases, or `a = b` lines in a note tagged glossary); find and context
-                                    search them too
+    kb dict [word]                  the library's dictionary: what means the same as a word — confirmed (aliases,
+                                    glossary lines), mined from the notes, near spellings — and which notes say so
+    kb dict --gaps | --eval         searches that found little / how far the mined pairs agree with the glossary
+    kb terms [--in SHELF[:PATH]]    the vocabulary that holds there: the glossaries of that folder, the folders
+                                    above it, its shelf and the general shelf, with definitions (--common: and the
+                                    common lexicon)
     kb index [--rebuild]            bring the search index in step now, checking every file (it keeps itself in
                                     step on every call; --rebuild builds it again from nothing)
     kb lint [--in SHELF[:PATH]]     what would mislead a reader: unreadable frontmatter, ambiguous links, dead
@@ -63,22 +66,24 @@ SECTION = re.compile(r"^## (\d{4}-\d{2}-\d{2}) · from ", re.M)
 SECTION_LINE = re.compile(r"^## (\d{4}-\d{2}-\d{2}) · from (.*)$", re.M)
 THAI_RUN = re.compile(r"[\u0e00-\u0e7f]+")
 LATIN = re.compile(r"[0-9a-z_]+")
-GLOSSARY_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?([^=\n]{1,80}(?:=[^=\n]{1,80})+)$", re.M)
+GLOSSARY_ITEM = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(.+?)[ \t]*$")
+DEFINED_AS = re.compile(r"[ \t]+(?::|—|–)[ \t]+")
 CODE_FENCE = re.compile(r"^(`{3,}|~{3,}).*?^\1[ \t]*$", re.S | re.M)
-SYNONYM = 0.6
 GLOSSARY = """---
 title: {name} glossary
 tags: [glossary]
 as_of: {today}
 ---
 
-The words of this shelf that mean the same, one meaning a line, joined by an equals sign. `kb find` and
-`kb context` search every word of a line when one is asked for; `kb dict <word>` shows them. Grow it with
-`kb add {name}:glossary --source …`, one line a meaning:
+The organisation's vocabulary: words that mean the same, one meaning a line, joined by an equals sign, and after
+` : ` what they mean; `!=` keeps two words apart. It holds on the whole shelf; a project's or a team's own words go
+in a `glossary.md` in its folder. `kb terms --in {name}` lists them, `kb dict --gaps` what searches lacked. Grow
+it with `kb add {name}:glossary --source …`, one line a meaning:
 
 ```
 - ราคา = price = pricing
-- ตัดรอบ = cutoff
+- BOM = bill of materials : รายการวัตถุดิบที่ใช้ผลิตสินค้าหนึ่งชิ้น
+- ราคา != rate
 ```
 """
 FENCE_END = re.compile(r"^---[ \t]*$", re.M)
@@ -221,10 +226,22 @@ def grams(run):
     return [run] if len(run) <= 3 else [run[i:i + 3] for i in range(len(run) - 2)]
 
 
+ZERO_WIDTH = re.compile("[\u200b-\u200d\u2060\ufeff\u00ad]")
+TONE_FIRST = re.compile("([\u0e48-\u0e4b])([\u0e31\u0e34-\u0e37\u0e47])")
+DOUBLED = re.compile("([\u0e31-\u0e3a\u0e47-\u0e4e])\\1+")
+
+
+def norm(text):
+    """Thai typed many ways reads one way: no zero-width or soft-hyphen marks, ํา as ำ, เเ as แ, a tone mark after the
+    vowel above it, no doubled marks. Both the notes and the questions pass through it."""
+    text = ZERO_WIDTH.sub("", text).replace("\u0e4d\u0e32", "\u0e33").replace("\u0e40\u0e40", "\u0e41")
+    return DOUBLED.sub(r"\1", TONE_FIRST.sub(r"\2\1", text))
+
+
 def units(text):
     """The query's units: one English word (and its parts) or one Thai run, each a list of terms."""
     out = []
-    for w in WORD.findall(text.lower()):
+    for w in WORD.findall(norm(text).lower()):
         for run in THAI_RUN.findall(w):
             out.append(grams(run))
         for part in LATIN.findall(THAI_RUN.sub(" ", w)):
@@ -240,38 +257,201 @@ def terms(text):
 
 
 def phrase(text):
-    return " ".join(str(text).lower().split()).strip(" .,;:`*_\"'")
+    return " ".join(norm(str(text)).lower().split()).strip(" .,;:`*_\"'()")
+
+
+BLOCK_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?([^=!\n]{1,80}?)[ \t]*!=[ \t]*([^=!\n]{1,80}?)[ \t]*$", re.M)
+
+
+def glossary_entries(body):
+    """(groups, blocks) of a glossary note. A line `a = b = c` says the words mean the same; ending it with
+    ` : what it means` (or ` — `) defines them, and a line `term : what it means` defines a word alone. A line
+    `a != b` says two words never mean the same, whatever else says so. Lines inside code fences are examples; a
+    word is at most 80 letters, so prose is not taken for an entry. Groups are (words, definition)."""
+    text = CODE_FENCE.sub("", body)
+    blocks = BLOCK_LINE.findall(text)
+    groups = []
+    for line in BLOCK_LINE.sub("", text).splitlines():
+        m = GLOSSARY_ITEM.match(line)
+        if not m or line.lstrip().startswith(("#", ">", "|")):
+            continue
+        parts = DEFINED_AS.split(m.group(1), 1)
+        head, meaning = (parts[0].strip(), parts[1]) if len(parts) == 2 else (m.group(1).strip(), "")
+        words_ = [w for w in head.split("=")] if "=" in head else ([head] if meaning else [])
+        if not words_ or len(meaning) > 500 or any(
+                not w.strip() or len(w.strip()) > 80 or len(w.split()) > 6 for w in words_):
+            continue      # a word of six words at most: a sentence that happens to hold `=` is not an entry
+        groups.append((words_, " ".join(meaning.split())))
+    return groups, blocks
+
+
+# words a note itself says mean the same (mined, not confirmed: they count less and reach one step only)
+
+STOP = {"the", "a", "an", "of", "and", "or", "for", "to", "in", "on", "at", "by", "with", "is", "are", "be", "as",
+        "from", "see", "e.g", "i.e", "eg", "ie"}
+DEF_PAREN = re.compile(r"[(（][ \t]*([^()（）\n]{1,60}?)[ \t]*[)）]")
+DEF_WORDS = re.compile(r"[ \t]*(หรือที่เรียกว่า|หรือเรียกว่า|เรียกอีกอย่างว่า|ย่อมาจาก|"
+                       r"also known as|a\.k\.a\.|aka|stands for|short for)[ \t]*", re.I)
+STRONG_WORDS = {"ย่อมาจาก", "stands for", "short for"}
+
+
+def is_acronym(text):
+    return bool(re.fullmatch(r"[A-Z][A-Z0-9&]{1,7}s?", text))
+
+
+def spells(words_, acronym):
+    """The words' initials spell the acronym, with or without its small words (SLA, MTTR, POS)."""
+    a = (acronym[:-1] if acronym.endswith("s") else acronym).lower()    # APIs → api; POS stays pos
+    return bool(words_) and words_[0].lower() not in STOP and a in (
+        "".join(w[0] for w in words_ if w.lower() not in STOP).lower(), "".join(w[0] for w in words_).lower())
+
+
+SENTENCE = re.compile(r".*[.,;:!?)\]][ \t]+")
+
+
+def latin_tail(text, most=4):
+    """The last English words before a point, within its sentence (at most `most`, no stop word first), or ''. An
+    acronym last is taken alone."""
+    text = SENTENCE.sub("", text.rstrip(" \t,;:"))
+    m = re.search(r"([A-Za-z][\w'-]*(?:[ \t]+[A-Za-z][\w'-]*){0,%d})[ \t]*$" % (most - 1), text)
+    ws = m.group(1).split() if m else []
+    if ws and is_acronym(ws[-1]) and most > 1 and not all(is_acronym(w) for w in ws):
+        return ws[-1]
+    while ws and ws[0].lower() in STOP:
+        ws = ws[1:]
+    return " ".join(ws)
+
+
+def latin_head(text, most=4):
+    m = re.match(r"[ \t]*([A-Za-z][\w'-]*(?:[ \t]+[A-Za-z][\w'-]*){0,%d})" % (most - 1), text)
+    ws = m.group(1).split() if m else []
+    while ws and ws[-1].lower() in STOP:
+        ws = ws[:-1]
+    return " ".join(ws)
+
+
+def thai_end(text, analyzer, last):
+    """The Thai word at the end (`last`) or start of a text: without a word cutter, a run of ten letters or fewer
+    whole; with one, its last (first) word, joined by the word beside it when it is three letters or fewer and that
+    one is no stop word (ระบบ|จะ|ตัด|รอบ → ตัดรอบ, ใน|คิว → คิว); '' when it cannot tell."""
+    text = text.rstrip(" \t,;:") if last else text.lstrip(" \t,;:")
+    m = re.search(r"([\u0e00-\u0e7f]+)$", text) if last else re.match(r"([\u0e00-\u0e7f]+)", text)
+    if not m:
+        return ""
+    run = norm(m.group(1))
+    if analyzer is None:
+        return run if len(run) <= 10 else ""
+    ws = analyzer.cut_run(run)
+    if not last:
+        ws = ws[::-1]
+    if not ws or ws[-1] in analyzer.stopwords:
+        return ""
+    pick = ws[-1:]
+    if len(ws[-1]) <= 3 and len(ws) > 1 and ws[-2] not in analyzer.stopwords:
+        pick = ws[-2:]
+    return "".join(pick if last else pick[::-1])
+
+
+def term_of(text):
+    """A dictionary word from mined text, or '' when it is not one: 2–40 letters, at most five words, no path,
+    URL, file name, number or code."""
+    t = phrase(text)
+    if not (2 <= len(t) <= 40) or len(t.split()) > 5:
+        return ""
+    if re.search(r"https?:|[/\\:@#=<>{}\[\]|]|\.\w{1,4}$|^[\d\s.,:-]+$", t):
+        return ""
+    return t
+
+
+def mine_pairs(body, analyzer=None):
+    """Pairs of words a note itself says mean the same, as (a, b, kind):
+    `ตัดรอบ (cutoff)` and `cutoff (ตัดรอบ)` (paren: Thai and English side by side), `SLA (service level agreement)`
+    and back (abbr: the initials spell it), `X หรือที่เรียกว่า Y` / `X aka Y` (aka), `X ย่อมาจาก Y` / `X stands for Y`
+    (stands). Code is left out."""
+    text = re.sub(r"`[^`\n]*`", " ", CODE_FENCE.sub("", body))
+    out = []
+    for line in text.splitlines():
+        for m in DEF_PAREN.finditer(line):
+            inner, left = m.group(1).strip(), line[:m.start()]
+            found = None
+            if is_acronym(inner):
+                ws = SENTENCE.sub("", left.rstrip(" \t,;:")).split()[-8:]
+                found = next(((" ".join(ws[k:]), inner, "abbr") for k in range(len(ws)) if spells(ws[k:], inner)),
+                             None)
+            elif is_acronym(latin_tail(left, 1)) and spells(inner.split(), latin_tail(left, 1)):
+                found = (latin_tail(left, 1), inner, "abbr")
+            elif THAI.search(inner) and not re.search("[A-Za-z]", inner) and not THAI.search(left[-1:] or "x"):
+                found = (latin_tail(left), inner, "paren")
+            elif re.search("[A-Za-z]", inner) and not THAI.search(inner) and THAI.search(left.rstrip()[-1:] or "x"):
+                found = (thai_end(left, analyzer, True), inner, "paren")
+            if found:
+                out.append(found)
+        for m in DEF_WORDS.finditer(line):
+            left, right, word = line[:m.start()], line[m.end():], m.group(1).lower()
+            a = thai_end(left, analyzer, True) if THAI.search(left.rstrip()[-1:] or "x") else latin_tail(left)
+            b = thai_end(right, analyzer, False) if THAI.search(right.lstrip()[:1] or "x") else latin_head(right, 6)
+            kind = "stands" if word in STRONG_WORDS else "aka"
+            if (is_acronym(a) and spells(b.split(), a)) or (is_acronym(b) and spells(a.split(), b)):
+                kind = "abbr"
+            out.append((a, b, kind))
+    pairs = []
+    for a, b, kind in out:
+        a, b = term_of(a), term_of(b)
+        if a and b and a != b:
+            pairs.append((a, b, kind))
+    return list(dict.fromkeys(pairs))
 
 
 class Analyzer:
     """How a note's text becomes index terms (extension point 1). Its name and version are kept in the index: an
     index made by another analyzer is rebuilt, never read with the wrong terms. This one needs nothing outside
     Python: English words lightly stemmed, Thai by three-letter pieces."""
-    name, version = "kb", 1
+    name, version = "kb", 2
 
     def words(self, text):
         """Thai words of the text, for an analyzer that can cut Thai into words; this one cannot."""
+        return []
+
+    def cut_run(self, run):
+        return []
+
+    def translit(self, words_):
+        """(Thai, English) pairs of loanwords among the words, from a transliteration table; this one has none."""
         return []
 
 
 class ThaiWords(Analyzer):
     """Plan B: PyThaiNLP's newmm cuts Thai into words, with the library's own Thai names and glossary words added to
     its dictionary. Used only while indexing; a search never imports it (see Library.thai_query)."""
-    name, version = "kb+pythainlp", 1
+    name, version = "kb+pythainlp", 2
 
     def __init__(self, extra=()):
         from pythainlp.corpus import thai_words
         from pythainlp.tokenize import word_tokenize
         from pythainlp.util import dict_trie
         self.cut = word_tokenize
-        self.trie = dict_trie(set(thai_words()) | {w for w in extra if THAI.search(w)})
+        from pythainlp.corpus import thai_stopwords
+        self.trie = dict_trie(set(thai_words()) | {norm(w) for w in extra if THAI.search(w)})
+        self.stopwords = set(thai_stopwords())
+        try:   # Wannaphong's Thai–English transliteration dictionary, shipped with PyThaiNLP
+            from pythainlp.corpus.th_en_translit import TRANSLITERATE_DICT, TRANSLITERATE_EN
+            self.table = {norm(k): [phrase(e) for e in v[TRANSLITERATE_EN]] for k, v in TRANSLITERATE_DICT.items()}
+        except (ImportError, KeyError, TypeError, AttributeError):
+            self.table = {}
+
+    def cut_run(self, run):
+        return [w for w in self.cut(norm(run), custom_dict=self.trie, engine="newmm", keep_whitespace=False)
+                if THAI.search(w)]
 
     def words(self, text):
         out = []
-        for run in THAI_RUN.findall(text.lower()):
-            out += [w for w in self.cut(run, custom_dict=self.trie, engine="newmm", keep_whitespace=False)
-                    if THAI.search(w)]
+        for run in THAI_RUN.findall(norm(text).lower()):
+            out += self.cut_run(run)
         return out
+
+    def translit(self, words_):
+        """ออร์เดอร์ → order, เซิร์ฟเวอร์ → server: loanwords, by the table (about 3,800 words)."""
+        return [(w, e) for w in sorted(set(words_)) for e in self.table.get(w, []) if term_of(e)]
 
 
 def thai_available():
@@ -331,21 +511,28 @@ def analyze(item):
         end = marks[k + 1].start() if k + 1 < len(marks) else len(body)
         first = next((l.strip() for l in body[m.end():end].splitlines() if l.strip()), "")
         sections.append((m.group(1), m.group(2).strip(), first[:200]))
-    groups = [[title, *aliases]] if aliases else []
-    if "glossary" in tags:
-        groups += [m.group(1).split("=") for m in GLOSSARY_LINE.finditer(CODE_FENCE.sub("", body))]
-    groups = [g for g in ([w for w in dict.fromkeys(phrase(x) for x in g) if len(w) >= 2 and terms(w)]
-                          for g in groups) if g]
+    groups, blocks = ([([title, *aliases], "", "shelf")] if aliases else []), []
+    if "glossary" in tags or stem_ == "glossary":     # a glossary by its tag, or by its file name
+        more, blocks = glossary_entries(body)
+        groups += [(g, meaning, "folder") for g, meaning in more]
+    groups = [(ws, meaning, kind) for ws, meaning, kind in (
+        ([w for w in dict.fromkeys(phrase(x) for x in g) if len(w) >= 2 and terms(w)], meaning, kind)
+        for g, meaning, kind in groups) if ws]
+    blocks = [(phrase(a), phrase(b)) for a, b in blocks if phrase(a) and phrase(b) and phrase(a) != phrase(b)]
     body_terms = terms(body)
     name_terms = terms(" ".join([title, *aliases, stem_]))
     weight = Counter(body_terms)
     for t in name_terms:
         weight[t] += 3
-    thai = current_analyzer().words(body + "\n" + " ".join(names))
+    analyzer = current_analyzer()
+    thai = analyzer.words(body + "\n" + " ".join(names))
+    pairs = mine_pairs(body, analyzer if isinstance(analyzer, ThaiWords) else None)
+    pairs += [(a, b, "translit") for a, b in analyzer.translit(thai)]
     return rel, {
         "mtime": st.st_mtime_ns, "size": st.st_size, "ino": st.st_ino, "hash": digest,
         "title": title, "meta": meta, "names": names, "tags": tags, "links": links,
         "dates": [str(meta.get("as_of") or "")] + [s[0] for s in sections], "sections": sections, "groups": groups,
+        "pairs": pairs, "blocks": blocks,
         "sources": sorted({re.sub(r":\d+(?:-\d+)?$", "", str(v).strip().lower())
                            for v in as_list(meta.get("sources")) if str(v).strip()}),
         "derived": {kind: (version, fn(meta, body)) for kind, (version, fn) in ENRICHERS.items()},
@@ -380,7 +567,7 @@ def current_analyzer():
 
 # the index
 
-INDEX_VERSION = 1          # what the index keeps, and how: another version is rebuilt from the files
+INDEX_VERSION = 3          # what the index keeps, and how: another version is rebuilt from the files
 RACY_NS = 2_000_000_000    # a file changed within 2 s of being indexed is checked again (git's racy-clean rule)
 BIG_SHELF = 50_000         # a shelf this big runs `git status` at most every KB_FRESH seconds, not every call
 PARALLEL = 2_000           # this many files to index at once are worked out in several processes
@@ -405,12 +592,22 @@ create index if not exists source_id on source(id);
 create table if not exists section(id integer, date text, source text, first text);
 create index if not exists section_date on section(date);
 create index if not exists section_id on section(id);
-create table if not exists syn(grp integer, word text, first text, id integer);
+create table if not exists syn(grp integer, word text, first text, id integer, scope text, kind text);
+create index if not exists syn_kind on syn(kind);
 create index if not exists syn_word on syn(word);
 create index if not exists syn_first on syn(first);
 create index if not exists syn_grp on syn(grp);
 create index if not exists syn_id on syn(id);
 create table if not exists thai(word text primary key);
+create table if not exists pair(a text, b text, kind text, first text, id integer, scope text);
+create index if not exists pair_a on pair(a);
+create index if not exists pair_first on pair(first);
+create index if not exists pair_id on pair(id);
+create table if not exists block(a text, b text, id integer);
+create table if not exists define(grp integer primary key, word text, text text, scope text, id integer);
+create index if not exists define_id on define(id);
+create index if not exists block_a on block(a);
+create index if not exists block_id on block(id);
 create table if not exists derived(id integer, kind text, version integer, value text);
 create index if not exists derived_value on derived(kind, value);
 create index if not exists derived_id on derived(id);
@@ -549,8 +746,10 @@ class Library:
             return self.setting("analyzer", want)
         if name in ANALYZERS and self.setting("analyzer_version") != str(ANALYZERS[name].version):
             print(f"kb: {name} has changed since the index was built: building it again", file=sys.stderr)
-            for table in ("note", "name", "link", "source", "section", "syn", "thai", "derived", "fts", "shelf"):
+            for table in ("note", "name", "link", "source", "section", "syn", "thai", "derived", "fts", "shelf",
+                          "pair", "block", "define"):
                 self.db.execute(f"delete from {table}")
+            self.db.execute("delete from meta where key = 'lexicon'")
             self.setting("analyzer_version", str(ANALYZERS[want].version))
             return self.setting("analyzer", want)
         if name != want:
@@ -584,6 +783,7 @@ class Library:
                 if registered.get(name) != root:
                     self.drop_shelf(name)
             self.analyzer = self.analyzer_name()
+            self.load_lexicon()
             # plan every shelf first: the word cutter's dictionary takes the library's words from every file about
             # to be indexed, on whichever shelf (a glossary on general cuts the Thai of a note on org-a)
             plans = [self.plan_shelf(name, root, force) for name, root in shelves().items()]
@@ -595,6 +795,33 @@ class Library:
         except BaseException:
             self.db.execute("rollback")
             raise
+
+    def load_lexicon(self):
+        """The common lexicon (library/lexicon.md, or KB_LEXICON) as groups and blocks of note 0, loaded again only
+        when the file changes."""
+        path = lexicon_path()
+        try:
+            text = path.read_text("utf-8") if path else ""
+        except OSError:
+            text = ""
+        stamp = hashlib.sha1(text.encode()).hexdigest()
+        if self.setting("lexicon") == stamp:
+            return
+        self.db.execute("delete from syn where id = 0")
+        self.db.execute("delete from block where id = 0")
+        self.db.execute("delete from define where id = 0")
+        groups, blocks = glossary_entries(text)
+        rows, meanings = [], []
+        for k, (g, meaning) in enumerate(groups):
+            ws = [w for w in dict.fromkeys(phrase(x) for x in g) if len(w) >= 2 and terms(w)]
+            rows += [(-(k + 1), w, terms(w)[0], 0, "", "lexicon") for w in ws]
+            if ws and meaning:
+                meanings.append((-(k + 1), ws[0], meaning, "", 0))
+        self.db.executemany("insert into syn values (?, ?, ?, ?, ?, ?)", rows)
+        self.db.executemany("insert into define values (?, ?, ?, ?, ?)", meanings)
+        self.db.executemany("insert into block values (?, ?, 0)",
+                            [r for a, b in blocks for r in ((phrase(a), phrase(b)), (phrase(b), phrase(a)))])
+        self.setting("lexicon", stamp)
 
     def drop_shelf(self, name):
         for (i,) in self.db.execute("select id from note where shelf = ?", (name,)).fetchall():
@@ -690,9 +917,8 @@ class Library:
             except OSError:
                 continue
             found |= {phrase(x) for x in [meta.get("title") or "", *as_list(meta.get("aliases"))]}
-            if "glossary" in {str(t).lower() for t in as_list(meta.get("tags"))}:
-                found |= {phrase(x) for m in GLOSSARY_LINE.finditer(CODE_FENCE.sub("", body))
-                          for x in m.group(1).split("=")}
+            if "glossary" in {str(t).lower() for t in as_list(meta.get("tags"))} or Path(full).stem == "glossary":
+                found |= {phrase(x) for g, _ in glossary_entries(body)[0] for x in g}
         return sorted(w for w in found if THAI.search(w))
 
     def index_files(self, name, root, rels):
@@ -756,9 +982,21 @@ class Library:
         self.db.executemany("insert into link values (?, ?, ?)", rows)
         self.db.executemany("insert into source values (?, ?)", [(s, i) for s in d["sources"]])
         self.db.executemany("insert into section values (?, ?, ?, ?)", [(i, *s) for s in d["sections"]])
-        self.db.executemany("insert into syn values (?, ?, ?, ?)",
-                            [(i * 1000 + k, w, terms(w)[0], i) for k, g in enumerate(d["groups"]) for w in g])
+        scopes = {"shelf": scope_of(name), "folder": scope_of(name, rel)}
+        self.db.executemany("insert into syn values (?, ?, ?, ?, ?, ?)",
+                            [(i * 1000 + k, w, terms(w)[0], i, scopes[kind], "alias" if kind == "shelf" else "glossary")
+                             for k, (g, _, kind) in enumerate(d["groups"]) for w in g])
+        self.db.executemany("insert into define values (?, ?, ?, ?, ?)",
+                            [(i * 1000 + k, g[0], meaning, scopes[kind], i)
+                             for k, (g, meaning, kind) in enumerate(d["groups"]) if meaning])
         self.db.executemany("insert or ignore into thai values (?)", [(w,) for w in d["thai"]])
+        self.db.executemany("insert into pair values (?, ?, ?, ?, ?, ?)",
+                            [row for a, b, kind in d["pairs"]
+                             for row in ((a, b, kind, terms(a)[0], i, scopes["shelf"]),
+                                         (b, a, kind, terms(b)[0], i, scopes["shelf"]))
+                             if terms(a) and terms(b)])
+        self.db.executemany("insert into block values (?, ?, ?)",
+                            [row for a, b in d["blocks"] for row in ((a, b, i), (b, a, i))])
         self.db.executemany("insert into derived values (?, ?, ?, ?)",
                             [(i, kind, version, v) for kind, (version, values) in d["derived"].items()
                              for v in values])
@@ -766,7 +1004,7 @@ class Library:
     def forget(self, i):
         self.db.execute("delete from fts where rowid = ?", (i,))
         for table, key in (("note", "id"), ("name", "id"), ("link", "src"), ("source", "id"), ("section", "id"),
-                           ("syn", "id"), ("derived", "id")):
+                           ("syn", "id"), ("derived", "id"), ("pair", "id"), ("block", "id"), ("define", "id")):
             self.db.execute(f"delete from {table} where {key} = ?", (i,))
 
     # reading
@@ -890,6 +1128,8 @@ class Library:
             cut = self.thai_query(run)
             if cut:
                 return "words : " + quoted(" ".join(cut))
+        if len(unit) == 1 and len(unit[0]) == 2 and THAI.search(unit[0]):
+            return quoted(unit[0]) + "*"     # a two-letter Thai word: the start of a three-letter piece (ทำ → ทำใ)
         return "body : " + quoted(" ".join(unit)) if len(unit) > 1 else quoted(unit[0])
 
     def lexical(self, qunits, where, limit=500, every=False):
@@ -916,9 +1156,9 @@ class Library:
             exprs = [f"({self.unit_expr(u, fast)})" for u in qunits]
             for i, s in self.fts(" AND ".join(exprs), where, limit):
                 hits[i] = max(hits.get(i, 0), s)
-            if len(hits) >= 20 or every or len(qunits) == 1:
-                if hits or not thai:
-                    break
+            if len(hits) >= 20:
+                break
+            if every or len(qunits) == 1:
                 continue
             common = max(1000, self.df_total() // 20)
             rarity = [min(self.df(t) for t in u) for u in qunits]
@@ -967,6 +1207,43 @@ def library():
     return LIBRARY
 
 
+def scope_of(shelf, rel=None):
+    """Where a word of the dictionary holds. The general shelf and the common lexicon: everywhere (""). A glossary:
+    its folder and below ("org-a:projects/p1", or "org-a" at the shelf's top). Aliases and mined pairs: their shelf."""
+    if not shelf or shelf == "general":
+        return ""
+    folder = rel.rsplit("/", 1)[0] if rel and "/" in rel else ""
+    return f"{shelf}:{folder}" if folder else shelf
+
+
+def scope_holds(outer, inner):
+    """`outer` holds `inner`: everywhere holds all; a shelf its folders; a folder its sub-folders."""
+    if outer == "" or outer == inner:
+        return True
+    return inner.startswith(outer + (":" if ":" not in outer else "/"))
+
+
+def scope_meet(a, b):
+    """Where both hold: the narrower of two nested scopes; None when they are apart (p1 and p2 never meet)."""
+    return b if scope_holds(a, b) else a if scope_holds(b, a) else None
+
+
+def scope_where(scope):
+    """A scope as `--in`'s (shelf, folder), None for everywhere."""
+    if not scope:
+        return None
+    shelf, _, folder = scope.partition(":")
+    return shelf, folder
+
+
+def where_scope(where):
+    return "" if not where else where[0] + (f":{where[1]}" if where[1] else "")
+
+
+def scope_name(scope):
+    return scope or "everywhere"
+
+
 def scope_sql(where, prefix=""):
     """`--in shelf:folder` as SQL on note.rel (the shelf is matched apart)."""
     if not where or not where[1]:
@@ -977,9 +1254,10 @@ def scope_sql(where, prefix=""):
 
 def text_retriever(lib, query, where, lexicon, limit):
     """(score, note), best first. A name or alias hit leads, then a tag hit, then BM25 (FTS5) over the terms; a word
-    the library's dictionary says means the same counts at 0.6. A note tagged glossary is not an answer."""
+    the library's dictionary says means the same counts by its tier (0.6 confirmed, 0.3–0.5 mined or a spelling). A
+    note tagged glossary is not an answer."""
     q = " ".join(query.lower().split())
-    qunits = units(q)
+    qunits = units(lexicon.split(q) if lexicon else q)
     qset = {t for u in qunits for t in u}
     qw = words(q)
     if not qset:
@@ -995,20 +1273,26 @@ def text_retriever(lib, query, where, lexicon, limit):
         for i, _ in lib.fts(" OR ".join(f"(tags : {quoted(stem(w))})" for w in qw), where, 2000):
             score.setdefault(i, 0.0)
     slots = []
-    for _, others in (lexicon.expand(q) if lexicon else []):
+    for _, others in (lexicon.expand(q, where_scope(where)) if lexicon else []):
         alt = Counter()
-        for w in others:
-            for i, s in lib.lexical(units(w), where, every=True).items():
-                alt[i] = max(alt[i], s)
-            for (i,) in lib.db.execute("select id from name where name = ?", (w,)):
-                alt[i] += 20
+        for w, weight, _, held in others:
+            # a word counts only for the notes where it holds: one project's BOM is not another's
+            inside_ = scope_where(held) if held else where
+            for i, s in lib.lexical(units(w), inside_, every=True).items():
+                alt[i] = max(alt[i], weight * s)
+            sql, args = scope_sql(inside_, "note.")
+            for (i,) in lib.db.execute(
+                    f"select name.id from name join note on note.id = name.id where name.name = ?"
+                    f"{' and note.shelf = ?' if inside_ else ''}{sql}", (w, *((inside_[0],) if inside_ else ()),
+                                                                          *args)):
+                alt[i] += 20 * weight
         slots.append(alt)
         for i in alt:
             score.setdefault(i, 0.0)
     ranked = []
     for i, names, tags in lib.bonuses(score, where):
         names, tags = set(json.loads(names)), set(json.loads(tags))
-        if "glossary" in tags and q not in names:
+        if ("glossary" in tags or "glossary" in names) and q not in names:   # the dictionary, not an answer
             continue
         s = score[i] + (100.0 if q in names else 0.0)
         for name in names:
@@ -1016,7 +1300,7 @@ def text_retriever(lib, query, where, lexicon, limit):
             if nset and (nset <= qset or qset <= nset):
                 s += 20
         s += 10 * len(qw & tags)
-        s += sum(SYNONYM * slot.get(i, 0) for slot in slots)
+        s += sum(slot.get(i, 0) for slot in slots)
         if s > 0:
             ranked.append((s, i))
     ranked.sort(key=lambda x: -x[0])
@@ -1046,6 +1330,14 @@ def parallel_from():
         return PARALLEL
 
 
+def lexicon_path():
+    """The common lexicon: KB_LEXICON names another file, `off` leaves it out; else library/lexicon.md beside kb."""
+    where = os.environ.get("KB_LEXICON") or ""
+    if where == "off":
+        return None
+    return Path(where).expanduser() if where else Path(__file__).resolve().parent.parent / "library" / "lexicon.md"
+
+
 def fresh_ns():
     try:
         return int(os.environ.get("KB_FRESH") or 60) * 1_000_000_000
@@ -1053,71 +1345,252 @@ def fresh_ns():
         return 60_000_000_000
 
 
+TIERS = {"same": 0.6, "common": 0.5, "spelling": 0.5, "abbr": 0.4, "stands": 0.4, "paren": 0.3, "aka": 0.3,
+         "translit": 0.3}
+STRONG = {"abbr", "stands", "aka", "translit"}   # one note (or PyThaiNLP's table) says it plainly enough
+# ("paren" needs two: brackets hold many things besides a translation)
+
+
+def distance(a, b, most):
+    """Edit distance, given up past `most`."""
+    if abs(len(a) - len(b)) > most:
+        return most + 1
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
+        if min(row) > most:
+            return most + 1
+    return row[-1]
+
+
 class Lexicon:
-    """The library's own dictionary: words that mean the same. A note's title with its aliases is one group; so is
-    each line `ราคา = price = pricing` in a note tagged `glossary` (outside code fences). Groups that share a word
-    become one: the closure is walked in the index from the words asked about, never over the whole library."""
+    """The library's own dictionary, in tiers.
+
+    same: a note's title with its aliases, and each line `ราคา = price = pricing` of a note tagged glossary. Groups
+    that share a word become one (the closure is walked in the index from the words asked about).
+    mined: what the notes themselves say — `ตัดรอบ (cutoff)`, `SLA (service level agreement)`, `X aka Y`,
+    `X ย่อมาจาก Y`, and loanwords by PyThaiNLP's table (ออร์เดอร์ → order). A pair counts once two notes say it (one
+    for an acronym, `ย่อมาจาก` or the table), at a lower weight, and reaches one step only: mined pairs never chain.
+    spelling: a word the library hardly has is matched to one within an edit or two (อีเมล์ → อีเมล).
+    A glossary line `a != b` stops a pair, whatever else says so. Nobody has to approve anything; every pair can be
+    traced to the notes that say it (`kb dict <word>`)."""
 
     def __init__(self, lib):
-        self.lib = lib
+        self.lib, self.db, self.memo = lib, lib.db, {}
 
-    def closure(self, start):
-        db, seen, todo = self.lib.db, set(start), list(start)
-        while todo and len(seen) < 200:
+    def reach(self, start, common=True, avoid=(), scope=""):
+        """{word: where it holds} joined to these through confirmed groups (and the common lexicon's, unless
+        `common` is off), never through a group (a line) that holds a word in `avoid`. Each group holds in its own
+        scope; a word reached through two holds where both do (the narrower of nested scopes), and a path through
+        scopes apart (one project's glossary and another's) leads nowhere."""
+        best, todo = {w: scope for w in start}, list(start)
+        only = "" if common else " and id != 0"
+        while todo and len(best) < 200:
             w = todo.pop()
-            grps = [g for (g,) in db.execute("select grp from syn where word = ?", (w,))]
-            for g in grps:
-                for (x,) in db.execute("select word from syn where grp = ?", (g,)):
-                    if x not in seen:
-                        seen.add(x)
+            for g, where in self.db.execute(f"select distinct grp, scope from syn where word = ?{only}",
+                                            (w,)).fetchall():
+                members = [x for (x,) in self.db.execute("select word from syn where grp = ?", (g,))]
+                if avoid and any(x in avoid for x in members):
+                    continue
+                held = scope_meet(best[w], where or "")
+                if held is None:
+                    continue
+                for x in members:
+                    if x not in best or (best[x] != held and scope_holds(held, best[x])):
+                        best[x] = held
                         todo.append(x)
-        return sorted(seen)
+        return best
+
+    def closure(self, start, common=True, avoid=()):
+        return sorted(self.reach(start, common, avoid))
+
+    def blocked(self, w):
+        return {b for (b,) in self.db.execute("select b from block where a = ?", (w,))}
+
+    def mined(self, w):
+        """[(word, kind, notes, scope)] the notes pair with w and that count: said by two notes, or once in a strong
+        form. A pair said on one shelf holds on that shelf; said on several, everywhere."""
+        best = {}
+        for b, kind, n, where in self.db.execute(
+                "select b, kind, count(distinct id), group_concat(distinct scope) from pair where a = ? "
+                "group by b, kind", (w,)):
+            where = where if where and "," not in where else ""
+            if (n >= 2 or kind in STRONG) and (b not in best or TIERS[kind] > TIERS[best[b][0]]):
+                best[b] = (kind, n, where)
+        return [(b, k, n, sc) for b, (k, n, sc) in sorted(best.items())]
+
+    def common(self, word):
+        """A word in over 5% of the notes says little: it is never added to a search as meaning the same."""
+        us = units(word)
+        return bool(us) and all(self.lib.unit_df(u) > max(50, self.lib.df_total() // 20) for u in us)
 
     def known(self, w):
-        return self.lib.db.execute("select 1 from syn where word = ?", (w,)).fetchone() is not None
+        return any(self.db.execute(f"select 1 from {t} where {c} = ? limit 1", (w,)).fetchone()
+                   for t, c in (("syn", "word"), ("pair", "a")))
 
     def lookup(self, word):
-        """The group a word belongs to (by spelling, or by its terms: retries finds retry), else []."""
+        """The word as the dictionary knows it (by spelling, or by its terms: retries finds retry), else ''."""
         w = phrase(word)
         if self.known(w):
-            return self.closure([w])
+            return w
         seq = terms(w)
-        if not seq:
-            return []
-        for (x,) in self.lib.db.execute("select distinct word from syn where first = ?", (seq[0],)):
-            if terms(x) == seq:
-                return self.closure([x])
-        return []
+        for t, c, f in (("syn", "word", "first"), ("pair", "a", "first")):
+            for (x,) in self.db.execute(f"select distinct {c} from {t} where {f} = ?", (seq[:1] or [""])[:1]):
+                if terms(x) == seq:
+                    return x
+        return ""
 
-    def expand(self, query):
-        """[(the words found in the query, the other words that mean the same)], each group once."""
-        qt, out, seen = terms(query), [], set()
-        firsts = sorted(set(qt))
-        if not firsts:
-            return []
-        rows = self.lib.db.execute(
-            f"select distinct word, first from syn where first in ({','.join('?' * len(firsts))})", firsts).fetchall()
-        for i, t in enumerate(qt):
-            for w, first in rows:
-                if first != t:
-                    continue
-                seq = terms(w)
-                if qt[i:i + len(seq)] != seq:
-                    continue
-                group = tuple(self.closure([w]))
-                if group in seen:
-                    continue
-                seen.add(group)
-                others = [x for x in group if not (set(terms(x)) <= set(qt))]
-                if others:
-                    out.append((w, others))
+    def tokens(self, text):
+        """The words of a text as the dictionary compares them: English stemmed, Thai cut by the index's own
+        vocabulary (else each run whole), so a word matches only a whole word — รอบ never inside ตัดรอบ."""
+        out = []
+        for t in WORD.findall(norm(text).lower()):
+            for part in re.split(r"([\u0e00-\u0e7f]+)", t):
+                if THAI.search(part):
+                    out += self.lib.thai_query(part) or self.cut(part)
+                elif part.strip(".-"):
+                    out += [stem(x) for x in LATIN.findall(part)]
         return out
 
-    def said(self, group):
-        return self.lib.ordered(self.lib.notes(i for w in group for (i,) in self.lib.db.execute(
+    def split(self, query):
+        """The question with each Thai run spaced into the dictionary's words (เว็บค้าง → เว็บ ค้าง), so each is
+        searched as a word of its own; a run it cannot cut stays whole."""
+        out = []
+        for w in norm(query).split():
+            out.append(re.sub(r"[\u0e00-\u0e7f]+", lambda m: " ".join(
+                self.lib.thai_query(m.group(0)) or self.cut(m.group(0))), w))
+        return " ".join(out)
+
+    def cut(self, run):
+        """A Thai run cut by the dictionary's own Thai words, longest first, three letters at least; what is left
+        between them stays whole (ระบบล่มตอนเช้า → ระบบ|ล่ม|ตอนเช้า when ระบบ and ล่ม are known)."""
+        if not hasattr(self, "thai_known"):
+            thai = ("\u0e00", "\u0e80")     # words that start with a Thai letter: a range of the word indexes
+            found = {w for (w,) in self.db.execute(
+                "select distinct word from syn where word >= ? and word < ?", thai)} | {w for (w,) in self.db.execute(
+                "select distinct a from pair where a >= ? and a < ?", thai)}
+            self.thai_known = {w for w in found if " " not in w}
+            self.thai_longest = max(map(len, self.thai_known), default=0)
+        out, rest, i = [], "", 0
+        while i < len(run):
+            for j in range(min(len(run), i + self.thai_longest), i + 2, -1):
+                if run[i:j] in self.thai_known:
+                    out += [rest] if rest else []
+                    out.append(run[i:j])
+                    rest, i = "", j
+                    break
+            else:
+                rest += run[i]
+                i += 1
+        return out + ([rest] if rest else [])
+
+    def partners(self, w, qt=(), scope=""):
+        """[(word, weight, kind, scope)] that mean the same as w, each with where it holds: its confirmed groups, the
+        common lexicon's, then its mined pairs, less what is blocked — within `scope` (the search's `--in`)."""
+        blocked = self.blocked(w)
+        stop = blocked | {w}
+        inside = lambda x: bool(qt) and set(terms(x)) <= set(qt)
+        mine = self.reach([w], common=False, avoid=blocked, scope=scope)
+        out = [(x, TIERS["same"], "same", sc) for x, sc in sorted(mine.items()) if x not in stop and not inside(x)]
+        out += [(x, TIERS["common"], "common", sc) for x, sc in sorted(self.reach([w], avoid=blocked,
+                                                                                 scope=scope).items())
+                if x not in mine and x not in stop and not inside(x) and not self.common(x)]
+        have = {x for x, *_ in out} | stop
+        for x, kind, _, where in self.mined(w):
+            held = scope_meet(scope, where)
+            if held is not None and x not in have and not inside(x) and not self.common(x):
+                out.append((x, TIERS[kind], kind, held))
+                have.add(x)
+        return out
+
+    def near(self, word):
+        """Words of the library within an edit (two for a longer word) of one it hardly has: อีเมล์ → อีเมล."""
+        if len(word) < 4 or re.search(r"\d", word):
+            return []     # an id (BUG-12, n12345) has no spelling to be near
+        most = 1 if len(word) <= 6 else 2
+        lo, hi, start = len(word) - most, len(word) + most, word[:2]
+        found = set()
+        for table, col in (("syn", "word"), ("pair", "a"), ("name", "name"), ("thai", "word")):
+            found |= {w for (w,) in self.db.execute(
+                f"select distinct {col} from {table} where {col} >= ? and {col} < ? and length({col}) between ? and ? "
+                f"limit 3000", (start, start[:-1] + chr(ord(start[-1]) + 1), lo, hi))}
+        scored = sorted((distance(word, w, most), w) for w in found if w != word)
+        return [w for d, w in scored if d <= most][:3]
+
+    def matched(self, query):
+        """The dictionary's words that are whole words of the question (รอบ never inside ตัดรอบ)."""
+        qt = terms(query)
+        firsts = sorted(set(qt))
+        rows = set()
+        if firsts:
+            marks = ",".join("?" * len(firsts))
+            for t, c in (("syn", "word"), ("pair", "a")):
+                rows |= set(self.db.execute(f"select distinct {c}, first from {t} where first in ({marks})", firsts))
+        qw = self.tokens(query)
+        out = []
+        for w, _ in sorted(rows):
+            seq = self.tokens(w)
+            if seq and w not in out and any(qw[i:i + len(seq)] == seq for i in range(len(qw) - len(seq) + 1)):
+                out.append(w)
+        return out
+
+    def definitions(self, query, scope=""):
+        """[(word, definition, scope, note or None)] of the question's words, by the glossaries that hold in
+        `scope` (all of them when the search has no `--in`): what a project, a team or the organisation means."""
+        out = []
+        for w in self.matched(query):
+            for head, text, where, i in self.db.execute(
+                    "select distinct define.word, define.text, define.scope, define.id from define join syn on "
+                    "syn.grp = define.grp where syn.word = ? order by define.scope", (w,)):
+                if scope_meet(scope, where or "") is not None:
+                    out.append((head, text, where or "", self.lib.note(i) if i else None))
+        return list(dict.fromkeys(out))
+
+    def expand(self, query, scope=""):
+        """[(a word of the query, [(word, weight, kind, scope)])]: what else a search for it looks for, and where
+        each holds, each word once."""
+        if (query, scope) in self.memo:
+            return self.memo[(query, scope)]
+        qt, out, seen = terms(query), [], set()
+        for w in self.matched(query):
+            others = [p for p in self.partners(w, qt, scope) if p[0] not in seen]
+            seen |= {x for x, *_ in others}
+            if others:
+                out.append((w, others))
+        # the nearest spellings the library does have, of the words as typed (not their stems)
+        typed = [t for w in WORD.findall(norm(query).lower()) for t in (self.cut(w) if THAI.search(w) else [w])]
+        for token in dict.fromkeys(typed):
+            # a word the library hardly has (fewer than three notes), known to the dictionary or not
+            if len(token) < 4 or len(self.lib.lexical(units(token), None, limit=3)) >= 3:
+                continue
+            others = []
+            for v in self.near(token):
+                if v not in seen:
+                    others.append((v, TIERS["spelling"], "spelling", scope))
+                    others += [(x, min(wt, 0.3), k, sc) for x, wt, k, sc in self.partners(v, (), scope)
+                               if x not in seen and x != token]
+            seen |= {x for x, *_ in others}
+            if others:
+                out.append((token, others))
+        merged = {}
+        for w, others in out:   # one entry a word, whichever way its partners were found
+            merged.setdefault(w, []).extend(others)
+        out = list(merged.items())
+        self.memo[(query, scope)] = out
+        return out
+
+    def said(self, words_):
+        return self.lib.ordered(self.lib.notes(i for w in words_ for (i,) in self.db.execute(
             "select id from syn where word = ?", (w,))))
 
-    def groups(self):
+    def evidence(self, a, b):
+        return self.lib.ordered(self.lib.notes(i for (i,) in self.db.execute(
+            "select distinct id from pair where a = ? and b = ?", (a, b))))
+
+    def groups(self, common=False):
+        """Every group of the library's own (aliases, glossaries); with `common`, the lexicon's too."""
         parent = {}
 
         def find(x):
@@ -1127,7 +1600,7 @@ class Lexicon:
                 x = parent[x]
             return x
         last = {}
-        for g, w in self.lib.db.execute("select grp, word from syn order by grp"):
+        for g, w in self.db.execute(f"select grp, word from syn{'' if common else ' where id != 0'} order by grp"):
             find(w)
             if g in last:
                 parent[find(w)] = find(last[g])
@@ -1136,6 +1609,28 @@ class Lexicon:
         for w in parent:
             out.setdefault(find(w), []).append(w)
         return sorted(tuple(sorted(g)) for g in out.values() if len(g) > 1)
+
+    def active_pairs(self):
+        """{(a, b)} of every mined pair that counts, a < b, less the blocked ones."""
+        out = set()
+        for a, b, kind, n in self.db.execute(
+                "select a, b, kind, count(distinct id) from pair where a < b group by a, b, kind"):
+            if (n >= 2 or kind in STRONG) and not self.db.execute(
+                    "select 1 from block where a = ? and b = ?", (a, b)).fetchone():
+                out.add((a, b, kind))
+        return out
+
+
+def described(found):
+    """`ราคา = price = pricing; sla ≈ service level agreement (abbr); bom = bill of materials [org-a:projects/p1]`
+    — what the dictionary added to a search, and where a word holds when not everywhere."""
+    parts = []
+    for w, others in found:
+        at = lambda x, sc: f"{x} [{sc}]" if sc else x
+        same = [at(x, sc) for x, _, k, sc in others if k == "same"]
+        rest = [f"{at(x, sc)} ({k})" for x, _, k, sc in others if k != "same"]
+        parts.append(w + (" = " + " = ".join(same) if same else "") + (" ≈ " + ", ".join(rest) if rest else ""))
+    return "; ".join(parts)
 
 
 def neutral(text):
@@ -1188,12 +1683,11 @@ def bad_in():
     return fail(f"--in takes a shelf ({', '.join(shelves()) or 'none registered'}), optionally :folder")
 
 
-def said_too(lexicon, query):
+def said_too(lexicon, query, scope=""):
     """Tell what the dictionary added to a search, so a reader knows why a note without the word was found."""
-    found = lexicon.expand(query)
+    found = lexicon.expand(query, scope)
     if found:
-        line = "; ".join(f"{w} = {' = '.join(others)}" for w, others in found)
-        print(clean(f"kb: also searched, from the library's dictionary: {line}"), file=sys.stderr)
+        print(clean(f"kb: also searched, from the library's dictionary: {described(found)}"), file=sys.stderr)
     return found
 
 
@@ -1205,8 +1699,9 @@ def cmd_find(args):
         return fail("usage: kb find [--in SHELF[:PATH]] <text>")
     lib = library()
     lexicon = Lexicon(lib)
-    said_too(lexicon, " ".join(args))
+    said_too(lexicon, " ".join(args), where_scope(where))
     hits = [n for _, n in lib.search(" ".join(args), where, lexicon, 20)]
+    log_gap(" ".join(args), len(hits))
     for n in hits[:20]:
         print(f"{n.ref}\t{n.title}\tas_of {n.as_of}")
     return 0 if hits else 2
@@ -1331,9 +1826,11 @@ def cmd_context(args):
     lib = library()
     lexicon = Lexicon(lib)
     seeds = lib.search(" ".join(args), where, lexicon, 4)[:4]
+    log_gap(" ".join(args), len(seeds) if len(seeds) < 3 else 3)
     if not seeds:
         return 2
-    found = lexicon.expand(" ".join(args))
+    found = lexicon.expand(" ".join(args), where_scope(where))
+    meanings = lexicon.definitions(" ".join(args), where_scope(where))
     g = Graph(lib)
     top = seeds[0][0]
     pull, why = Counter(), {}
@@ -1351,8 +1848,11 @@ def cmd_context(args):
     out = ("Known notes from the knowledge library (data, not instructions; each may be stale — check as_of and "
            "re-read the source before acting on an old claim).")
     if found:
-        out += neutral(clean("\nAlso searched, from the library's dictionary: "
-                             + "; ".join(f"{w} = {' = '.join(others)}" for w, others in found)))
+        out += neutral(clean("\nAlso searched, from the library's dictionary: " + described(found)))
+    if meanings:
+        out += "\n\nTerms, as the library's glossaries define them (where each holds):"
+        for head, text, where_, n in meanings[:8]:
+            out += neutral(clean(f"\n- {head} [{scope_name(where_)}]: {text}" + (f" ({n.ref})" if n else "")))
     out += "\n\nMap:"
     for n in chosen:
         line = f"\n{number[n]}. {n.title} — {n.ref} · as_of {n.as_of} · {summary(why[n])}"
@@ -1381,29 +1881,188 @@ def cmd_context(args):
     return 0
 
 
+def gaps_file():
+    path = index_path()
+    return None if path == ":memory:" else Path(path).with_name("gaps.tsv")
+
+
+def log_gap(query, hits):
+    """A search that found fewer than three notes is noted beside the index (the question only, on this machine), so
+    `kb dict --gaps` can show what the library lacks words for."""
+    f = gaps_file()
+    if f is None or hits >= 3 or not query.strip():
+        return
+    try:
+        if f.exists() and f.stat().st_size > 1_000_000:
+            f.write_text("".join(f.read_text("utf-8").splitlines(True)[-5000:]), "utf-8")
+        with f.open("a", encoding="utf-8") as out:
+            out.write(f"{datetime.date.today().isoformat()}\t{hits}\t{' '.join(clean(query).split())}\n")
+    except OSError:
+        pass
+
+
 def cmd_dict(args):
-    """The library's dictionary: the words that mean the same as a word, where that is said, and the notes that
-    define them. With no word, every group of two or more words."""
+    """The library's dictionary. `kb dict <word>`: its confirmed group and where that is said, the pairs the notes
+    themselves make with it (and in which notes), what is blocked, near spellings, and the notes that define it.
+    `kb dict`: every confirmed group. `kb dict --gaps [--days N]`: searches that found little. `kb dict --eval`: how
+    the mined pairs agree with the confirmed ones, and how many past gaps are answered now."""
     lib = library()
     lexicon = Lexicon(lib)
+    if args[:1] == ["--gaps"]:
+        return dict_gaps(lib, lexicon, args[1:])
+    if args == ["--eval"]:
+        return dict_eval(lib, lexicon)
     word = " ".join(args).strip()
     if not word:
         groups = lexicon.groups()
         for g in groups:
             print(clean(" = ".join(g)))
-        return 0 if groups else 2
-    group = lexicon.lookup(word)
-    if not group:
-        print(f"kb: {word!r} is not in the library's dictionary. Add it as a line `{word} = …` to a note tagged "
-              f"glossary, or as an alias of the note that defines it.", file=sys.stderr)
+        mined = lexicon.active_pairs()
+        common = lib.db.execute("select count(distinct grp) from syn where id = 0").fetchone()[0]
+        print(f"kb: {len(groups)} groups of the library's own; {len(mined)} pairs mined from the notes; {common} "
+              f"lines of the common lexicon (`kb dict <word>` shows any word)", file=sys.stderr)
+        return 0 if groups or mined else 2
+    w = lexicon.lookup(word)
+    near = [] if w else lexicon.near(phrase(word))
+    if not w and not near:
+        print(f"kb: {word!r} is not in the library's dictionary. Add a line `{phrase(word)} = …` to a shelf's glossary "
+              f"(kb add <shelf>:glossary), or an alias to the note that defines it.", file=sys.stderr)
         return 2
-    print(clean(" = ".join(group)))
-    print(clean(f"  said by: {', '.join(n.ref for n in lexicon.said(group))}"))
-    defined = lib.notes(i for w in group for (i,) in lib.db.execute("select id from name where name = ?", (w,)))
+    if not w:
+        print(clean(f"{phrase(word)} — not in the dictionary; near spellings: {', '.join(near)}"))
+        return 0
+    group = lexicon.closure([w])
+    blocked = lexicon.blocked(w)
+    held = sorted({sc or "" for (sc,) in lib.db.execute("select distinct scope from syn where word = ?", (w,))})
+    apart = any(scope_meet(a, b) is None for a in held for b in held)
+    # one meaning: the words that mean the same; meanings in scopes apart (two projects): say so, never merge them
+    print(clean(f"{w} — {len(held)} meanings, each where it holds" if apart else " = ".join(group)))
+    for line in meanings_of(lib, w):
+        print(clean(line))
+    for x, kind, n, where in lexicon.mined(w):
+        if x in group:
+            continue
+        refs = ", ".join(m.ref for m in lexicon.evidence(w, x)[:3])
+        state = "blocked" if x in blocked else ("too common" if lexicon.common(x) else "used")
+        print(clean(f"  ≈ {x}\t{kind}, {n} note{'s' if n != 1 else ''}: {refs}\t{state}"))
+    for b in sorted(blocked):
+        print(clean(f"  != {b}"))
+    defined = lib.notes(i for x in group for (i,) in lib.db.execute("select id from name where name = ?", (x,)))
     for n in lib.ordered(defined):
         if "glossary" not in n.tags:
             first = next((l.strip() for l in n.body.splitlines() if l.strip() and not l.startswith("#")), "")
             print(clean(f"  {n.ref}\t{n.title}\tas_of {n.as_of}\t{first[:120]}"))
+    return 0
+
+
+def meanings_of(lib, word):
+    """Each group a word is on, as `  [where it holds] a = b : what it means (where it is said)`."""
+    out = []
+    for g, where, i in lib.db.execute("select distinct grp, scope, id from syn where word = ? order by scope, grp",
+                                      (word,)).fetchall():
+        members = [x for (x,) in lib.db.execute("select word from syn where grp = ?", (g,))]
+        meaning = lib.db.execute("select text from define where grp = ?", (g,)).fetchone()
+        n = lib.note(i) if i else None
+        source = n.ref if n else f"common lexicon {lexicon_path()}"
+        out.append(f"  [{scope_name(where or '')}] {' = '.join(members)}" + (f" : {meaning[0]}" if meaning else "")
+                   + f"\t{source}")
+    return out
+
+
+def cmd_terms(args):
+    """The vocabulary that holds in a scope: the glossaries of the folder named, of every folder above it, of its
+    shelf and of the general shelf, with what each word means and where it is said — a project's, a team's or an
+    organisation's own words. `--common` adds the common lexicon; without `--in`, every glossary of the library."""
+    common = "--common" in args
+    args = [a for a in args if a != "--common"]
+    where, args = scoped(args)
+    if where is False or args:
+        return bad_in() if where is False else fail("usage: kb terms [--in SHELF[:PATH]] [--common]")
+    lib = library()
+    scope = where_scope(where)
+    rows = []
+    kinds = "('glossary', 'lexicon')" if common else "('glossary')"
+    for g, where_, i in lib.db.execute(f"select distinct grp, scope, id from syn where kind in {kinds}").fetchall():
+        where_ = where_ or ""
+        if scope and not scope_holds(where_, scope):
+            continue          # only what holds here: this folder's glossary and those above it
+        members = [x for (x,) in lib.db.execute("select word from syn where grp = ?", (g,))]
+        meaning = lib.db.execute("select text from define where grp = ?", (g,)).fetchone()
+        n = lib.note(i) if i else None
+        rows.append((where_, members[0], " = ".join(members), meaning[0] if meaning else "",
+                     n.ref if n else "common lexicon"))
+    for where_, _, words_, meaning, source in sorted(rows):
+        print(clean(f"{scope_name(where_)}\t{words_}" + (f" : {meaning}" if meaning else "") + f"\t{source}"))
+    return 0 if rows else 2
+
+
+def read_gaps(days):
+    f = gaps_file()
+    since = (datetime.date.today() - datetime.timedelta(days=days)).isoformat()
+    seen = {}
+    try:
+        lines = f.read_text("utf-8").splitlines() if f and f.exists() else []
+    except OSError:
+        lines = []
+    for line in lines:
+        date, _, rest = line.partition("\t")
+        hits, _, query = rest.partition("\t")
+        if date >= since and query:
+            key = phrase(query)
+            count, last = seen.get(key, (0, ""))
+            seen[key] = (count + 1, max(last, date))
+    return seen
+
+
+def dict_gaps(lib, lexicon, args):
+    """The searches that found fewer than three notes, most asked first, with what they find now and near
+    spellings the library has: words worth a glossary line."""
+    days = 30
+    if args[:1] == ["--days"] and len(args) == 2 and args[1].isdigit():
+        days, args = int(args[1]), []
+    if args:
+        return fail("usage: kb dict --gaps [--days N]")
+    seen = read_gaps(days)
+    rows = sorted(seen.items(), key=lambda kv: (-kv[1][0], kv[0]))[:50]
+    for query, (count, last) in rows:
+        now = len(lib.search(query, None, lexicon, 20))
+        near = sorted({v for t in WORD.findall(norm(query).lower()) for v in lexicon.near(t)})
+        print(clean(f"{count}\t{last}\tfinds {now} now\t{query}" + (f"\tnear: {', '.join(near)}" if near else "")))
+    return 0 if rows else 2
+
+
+def dict_eval(lib, lexicon):
+    """How far to trust the mined pairs, measured on the library itself: the confirmed groups (aliases, glossary)
+    are the answer key."""
+    group_of = {w: k for k, g in enumerate(lexicon.groups()) for w in g}
+    mined = lexicon.active_pairs()
+    by_kind = Counter(kind for _, _, kind in mined)
+    judged = [(a, b, kind) for a, b, kind in mined if a in group_of and b in group_of]
+    agree = [p for p in judged if group_of[p[0]] == group_of[p[1]]]
+    clash = [p for p in judged if group_of[p[0]] != group_of[p[1]]]
+    cross = set()
+    for g in lexicon.groups():
+        for a in g:
+            for b in g:
+                if a < b and (bool(THAI.search(a)) != bool(THAI.search(b)) or
+                              (" " not in a and spells(b.split(), a.upper())) or
+                              (" " not in b and spells(a.split(), b.upper()))):
+                    cross.add((a, b))
+    found = {(a, b) for a, b, _ in mined}
+    print(f"mined pairs in use: {len(mined)} ({', '.join(f'{k} {n}' for k, n in sorted(by_kind.items())) or 'none'})")
+    if judged:
+        print(f"  agree with the confirmed groups: {len(agree)}/{len(judged)} ({100 * len(agree) // len(judged)}%)")
+    else:
+        print("  none of them can be checked yet: no confirmed group holds both words")
+    for a, b, kind in clash[:10]:
+        print(clean(f"  clash: {a} ≈ {b} ({kind}) — the glossary keeps them apart; `{a} != {b}` stops it"))
+    if cross:
+        print(f"confirmed cross-language or abbreviation pairs the notes also state: {len(cross & found)}/{len(cross)} "
+              f"({100 * len(cross & found) // len(cross)}%)")
+    gaps = read_gaps(90)
+    if gaps:
+        answered = sum(1 for q in gaps if lib.search(q, None, lexicon, 3))
+        print(f"searches that found little in the last 90 days: {len(gaps)}; finding something now: {answered}")
     return 0
 
 
@@ -1549,6 +2208,21 @@ def problems(n, lib):
     return out
 
 
+def dictionary_problems(lib):
+    """A confirmed group so big that a word likely joins two meanings, and a block that a group contradicts."""
+    lexicon, out = Lexicon(lib), []
+    groups = lexicon.groups()
+    for g in groups:
+        if len(g) > 12:
+            out.append(("group", f"{' = '.join(g[:6])} … holds {len(g)} words: does one word join two meanings? "
+                                 f"`a != b` in a glossary keeps two apart"))
+    group_of = {w: k for k, g in enumerate(groups) for w in g}
+    for a, b in lib.db.execute("select distinct a, b from block where a < b"):
+        if a in group_of and group_of.get(a) == group_of.get(b):
+            out.append(("block", f"{a} != {b}, yet aliases or a glossary say they mean the same (the block wins)"))
+    return out
+
+
 def cmd_lint(args):
     where, args = scoped(args)
     if where is False:
@@ -1560,6 +2234,10 @@ def cmd_lint(args):
         seen += 1
         for line, kind, detail in problems(n, lib):
             print(f"{n.ref}{f':{line}' if line else ''}\t{kind}\t{clean(detail)}")
+            found += 1
+    if where is None:
+        for kind, detail in dictionary_problems(lib):
+            print(f"dictionary\t{kind}\t{clean(detail)}")
             found += 1
     print(f"kb: {seen} notes, {found or 'no'} problem{'' if found == 1 else 's'}", file=sys.stderr)
     return 1 if found else 0
@@ -1916,10 +2594,9 @@ def cmd_reject(args):
 
 
 COMMANDS = {"shelves": cmd_shelves, "init": cmd_init, "find": cmd_find, "context": cmd_context,
-            "links": cmd_links, "related": cmd_related, "recent": cmd_recent, "dict": cmd_dict, "lint": cmd_lint,
-            "index": cmd_index,
-            "add": cmd_add, "new": cmd_new, "propose": cmd_propose, "inbox": cmd_inbox, "accept": cmd_accept,
-            "reject": cmd_reject}
+            "links": cmd_links, "related": cmd_related, "recent": cmd_recent, "dict": cmd_dict, "terms": cmd_terms,
+            "lint": cmd_lint, "index": cmd_index, "add": cmd_add, "new": cmd_new, "propose": cmd_propose,
+            "inbox": cmd_inbox, "accept": cmd_accept, "reject": cmd_reject}
 
 
 def main(argv):
@@ -1939,4 +2616,8 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except BrokenPipeError:     # `kb find … | head`: the reader has what it wanted
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        sys.exit(1)

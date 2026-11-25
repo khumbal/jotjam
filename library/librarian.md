@@ -23,6 +23,17 @@ These hold for the owner and for every agent that reads or writes knowledge.
   later than `as_of`. Nothing is rewritten or deleted. An agent marks an outdated note with a section that links to
   what replaces it; the owner may also set `superseded_by: "[[new note]]"` (quoted, as YAML needs; a link in
   frontmatter counts like one in the text).
+- A note holds what stays true. A state that moves (a merge request's review state, a ticket's status, "waiting
+  for X") is not knowledge: name the merge request or ticket and let the reader read its state live. A terminal
+  fact with its proof (merged as `<sha>`, reverted by `<sha>`) is knowledge.
+- A section's date says when its claims were checked against their source, not when they were copied. Text
+  distilled from a record without checking it against the system of record (git, the tracker) says so.
+- A claim about code names the branch as the remote has it (`origin/<branch>`) and the commit read, never a local
+  checkout that may lag behind.
+- Read a source to its end before distilling it: a later section, a re-land after a revert, or a follow-up commit
+  overtakes the earlier lines.
+- A shelf is measured by questions whose answers come from the sources, kept outside every shelf: kept on one,
+  recall would hand an agent the answers it is being tested on.
 - A renamed note keeps its old name in `aliases`, so old links still resolve.
 - Two words for one thing are told to the library once: as `aliases` of the note that defines it, or as a line
   `ตัดรอบ = cutoff` in a glossary (agents append lines with `kb add`). Writing the English beside the Thai the

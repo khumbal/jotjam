@@ -4,8 +4,8 @@ These hold for the owner and for every agent that reads or writes knowledge.
 
 ## Shelving
 - One note, one subject. Put it on the narrowest shelf and folder that fit (`library/catalog.md`).
-- Name organisations and systems by their real names. A person goes on an organisation's shelf by name and work
-  role only, in the team note they belong to: never an employee number, a phone number or an e-mail address.
+- Name organisations and systems by their real names. An organisation's shelf holds its team's real data the work
+  uses (names, roles, logins); the general shelf, read across organisations, holds no person's details.
 - No secrets, passwords, tokens or customer data:
   `kb add` and `kb accept` refuse text that looks like it holds a secret, `kb propose` drops it, `kb lint` finds it.
 - Link rather than copy. A note that needs another shelf's note links to it with `[[shelf:note]]`.
@@ -45,6 +45,16 @@ These hold for the owner and for every agent that reads or writes knowledge.
   means after it: `- BOM = bill of materials : รายการวัตถุดิบที่ใช้ผลิตสินค้าหนึ่งชิ้น`, or `- golden record : the one
   customer row all systems trust` for a word with no other name. `kb context` hands those definitions to agents.
 - A link may name a note nobody has written yet. It marks one worth writing.
+- Every code a note uses says what it is somewhere a reader is handed it: a host function (`X410R`), an error code
+  (`EC9999`), a spec or decision id (`A24`, `OD-B1-07`), a ticket key (`QC-162`). Without it a reader guesses, and a
+  guess joins two things that are not one (a draft read `A24` as "ask for a status"; the spec's `A24` records a
+  sale). Define it in the narrowest glossary that holds wherever it is used, joined to the name the logs and
+  the code carry: `- A24 = <that name> : <what it does>`; a key family once: `- QC-<n> : a defect in the tracker`; or
+  list it in `codes:` of the note about it. A label one note sets for itself (`- R12: sort the branch list`) is
+  that note's own. `kb add` refuses a code nothing defines, `kb propose` and `kb accept` warn, `kb lint` lists
+  them, and `kb context` hands a code's meaning beside the passage that uses it. A login (`K0…`) is the team's own
+  data on its shelf and needs no glossary line; on the general shelf `kb add` refuses it and `kb lint` flags it.
+  The glossary speaks first: a note's own label never overrides what the glossary says a code is.
 
 ## Who writes
 - The owner writes anything: `kb new`, `kb add`, `kb accept`, or an editor.
@@ -60,5 +70,6 @@ These hold for the owner and for every agent that reads or writes knowledge.
 - `_inbox/` holds proposals and is never committed.
 - `kb lint` before a push: it lists what would mislead a reader or an agent — frontmatter `kb` cannot read, a
   link that means more than one note, a `superseded_by` that names no note, a title or alias two notes share,
-  a date that is no date or lies ahead, a secret, invisible characters, a file that is not UTF-8. A link to a note
+  a date that is no date or lies ahead, a secret, invisible characters, a file that is not UTF-8, a code nothing
+  says the meaning of, a login. A link to a note
   nobody wrote yet is not a problem.

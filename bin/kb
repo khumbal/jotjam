@@ -106,6 +106,7 @@ BLOCK = re.compile(r"^(`{3,})vault[^\n]*\n(.*?)^\1[ \t]*$", re.S | re.M)
 PROPOSAL_ID = re.compile(r"\d{8}-\d{6}-\d+(?:-\d+)?")
 CONTEXT_NOTES = 8
 CONTEXT_BUDGET = 4_000     # tokens (estimated) for `kb context` unless --budget says otherwise
+CODE_TERMS_ROOM = 400      # tokens at most kept for what the codes in the shown passages mean
 RECALL_BUDGET = 800        # tokens a recall adds to a prompt: a reminder of what is known, not a reading of it
 RECALL_NOTES = 3
 RECALL_TEXT = 20_000       # characters of a prompt read for what it names (a pasted log can be long)
@@ -2151,6 +2152,9 @@ def build_context(lib, question, where, budget, found_=None, route_most=ROUTE_MO
     routes = [route_line(note["route"]) for note in data["notes"]]
     routes_said = set()          # a route costs its tokens once; a note with the same one says `same_as`
     left = budget - tokens_of(render_context(data, "xml"))
+    # what the codes in the passages mean, said beside them: room kept only when the chosen notes use codes at all
+    code_room = min(CODE_TERMS_ROOM, max(0, left) // 8) if any(codes_in(n.body) for n in chosen) else 0
+    left -= code_room
     wanted = question_units(lexicon, question, scope)
     top_pull = max(pull[n] for n in chosen) or 1
     plan = []                    # (tier, order, note index, section index, most tokens)
@@ -2187,6 +2191,24 @@ def build_context(lib, question, where, budget, found_=None, route_most=ROUTE_MO
         note["omitted"] = [{"n": sec["n"], "heading": sec["heading"], "lines": sec["lines"]}
                            for k, sec in enumerate(n.sections) if k not in shown[i]] if shown[i] else []
         note["shown"] = bool(shown[i]) or bool(note["replaced_by"])
+    said = {phrase(t["word"]) for t in data["terms"]}
+    for i, n in enumerate(chosen):
+        for code in codes_in(" ".join(s["text"] for s in data["notes"][i]["sections"])):
+            if phrase(code) in said or EMPLOYEE.fullmatch(code):
+                continue
+            # the library's meaning first: a note's own label never overrides what the glossary says a code is
+            found = code_meaning(lib, code, scope_of(n.shelf, n.rel), n.shelf)
+            own = None if found else label_meaning(code, n.raw)
+            found = found or ((own, n.ref, n.ref) if own else None)
+            if not found:
+                continue
+            term = {"word": code, "holds_in": found[2], "definition": found[0], "source": found[1]}
+            cost = tokens_of(code + found[0] + found[1] + found[2]) + 12
+            if cost > code_room:
+                continue
+            code_room -= cost
+            said.add(phrase(code))
+            data["terms"].append(term)
     return data
 
 
@@ -2316,6 +2338,95 @@ def identifiers(text):
                 continue
             out += [p for p in part.split(".") if IDENT.fullmatch(p) and (len(p) >= 4 or p[0] == "!")]  # not A4
     return list(dict.fromkeys(out))
+
+
+# a code: capitals and digits, both, written as a system, a spec or a tracker writes it (X410R, A24, OD-B1-07,
+# EC0003, QC-162); never a word, a number, a field, a file name, a date or a duration
+CODE = re.compile(r"(?<![A-Za-z0-9_.@#<-])[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*(?![A-Za-z0-9_@<-]|[.:][A-Za-z0-9_])")
+# a date, a duration (PT5M), a masked number (XXXX1234), a hex id or a UUID in capitals (A3F9C2D1-…)
+NOT_CODE = re.compile(r".*\d{4}-\d\d-\d\d.*|P(?:T?\d+[YMWDHS])+|.*X{3,}.*|[0-9A-F]{8}(?:-[0-9A-F]{4,})+|[0-9A-F]{12,}")
+LABEL = re.compile(r"[A-Z]{1,2}-?[A-Z]?\d{1,2}")  # A1, R12, D-22, D-C3, A24: one note's own label, or a spec's id
+EMPLOYEE = re.compile(r"K\d{7}")  # a bank login (K1234567): a team's own data on its shelf, never on general
+FAMILY = "<n>"                               # `- QC-<n> : a defect in the tracker` says what every QC-162 is
+CODES_SHOWN = 12                             # codes a lint row or a refusal names
+
+
+def codes_in(text):
+    """The codes a text uses, each once, outside code fences: at least three characters, a capital first, a digit
+    in it. A number, a lower-case id (a sha, a request id), a constant with no digit (ORDER_SUBMITTED) is none."""
+    out = []
+    for token in CODE.findall(CODE_FENCE.sub("", text)):
+        if len(token) >= 3 and any(c.isdigit() for c in token) and not NOT_CODE.fullmatch(token):
+            out.append(token)
+    return list(dict.fromkeys(out))
+
+
+def label_meaning(code, text):
+    """What a note says its own label means where it sets it — a list, table or heading line (`- A1: …`,
+    `| R2 | …`), `A24 (what it is)`, `` `SV2`=`path` `` — else None. A line that only uses it (`A24: failed`,
+    `A24 (404)`) sets nothing. Only a short label (a letter or two and a number) may be one note's own; any other
+    code is the library's to define."""
+    if not LABEL.fullmatch(code):
+        return None
+    m = re.search(rf"(?m)^[ \t]*(?:[-*+][ \t]+|\|[ \t]*|#+[ \t]+|\d+\.[ \t]+)(?:\*\*|`)?{code}(?:\*\*|`)?"
+                  rf"[ \t]*(?:[:|—–]|-[ \t])[ \t]*(.+)$"
+                  rf"|(?<![A-Za-z0-9_-]){code}`?[ \t]*\((?![\d\s])((?=[^()\n]*(?: \S|[^\x00-\x7f]))[^()\n]{{3,200}})\)"
+                  rf"|(?<![A-Za-z0-9_-])`{code}`[ \t]*=[ \t]*([^,;·\n]{{3,200}})", text)
+    return " ".join(next(g for g in m.groups() if g).split())[:200] if m else None
+
+
+def code_meaning(lib, code, scope, shelf):
+    """(definition, source ref, where it holds) the library gives `code` where `scope` reads, else None: a
+    glossary line that holds there (`- X410R : …`, `- A24 = REFRESHORDERSTATUS : …`), a family line
+    (`- QC-<n> : …`), or a note named by it or listing it in `codes:` on the same shelf or the general one (its
+    title says what it is; such a note speaks for its whole shelf)."""
+    word = phrase(code)
+    words_ = [word] + ([f"{word.split('-', 1)[0]}-{FAMILY}"] if "-" in word else [])
+    for w in words_:
+        for text, where, i in lib.db.execute(
+                "select define.text, syn.scope, define.id from syn join define on define.grp = syn.grp "
+                "where syn.word = ? and syn.kind = 'glossary' and define.text != ''", (w,)):
+            if scope_holds(where or "", scope):
+                return text, lib.note(i).ref, where or ""
+    for (i,) in lib.db.execute("select id from name where name = ?", (word,)):
+        n = lib.note(i)
+        if n.shelf in (shelf, "general"):
+            return n.title, n.ref, scope_of(n.shelf, "glossary.md")    # the shelf, as its glossary holds
+    if not hasattr(lib, "listed_codes"):
+        lib.listed_codes = {}
+        for n in lib.all(None):
+            for c in as_list(n.meta.get("codes")):
+                lib.listed_codes.setdefault(phrase(str(c)), []).append(n)
+    n = next((n for n in lib.listed_codes.get(word, []) if n.shelf in (shelf, "general")), None)
+    return (n.title, n.ref, scope_of(n.shelf, "glossary.md")) if n else None
+
+
+def undefined_codes(lib, text, shelf, rel, whole=None):
+    """The codes `text` uses that nothing tells a reader the meaning of, where a note at shelf:rel reads: no
+    glossary, no note named by or listing it, no label the note itself sets (in `whole`, the note's text)."""
+    scope, out = scope_of(shelf, rel), []
+    for code in codes_in(text):
+        if EMPLOYEE.fullmatch(code):
+            if shelf == "general":
+                out.append(code)
+        elif not (code_meaning(lib, code, scope, shelf) or label_meaning(code, whole or text)):
+            out.append(code)
+    return out
+
+
+def undefined_line(codes):
+    people = [c for c in codes if EMPLOYEE.fullmatch(c)]
+    others = [c for c in codes if c not in people]
+    parts = []
+    if others:
+        parts.append(f"says no meaning of {', '.join(others[:CODES_SHOWN])}"
+                     f"{f' and {len(others) - CODES_SHOWN} more' if len(others) > CODES_SHOWN else ''} — add a line "
+                     f"to the narrowest glossary.md that holds here (`- X410R : what it does`, `- A24 = <the name logs "
+                     f"and code use> : what it is`, `- QC-<n> : what such a key is`), or list it in `codes:` of the "
+                     f"note about it")
+    if people:
+        parts.append(f"{', '.join(people)} looks like a person's login: it belongs on that team's shelf, not general")
+    return "; ".join(parts)
 
 
 def mentions(lib, lexicon, text):
@@ -2867,6 +2978,10 @@ def problems(n, lib):
             "and note.id != ? order by note.rel", (name, n.shelf, n.id))]
         if others:
             out.append((0, "name", f"{name!r} is also the name of {', '.join(others[:4])}"))
+    if not is_reference(n):     # a glossary or a map is where codes are defined, not used
+        codes = undefined_codes(lib, n.body, n.shelf, n.rel, n.raw)
+        if codes:
+            out.append((0, "code", undefined_line(codes)))
     return out
 
 
@@ -3042,7 +3157,10 @@ def cmd_propose(args):
             print(f"kb: block {n} line {found[0][0]} looks like {found[0][1]} — skipped: a secret never enters the "
                   f"library", file=sys.stderr)
             continue
-        shelf, _, path = target
+        shelf, existing, path = target
+        unclear = unexplained(shelf, path, existing, body, None, f"block {n}")
+        if unclear:     # kept for the owner, who sees it again at accept: an agent's block is not lost for it
+            print(f"kb: {unclear}", file=sys.stderr)
         inbox = inbox_of(shelf, make=True)
         if inbox is None:
             print(f"kb: {shelf}'s {INBOX} is not a plain folder inside it — block {n} skipped", file=sys.stderr)
@@ -3246,7 +3364,25 @@ def add_item(name, text, what):
         return None, f"{what}: a new note's header takes {', '.join(HEADER_KEYS)} only, not " \
                      f"{', '.join(sorted(set(meta) - set(HEADER_KEYS)))}", 64
     why = own_repo(shelf) or screened(body + "\n" + "\n".join(str(v) for v in (meta or {}).values()), shelf, what)
+    if not why:
+        why = unexplained(shelf, path, note, body, meta, what)
     return (None, why, 1) if why else (shelf, (note, path, body, None if note else header_of(meta, path)), 0)
+
+
+def unexplained(shelf, path, note, body, meta, what):
+    """Why new text may not be written because a reader could not tell what its codes are, else None. A glossary
+    is where codes are defined; a new note is about the codes its own header names (in its title, aliases, codes).
+    A frontmatter block opening the text is read as that header, never scanned as text."""
+    rel = path.relative_to(shelves()[shelf]).as_posix()
+    if path.stem == "glossary" or (note and is_reference(note)):
+        return None
+    header, body = split_header(body)
+    meta = meta or header or {}
+    named = [str(v) for key in ("title", "aliases", "codes") for v in as_list(meta.get(key))]
+    own = {phrase(v) for v in named} | {phrase(c) for v in named for c in codes_in(v)}
+    codes = [c for c in undefined_codes(library(), body, shelf, rel, ((note.raw if note else "") + "\n" + body))
+             if phrase(c) not in own]
+    return f"{what}: {undefined_line(codes)}" if codes else None
 
 
 def cmd_add(args):
@@ -3318,6 +3454,10 @@ def cmd_accept(args):
         return fail(why + " — reject it, or take the secret out of the proposal file first", 1)
     rel = path.relative_to(shelves()[shelf]).as_posix()
     print(f"{shelf}:{p.stem} -> {shelf}:{rel}{'' if note else ' (new note)'} · from {source}\n\n{body}\n")
+    meta, _ = split_header(body)
+    unclear = unexplained(shelf, path, note, body, meta, "warning")
+    if unclear:         # the owner's call: accept it as it is, or reject and ask for the meanings first
+        print(f"kb: {unclear}\n")
     if not by_user():
         return 1
     error = record(shelf, [(note, path, body, None if note else header_of(None, path))], source, path.stem)

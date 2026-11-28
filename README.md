@@ -148,6 +148,8 @@ kb context --in org-a BUG-12               # the best notes + the notes around t
 kb show org-a:systems/orders/index§2        # one section of a note (what a context left out), with its lines
 kb mcp                                     # the same, as tools an agent calls (Model Context Protocol, stdio)
 kb related "orders api"                    # the notes around one note, strongest first, and why
+kb map "orders api"                        # the same as a mind map: a branch per kind of tie (--format mermaid|html)
+kb atlas --in org-a                        # by folder: notes with no links, stale, no owner / fix_in, lint problems
 kb recent --days 7                         # the dated sections written lately, newest first
 kb dict ตัดรอบ                              # the library's dictionary: what means the same, and which notes say so
 kb dict --gaps                             # searches that found little: words the library lacks

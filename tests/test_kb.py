@@ -1251,6 +1251,139 @@ class KbTest(unittest.TestCase):
         self.assertIn("replaces it", out.splitlines()[0])
         self.assertEqual(self.run_kb("related", "index")[0], 2)
 
+    def test_a_map_puts_each_neighbour_on_the_branch_of_its_strongest_tie(self):
+        note(self.work, "cases/bug-12.md", "---\ntitle: bug 12\nsources: [orders-api CutoffService.java:88]\n---\n\n"
+             "Late orders priced wrong. See [[orders api]].\n")
+        note(self.work, "systems/orders/services/orders-api.md",
+             "---\ntitle: orders api\naliases: [orders_api]\nowner: BE\nsources: [orders-api CutoffService.java:40]"
+             "\n---\n\nApplies [[general:order cutoff]].\n")
+        note(self.general, "concepts/old-cutoff.md",
+             '---\ntitle: old cutoff\nsuperseded_by: "[[order cutoff]]"\n---\n\nwas 16:00\n')
+        code, out = self.run_kb("map", "--json", "orders api")
+        self.assertEqual(code, 0)
+        m = json.loads(out)
+        self.assertEqual(m["center"]["route"], "owner: BE")
+        on = {x["ref"]: (b["label"], x["why"]) for b in m["branches"] for x in b["notes"]}
+        # bug 12 both links to it and cites the same file: a link is the stronger tie, the other is said beside it
+        self.assertEqual(on["work:cases/bug-12.md"][0], "links in")
+        self.assertIn("also cites orders-api cutoffservice.java", on["work:cases/bug-12.md"][1])
+        self.assertEqual(on["general:concepts/order-cutoff.md"][0], "links out")
+        self.assertEqual(on["general:concepts/old-cutoff.md"][0], "through a shared neighbour")
+        kinds = {b["label"]: b["kind"] for b in m["branches"]}                   # the page reads them
+        self.assertEqual((kinds["links in"], kinds["through a shared neighbour"]), ("links to", "via"))
+        labels = [b["label"] for b in m["branches"]]
+        self.assertEqual(labels, sorted(labels, key=[lab for _, lab in kb.MAP_BRANCHES].index))
+        _, out = self.run_kb("map", "--json", "old cutoff")
+        self.assertEqual(json.loads(out)["branches"][0]["label"], "replaces / replaced by")
+        self.assertEqual(self.run_kb("map", "index")[0], 2)      # nothing tied to it
+        self.assertEqual(self.run_kb("map", "--format", "svg", "orders api")[0], 64)
+
+    def test_a_map_as_mermaid_or_a_page_cannot_be_broken_by_a_title(self):
+        title = 'cut "off" [x] (y) </script><b>z'
+        note(self.work, "cases/odd.md", f"---\ntitle: {title}\n---\n\nSee [[orders api]] and [[order cutoff]].\n")
+        _, out = self.run_kb("map", "--format", "mermaid", "work:cases/odd")
+        lines = out.splitlines()
+        self.assertEqual(lines[:2], ["```mermaid", "mindmap"])
+        self.assertEqual(lines[2], "  root((cut off x y /script b z))")
+        ids = [re.match(r"\s+(n\d+)\[", line).group(1) for line in lines if re.match(r"\s+n\d+\[", line)]
+        self.assertEqual(len(ids), len(set(ids)))           # one id once in the whole map
+        _, out = self.run_kb("map", "--format", "html", "work:cases/odd")
+        path = Path(out.strip())
+        self.assertEqual(path.parent, self.base / "cache" / "pages")             # the cache, not a shelf
+        self.assertTrue(path.name.startswith("map-work-cases-odd-"))
+        page = path.read_text("utf-8")
+        self.assertNotIn("</script><b>", page)
+        data = json.loads(re.search(r'id="data">(.*?)</script>', page, re.DOTALL).group(1))
+        self.assertEqual(data["work:cases/odd.md"]["center"]["title"], title)
+        self.assertIn("work:systems/orders/services/orders-api.md", data)    # a neighbour's own map, a step out
+
+    def test_the_atlas_counts_each_folders_weak_ways_in(self):
+        note(self.work, "cases/bad-date.md", "---\ntitle: bad date\nas_of: soon\n---\n\nSee [[orders api]].\n")
+        note(self.work, "ways-of-working/glossary.md", "---\ntitle: glossary\n---\n\n- ask = request\n")
+        code, out = self.run_kb("atlas", "--in", "work", "--json")
+        self.assertEqual(code, 0)
+        rows = {r["folder"]: r for r in json.loads(out)}
+        count = {f: {k: r[k]["count"] for k, *_ in kb.ATLAS_COLUMNS} for f, r in rows.items()}
+        # linked to by work:index, owned, dated within the year, clean
+        self.assertEqual(count["work:systems/orders/services"],
+                         {"unlinked": 0, "stale": 0, "unrouted": 0, "problems": 0})
+        # no link either way, undated, no route; the glossary: undated, linked by nothing, but routes no problem
+        self.assertEqual(count["work:ways-of-working"], {"unlinked": 2, "stale": 2, "unrouted": 1, "problems": 0})
+        self.assertEqual(rows["work:ways-of-working"]["unrouted"]["notes"], ["work:ways-of-working/teams-ask-kinds.md"])
+        self.assertEqual(count["work:cases"]["problems"], 1)     # `as_of: soon` is no date
+        self.assertEqual(rows["work:"]["notes"], 1)               # the shelf's own index
+        _, out = self.run_kb("atlas", "--in", "general", "--json")
+        self.assertEqual(json.loads(out)[0]["unlinked"]["count"], 1)  # general:index; the cutoff is linked to
+        self.assertEqual(self.run_kb("atlas", "--in", "nowhere")[0], 64)
+        _, out = self.run_kb("atlas", "--in", "work")
+        self.assertEqual(out.splitlines()[0], "folder\tnotes\tno links\tstale or undated\tno owner\tlint problems")
+        self.assertIn("work:ways-of-working\t2\t2 (100%)\t2 (100%)\t1 (50%)\t-", out)
+        # one note weak four ways against two notes weak one way each: two weak notes outrank one
+        note(self.work, "s/all-weak.md", "---\ntitle: all weak\nas_of: soon\n---\n\nnothing\n")
+        for name in ("one", "two"):
+            note(self.work, f"t/{name}.md", f"---\ntitle: t {name}\nowner: BE\n---\n\nSee [[orders api]].\n")
+        _, out = self.run_kb("atlas", "--in", "work", "--format", "html")
+        page = Path(out.strip()).read_text("utf-8")
+        self.assertIn("older than 365 days", page)                              # the legend says the number
+        self.assertIn("a code nothing defines", page)                           # and the kinds lint reports
+        self.assertIn("<h1>Library health · work</h1>", page)
+        self.assertIn('aria-expanded="false" data-show="1 folder with nothing to fix: show it"', page)
+        self.assertRegex(page, r'class="mute">\d+ notes in \d+ folders,')     # many: plural
+        span = 3 + len(kb.ATLAS_COLUMNS)                                       # folder, notes, the columns, the room
+        self.assertIn(f'<tr class="fold"><td colspan="{span}">', page)
+        self.assertEqual(page.count('<td class="fill"></td></tr>'), page.count('<tr><td title='))
+        data = json.loads(re.search(r'id="data">(.*?)</script>', page, re.DOTALL)[1])
+        folders = [r["folder"] for r in data["rows"]]
+        self.assertEqual(folders[:2], ["work:t", "work:ways-of-working"])     # the most weak notes first
+        self.assertLess(folders.index("work:t"), folders.index("work:s"))
+        self.assertEqual(folders[-1], "work:systems/orders/services")
+        self.assertEqual(data["inside"][1], "work:ways-of-working/")            # a cell names its notes inside it
+        self.assertEqual(data["paths"]["work:cases/bad-date.md"], (self.work / "cases/bad-date.md").as_uri())
+        self.assertIn('<tbody class="clean" hidden><tr><td title="work:systems/orders/services">', page)
+        _, out = self.run_kb("atlas", "--in", "work", "--format", "html", env={"KB_CACHE": "off"})
+        self.assertTrue(out.startswith("<!doctype html>"))                       # no cache: the page itself
+
+    def test_an_atlas_cell_says_its_share_and_shades_by_what_it_says(self):
+        row = {"notes": 200, "a": ["n"] * 41, "b": ["n"] * 101, "c": []}
+        self.assertEqual([kb.atlas_pct(row, k) for k in "abc"], [20, 50, 0])     # 20.5 and 50.5 round to even
+        self.assertEqual(kb.atlas_pct({"notes": 300, "a": ["n"]}, "a"), 1)       # a cell with a note never says 0%
+        self.assertEqual([kb.atlas_shade(p) for p in (1, 20, 21, 50, 51, 100)], [15, 15, 35, 35, 60, 60])
+        self.assertEqual(kb.atlas_weak({**{k: [] for k, *_ in kb.ATLAS_COLUMNS}, "stale": ["x", "y"],
+                                         "problems": ["x"]}), 2)                 # each note once
+
+    def test_a_page_name_keeps_thai_and_stays_a_file_name(self):
+        rel = "/".join(["ระบบงานที่ยาวมาก"] * 8) + "/note.md"
+        note(self.work, rel, "---\ntitle: deep\n---\n\n[[orders api]]\n")
+        _, out = self.run_kb("map", "--format", "html", "deep")
+        name = Path(out.strip()).name
+        self.assertIn("ระบบงานที่ยาวมาก", name)
+        self.assertLess(len(name.encode()), 256)
+        note(self.work, "p/x y.md", "---\ntitle: spaced\n---\n\nx\n")
+        note(self.work, "p/x-y.md", "---\ntitle: dashed\n---\n\nx\n")
+        pages = {Path(self.run_kb("map", "--format", "html", t)[1].strip()).name for t in ("spaced", "dashed")}
+        self.assertEqual(len(pages), 2)              # one slug, two pages: the hash keeps them apart
+
+    def test_the_atlas_counts_a_link_only_where_it_reaches_a_note(self):
+        note(self.work, "a/x.md", "---\ntitle: dup\n---\n\nhere\n")
+        note(self.general, "b/y.md", "---\ntitle: dup\n---\n\nthere\n")
+        note(self.work, "d/index.md", "---\ntitle: d map\n---\n\nsub\n")
+        note(self.work, "c/linker.md", "---\ntitle: linker\n---\n\n[[dup]] and [[index]]\n")
+        note(self.work, "d/selfish.md", "---\ntitle: selfish\n---\n\n[[selfish]] and [[no such note]]\n")
+        note(self.work, "e/one.md", "---\ntitle: twin\n---\n\none\n")
+        note(self.work, "e/two.md", "---\ntitle: twin\n---\n\ntwo\n")
+        note(self.work, "c/twins.md", "---\ntitle: twins\n---\n\n[[twin]]\n")
+        _, out = self.run_kb("atlas", "--json")
+        unlinked = {ref for r in json.loads(out) for ref in r["unlinked"]["notes"]}
+        self.assertNotIn("work:a/x.md", unlinked)      # [[dup]] on its shelf reaches it first
+        self.assertIn("general:b/y.md", unlinked)       # the same name on another shelf: shadowed
+        self.assertIn("work:d/index.md", unlinked)      # a path wins over a name: [[index]] reaches work:index
+        self.assertIn("work:d/selfish.md", unlinked)    # a link to itself and a dead one reach nothing
+        self.assertTrue({"work:e/one.md", "work:e/two.md"} <= unlinked)   # [[twin]] names two: it reaches neither
+        with unittest.mock.patch.object(kb.Graph.back, "__defaults__", (0,)):   # every note a hub too linked to walk
+            _, out = self.run_kb("atlas", "--in", "general", "--json")
+        unlinked = {ref for r in json.loads(out) for ref in r["unlinked"]["notes"]}
+        self.assertNotIn("general:concepts/order-cutoff.md", unlinked)   # orders api links to it: a hub counts
+
     def test_context_maps_the_notes_it_weaves_and_points_past_a_replaced_one(self):
         note(self.general, "concepts/old-cutoff.md",
              '---\ntitle: old cutoff rule\nsuperseded_by: "[[order cutoff]]"\n---\n\nCutoff was 16:00.\n')

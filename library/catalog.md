@@ -30,6 +30,8 @@ projects/<project>/      a piece of work the owner takes part in
   index.md               what, for whom, when, which systems [[…]]
   glossary.md            the project's own words: its jargon, what its abbreviations stand for
   flows/<flow>.md        the project's own path through screens, services and hosts, step by step to the code
+  journeys/<journey>.md  what the business wants, as a path: who acts, where, the branches and the messages shown
+  rules/<rule>.md        the conditions that decide a path: who may, who is blocked, thresholds, payment modes
   symptoms/<symptom>.md  what a reporter sees, the causes it can have, how to tell them apart, where each is fixed
   cases/<id>.md          one defect, ticket or incident: symptom, cause, fix, links
   decisions/<date-topic>.md   a ruling: what, who, when, why
@@ -79,6 +81,9 @@ A note says its kind in `tags`. The set is open: a new kind is a new tag.
 | `service` | describes one service | `templates/service.md` |
 | `flow` | follows a path across services | `templates/note.md` |
 | `project` | describes a piece of work | `templates/project.md` |
+| `journey` | follows what the business asks for, from a BRD or spec, not what the code does (a `flow` is the code's path); each claim cites its source line and what was not compared with code goes under "ไม่ชัด" | `templates/note.md` |
+| `rule` | states the conditions that decide a path, each with its source and how firm it is (live, pending, default) | `templates/note.md` |
+| `open-question` | lists what the source leaves undecided, one row each with who owns the answer | `templates/note.md` |
 | `case` | records one defect, ticket or incident | `templates/case.md` |
 | `symptom` | maps what a reporter sees to its causes, how to tell them apart, where each is fixed; its error codes and popup text in `codes` | `templates/symptom.md` |
 | `team` | says what a team or role owns, what to ask it and who is in it | `templates/team.md` |

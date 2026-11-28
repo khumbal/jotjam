@@ -950,6 +950,98 @@ class KbTest(unittest.TestCase):
     def test_a_clean_library_lints_clean_and_an_unwritten_link_is_no_problem(self):
         self.assertEqual(self.lint(), (0, []))  # [[DONE]] names a note nobody wrote: worth writing, not wrong
 
+    def coded_case(self):
+        note(self.work, "projects/mf/cases/refresh.md",
+             "---\ntitle: refresh status not found\n---\n\nA24 answered 404; X410R refused; see QC-162 and EC9997.\n"
+             "Asked by K1234567.\n\n- R12: sort the branch list\n\nNot codes: 2026-11-04T07, PT5M, sha 882597da2, "
+             "ORDER_SUBMITTED, P3.2, notes/QC-9.md, and a code fence:\n\n```\nX16R\n```\n")
+
+    def code_row(self):
+        _, out = self.run_kb("lint", "--in", "work")
+        return next((l.split("\t")[2] for l in out.splitlines() if "\tcode\t" in l), "")
+
+    def test_lint_names_every_code_no_note_says_the_meaning_of_and_a_login_only_on_general(self):
+        self.coded_case()
+        row = self.code_row()
+        self.assertTrue(row.startswith("says no meaning of A24, X410R, QC-162, EC9997 —"), row)
+        self.assertNotIn("K1234567", row)   # a team's login is its own data on its own shelf
+        note(self.general, "people.md", "---\ntitle: people\n---\n\nAsked by K1234567.\n")
+        _, out = self.run_kb("lint", "--in", "general")
+        self.assertIn("K1234567 looks like a person's login", out)
+        for not_a_code in ("R12", "2026", "PT5M", "882597da2", "ORDER_SUBMITTED", "P3", "QC-9", "X16R"):
+            self.assertNotIn(not_a_code + ",", row.split(" —")[0] + ",")
+
+    def test_a_glossary_a_family_line_and_a_codes_list_give_codes_their_meaning_where_the_glossary_holds(self):
+        self.coded_case()
+        note(self.work, "projects/mf/glossary.md", "---\ntitle: mf glossary\n---\n\n"
+             "- X410R : orders the fund and debits the customer\n"
+             "- A24 = REFRESHORDERSTATUS : asks the branch host for the status of a recorded order\n"
+             "- QC-<n> : a defect in the tracker\n")
+        note(self.work, "symptoms/refused.md", "---\ntitle: host refused the order\ncodes: [EC9997]\n---\n\nx\n")
+        row = self.code_row()
+        self.assertEqual(row, "")
+        # the project's glossary holds in the project only: a system note using X410R still says nothing of it
+        note(self.work, "systems/gateway/index.md", "---\ntitle: gateway\n---\n\nX410R goes through here.\n")
+        _, out = self.run_kb("lint", "--in", "work:systems")
+        self.assertIn("says no meaning of X410R", out)
+
+    def test_add_refuses_a_code_with_no_meaning_and_takes_it_once_the_glossary_or_the_note_says_it(self):
+        env = {"CLAUDECODE": "1"}
+        note(self.work, "projects/mf/index.md", "---\ntitle: mf\n---\n\nthe project\n")
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        code, _ = self.run_kb("add", "work:projects/mf/index", "--source", "t", stdin="A24 failed again.\n", env=env)
+        self.assertEqual(code, 1)
+        self.assertIn("says no meaning of A24", self.err)
+        # a label the text sets itself is that note's own
+        code, _ = self.run_kb("add", "work:projects/mf/index", "--source", "t",
+                              stdin="- A24: the second ask, sort by code\n\nA24 is done.\n", env=env)
+        self.assertEqual(code, 0, self.err)
+        # a glossary is where a code is defined: no meaning needed to write one, and then the code may be used
+        self.assertEqual(self.run_kb("add", "work:projects/mf/glossary", "--source", "t",
+                                     stdin="- X410R : orders the fund and debits the customer\n", env=env)[0], 0)
+        self.assertEqual(self.run_kb("add", "work:projects/mf/index", "--source", "t",
+                                     stdin="X410R refused.\n", env=env)[0], 0, self.err)
+        # labels as specs write them: with a dash, a letter inside, or `X`=… in a line of abbreviations
+        self.assertEqual(self.run_kb("add", "work:projects/mf/index", "--source", "t",
+                                     stdin="- D-C3: hold an unknown outcome\n\npaths: `SV2`=`T/signature/v2`, "
+                                           "`FE`=`web/src`\n\nD-C3 and SV2 hold.\n", env=env)[0], 0, self.err)
+        # a new note is about the codes its own header lists
+        self.assertEqual(self.run_kb("add", "work:projects/mf/cases/e9", "--source", "t",
+                                     stdin="---\ntitle: E9999 not found\ncodes: [E9999]\n---\n\nE9999 again.\n",
+                                     env=env)[0], 0, self.err)
+
+    def test_context_says_what_the_codes_in_its_passages_mean(self):
+        self.coded_case()
+        note(self.work, "projects/mf/glossary.md", "---\ntitle: mf glossary\n---\n\n"
+             "- X410R : orders the fund and debits the customer\n")
+        code, out = self.run_kb("context", "--json", "refresh status not found")
+        self.assertEqual(code, 0, self.err)
+        terms = {t["word"]: t for t in json.loads(out)["terms"]}
+        self.assertEqual(terms["X410R"]["definition"], "orders the fund and debits the customer")
+        self.assertEqual(terms["X410R"]["source"], "work:projects/mf/glossary.md")
+        self.assertEqual(terms["X410R"]["holds_in"], "work:projects/mf")
+        self.assertEqual(terms["R12"]["definition"], "sort the branch list")    # the note's own label
+        self.assertEqual(terms["R12"]["holds_in"], "work:projects/mf/cases/refresh.md")   # that note only
+        self.assertNotIn("A24", terms)                                           # nothing says it: nothing made up
+
+    def test_the_glossary_wins_over_a_label_and_a_line_that_only_uses_a_code_sets_nothing(self):
+        note(self.work, "projects/mf/glossary.md", "---\ntitle: mf glossary\n---\n\n"
+             "- A24 = REFRESHORDERSTATUS : records a sale\n")
+        note(self.work, "projects/mf/cases/sale.md", "---\ntitle: sale refused\n---\n\n- A24: asks for a status\n\n"
+             "B12: failed again with 404\nC12 (404) and D12 (again) and E12. done; F12 = 404 again\n\n"
+             "Not codes: masked XXXX1234, id A3F9C2D1-77B0-4C1A; ที่X410Rตอบ and E0000001 are.\n")
+        code, out = self.run_kb("context", "--json", "sale refused")
+        self.assertEqual(code, 0, self.err)
+        terms = {t["word"]: t for t in json.loads(out)["terms"]}
+        self.assertEqual((terms["A24"]["definition"], terms["A24"]["source"], terms["A24"]["holds_in"]),
+                         ("records a sale", "work:projects/mf/glossary.md", "work:projects/mf"))
+        row = self.code_row()
+        self.assertTrue(row.startswith("says no meaning of B12, C12, D12, E12, F12, X410R, E0000001 —"), row)
+        for not_a_code in ("XXXX1234", "A3F9C2D1"):
+            self.assertNotIn(not_a_code, row)
+
     def test_lint_finds_what_would_mislead_a_reader(self):
         note(self.work, "systems/billing/index.md",
              "---\ntitle: billing\naliases: [orders api]\nas_of: 2026-13-01\nowner:\n  team: BE\n"

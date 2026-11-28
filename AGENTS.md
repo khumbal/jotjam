@@ -37,12 +37,16 @@
     § Routes); an existing note's header is the owner's. Give a case only the route
     that is its own (the file its fix went into); its system and project already say the rest.
   - Many notes at once: write them as files under a folder, then `kb add <shelf[:folder]> --from <dir> --source …`.
-    Every file is checked before any is written, and the whole set lands in one commit.
+    Every file is checked before any is written, and the whole set lands in one commit. Glossary lines the set
+    needs go in their own `kb add` first: a file in the set does not yet define a code for the others.
   - Your text becomes one dated section, `## <date> · from <source>`, committed in that shelf alone.
   - Never edit, move or delete what is already written, through `kb` or any editor. A correction is a new section
     that says what it corrects; an outdated note gets a section pointing to what replaces it.
   - `--source` says who and which run, and the text cites where each claim comes from.
-  - `kb add` refuses text that looks like it holds a secret (a key, a token, `password: …`).
+  - `kb add` refuses text that looks like it holds a secret (a key, a token, `password: …`), and text using a code
+    nothing in the library defines (`X410R`, `A24`, `QC-162`): add its glossary line first (`- X410R : what it
+    does`, `- QC-<n> : what such a key is`), or let the text set a label of its own (`- R12: …`) —
+    `library/librarian.md` § Writing.
   - Two words for one thing (a Thai and an English term, a system's nickname): add a line to the narrowest
     glossary it holds in — the project's, team's or system's `glossary.md`, else the shelf's — with what it means:
     `kb add org-a:projects/p1/glossary --source … <<< "- BOM = bill of materials : รายการวัตถุดิบ…"`. Write a

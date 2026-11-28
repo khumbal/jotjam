@@ -1,12 +1,14 @@
 """kb on throwaway shelves: python3 -m unittest discover -s tests"""
 
 import contextlib
+import fcntl
 import importlib.machinery
 import importlib.util
 import io
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -1161,6 +1163,53 @@ class KbTest(unittest.TestCase):
             f.unlink()
         self.run_kb("find", "cutoff", env={"KB_CACHE": "off"})
         self.assertEqual(list((self.base / "cache").glob("index.sqlite*")), [])
+
+    def test_an_index_another_kb_is_writing_is_waited_for_never_removed(self):
+        self.run_kb("find", "cutoff")
+        index = self.base / "cache" / "index.sqlite"
+        real, tries = kb.Library.connect, []
+
+        def locked_then_free(library, left=[2]):
+            tries.append(1)
+            if left[0]:
+                left[0] -= 1
+                raise sqlite3.OperationalError("database is locked")
+            return real(library)
+
+        with unittest.mock.patch.object(kb.Library, "connect", locked_then_free), \
+                unittest.mock.patch.object(kb, "INDEX_RETRY_S", 0):
+            self.assertEqual(self.run_kb("find", "cutoff")[0], 0)
+        self.assertEqual(len(tries), 3)
+        self.assertNotIn("could not be read", self.err)  # waited, not rebuilt
+        self.assertTrue(index.exists())
+
+        def always_locked(library):
+            raise sqlite3.OperationalError("database is locked")
+
+        with unittest.mock.patch.object(kb.Library, "connect", always_locked), \
+                unittest.mock.patch.object(kb, "INDEX_WAIT_S", 0):
+            self.assertEqual(self.run_kb("find", "cutoff")[0], 75)
+        self.assertIn("busy", self.err)
+        self.assertTrue(index.exists())  # still there for the kb that holds it
+
+    def test_a_reader_reads_the_index_while_another_kb_syncs_it(self):
+        self.run_kb("find", "cutoff")
+        index = self.base / "cache" / "index.sqlite"
+        # another kb mid-sync: it holds the sync lock file and the database's write lock
+        with open(str(index) + ".lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            writer = sqlite3.connect(index, isolation_level=None)
+            writer.execute("begin immediate")
+            try:
+                with unittest.mock.patch.object(kb, "INDEX_WAIT_S", 0):
+                    code, out = self.run_kb("find", "cutoff")
+            finally:
+                writer.rollback()
+                writer.close()
+        self.assertEqual(code, 0)
+        self.assertIn("general:concepts/order-cutoff.md", self.refs(out))
+        self.assertIn("another kb is updating the index", self.err)  # it read as it is, past the sync lock
+        self.assertNotIn("could not be read", self.err)
 
     def test_a_git_shelf_is_followed_by_its_commits_and_its_status(self):
         self.git(self.work, "init", "-q")

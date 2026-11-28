@@ -618,6 +618,9 @@ def current_analyzer():
 
 # the index
 
+INDEX_WAIT_S = 30          # how long a kb waits for another to finish writing the index before it says busy
+INDEX_RETRY_S = 0.25       # between tries meanwhile (each also waits sqlite's own connect timeout)
+INDEX_BUSY = re.compile(r"locked|busy", re.I)  # sqlite's words for a lock another connection holds
 INDEX_VERSION = 4          # what the index keeps, and how: another version is rebuilt from the files
 RACY_NS = 2_000_000_000    # a file changed within 2 s of being indexed is checked again (git's racy-clean rule)
 BIG_SHELF = 50_000         # a shelf this big runs `git status` at most every KB_FRESH seconds, not every call
@@ -768,6 +771,10 @@ NOTE_COLUMNS = "note.id, note.shelf, note.rel, note.title, note.meta, note.names
                "note.dates, note.top"
 
 
+class IndexBusy(Exception):
+    """Another kb held the index past INDEX_WAIT_S: a command says so (exit 75), an MCP call answers it as an error."""
+
+
 class Library:
     """Every shelf's notes, as one SQLite index kept in step with the files: by `git diff` from the commit it last
     saw and `git status` for what is not committed (every call on a shelf under BIG_SHELF notes, at most every
@@ -784,19 +791,33 @@ class Library:
             self.sync()
 
     def open(self):
-        try:
-            db = self.connect()
-            version = dict(db.execute("select key, value from meta").fetchall()).get("version")
-            if version not in (None, str(INDEX_VERSION)):
-                print(f"kb: the index is from another kb (version {version}): building it again", file=sys.stderr)
-                db.close()
-                self.remove()
+        """The index, waited for while another kb writes it (a lock is no broken index: removing it then would take
+        the index from under that kb), built again only when it cannot be read."""
+        deadline = time.monotonic() + INDEX_WAIT_S
+        while True:
+            try:
                 db = self.connect()
-            return db
-        except sqlite3.DatabaseError:
-            print("kb: the index could not be read: building it again", file=sys.stderr)
-            self.remove()
-            return self.connect()
+                version = dict(db.execute("select key, value from meta").fetchall()).get("version")
+                if version not in (None, str(INDEX_VERSION)):
+                    print(f"kb: the index is from another kb (version {version}): building it again",
+                          file=sys.stderr)
+                    db.close()
+                    self.remove()
+                    db = self.connect()
+                return db
+            except sqlite3.OperationalError as error:
+                if not INDEX_BUSY.search(str(error)):
+                    return self.rebuild()
+                if time.monotonic() >= deadline:
+                    raise IndexBusy("the index is busy: another kb is writing it; try again")
+                time.sleep(INDEX_RETRY_S)
+            except sqlite3.DatabaseError:
+                return self.rebuild()
+
+    def rebuild(self):
+        print("kb: the index could not be read: building it again", file=sys.stderr)
+        self.remove()
+        return self.connect()
 
     def remove(self):
         for suffix in ("", "-wal", "-shm"):
@@ -813,7 +834,9 @@ class Library:
                 db.execute(FTS.format(extra=", content='', contentless_delete=1"))
             except sqlite3.OperationalError:
                 db.execute(FTS.format(extra=""))   # an older SQLite: the index keeps the terms' text too
-            db.execute("insert or ignore into meta values ('version', ?)", (str(INDEX_VERSION),))
+            # only a new index writes here: a reader never waits for the write lock a syncing kb holds
+            if not db.execute("select 1 from meta where key = 'version'").fetchone():
+                db.execute("insert or ignore into meta values ('version', ?)", (str(INDEX_VERSION),))
             return db
         except BaseException:
             db.close()
@@ -3671,6 +3694,8 @@ def main(argv):
     global LIBRARY
     try:
         return COMMANDS[argv[0]](argv[1:])
+    except IndexBusy as busy:
+        return fail(str(busy), 75)  # EX_TEMPFAIL: the same call later works
     finally:
         if LIBRARY is not None:
             LIBRARY.db.close()

@@ -15,6 +15,8 @@
   - `kb related <note>`: follow a thread from one note (links, replacements, shared sources, similar text).
     `kb map <note> --json` groups the same notes by kind of tie; `kb atlas --in <shelf> --json` lists, per folder,
     the notes with no links, stale or undated, with no owner or fix_in, or with a lint problem.
+    `kb tree --in <shelf:folder> [--depth N] [--json]` lists a scope's folders with the notes in each, the way to
+    see what a project holds before you search it.
     `--format html` writes a page into the cache (it prints the path); never copy it into a shelf.
   - `kb recent --days 7`: what the library learned lately. `kb find` lists matches only.
   - `kb dict <word>`: the words the library treats as meaning the same, Thai and English, technical and everyday

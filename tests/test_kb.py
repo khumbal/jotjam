@@ -1343,6 +1343,82 @@ class KbTest(unittest.TestCase):
         _, out = self.run_kb("atlas", "--in", "work", "--format", "html", env={"KB_CACHE": "off"})
         self.assertTrue(out.startswith("<!doctype html>"))                       # no cache: the page itself
 
+    def test_the_tree_shows_each_folder_with_its_notes_and_cuts_by_depth(self):
+        note(self.work, "systems/orders/index.md", "---\ntitle: orders\n---\n\nsee [[orders api]]\n")
+        note(self.work, "systems/orders/services/zeta.md", "---\ntitle: zeta\nas_of: 2026-10-01\n---\n\nz\n")
+        note(self.work, "systems/billing/a.md", "---\ntitle: <script>x</script> [[Boom]]\n---\n\nb\n")
+        code, out = self.run_kb("tree", "--in", "work", "--json")
+        self.assertEqual(code, 0)
+        tree = json.loads(out)
+        self.assertEqual((tree["name"], tree["total"]), ("work", 6))
+        self.assertEqual([n["ref"] for n in tree["notes"]], ["work:index.md"])
+        self.assertEqual([f["name"] for f in tree["folders"]], ["systems", "ways-of-working"])   # path order
+        systems = tree["folders"][0]
+        self.assertEqual([f["name"] for f in systems["folders"]], ["billing", "orders"])
+        orders = systems["folders"][1]
+        self.assertEqual([n["ref"] for n in orders["notes"]], ["work:systems/orders/index.md"])   # its index first
+        self.assertEqual([f["name"] for f in orders["folders"]], ["services"])
+        self.assertEqual(orders["total"], 3)                                  # the notes below it count too
+        zeta = next(n for n in orders["folders"][0]["notes"] if n["title"] == "zeta")
+        self.assertEqual((zeta["as_of"], zeta["file"]),
+                         ("2026-10-01", (self.work / "systems/orders/services/zeta.md").as_uri()))
+        # a folder's own index leads, whatever sorts before it
+        note(self.work, "systems/orders/aaa.md", "---\ntitle: aaa\n---\n\na\n")
+        _, out = self.run_kb("tree", "--in", "work:systems/orders", "--json")
+        inside = json.loads(out)
+        self.assertEqual(inside["name"], "work:systems/orders")
+        self.assertEqual([n["ref"] for n in inside["notes"]],
+                         ["work:systems/orders/index.md", "work:systems/orders/aaa.md"])
+        # --depth N: N folder levels below the scope; the last keeps its name and total, and says it was cut
+        _, out = self.run_kb("tree", "--in", "work", "--depth", "1", "--json")
+        cut = json.loads(out)["folders"][0]
+        self.assertEqual((cut["name"], cut["total"], cut["notes"], cut["folders"], cut["cut"]),
+                         ("systems", 5, [], [], True))
+        _, out = self.run_kb("tree", "--in", "work", "--depth", "2", "--json")
+        deep = json.loads(out)["folders"][0]["folders"]
+        self.assertEqual([(f["name"], f["total"], f.get("cut")) for f in deep],
+                         [("billing", 1, True), ("orders", 4, True)])
+        _, out = self.run_kb("tree", "--in", "work", "--depth", "9")
+        self.assertNotIn("…", out)                                            # nothing cut: no mark
+        # every shelf: the shelves are the top, in shelf order
+        _, out = self.run_kb("tree", "--json")
+        every = json.loads(out)
+        self.assertEqual((every["name"], [f["name"] for f in every["folders"]]),
+                         ("every shelf", ["work", "general", "personal"]))
+        self.assertEqual(every["total"], sum(f["total"] for f in every["folders"]))
+        # text: the scope, then each folder's notes (title, ref) and folders with their totals, one level deeper
+        _, out = self.run_kb("tree", "--in", "work", "--depth", "1")
+        self.assertEqual(out.splitlines()[:3], ["work (7)", "  Work\twork:index.md", "  systems/ (5) …"])
+        # an unknown shelf, an empty folder, and a --depth that is not a whole number above 0, are refused
+        self.assertEqual(self.run_kb("tree", "--in", "nowhere")[0], 64)
+        self.assertEqual(self.run_kb("tree", "--in", "work:nowhere"), (2, "work:nowhere (0)\n"))   # no blank line
+        for bad in ("0", "-1", "x", "²", "", "1.5"):
+            self.assertEqual(self.run_kb("tree", "--depth", bad)[0], 64, bad)
+        self.assertEqual(self.run_kb("tree", "extra")[0], 64)
+        self.assertEqual(self.run_kb("tree", "--format", "pdf")[0], 64)
+
+    def test_the_tree_in_mermaid_and_html_keeps_a_title_from_breaking_the_page(self):
+        note(self.work, "systems/billing/a.md", "---\ntitle: <script>x</script> [[Boom]]\n---\n\nb\n")
+        _, out = self.run_kb("tree", "--in", "work", "--format", "mermaid")
+        self.assertEqual(out.splitlines()[:4], ["```mermaid", "mindmap", "  root((work))", "    systems · 2"])
+        self.assertNotIn("script", out)                                       # folders only: a title is not in it
+        self.assertIn("      billing · 1", out)
+        _, out = self.run_kb("tree", "--in", "work", "--depth", "1", "--format", "html")
+        page = Path(out.strip()).read_text("utf-8")
+        self.assertIn("<h1>Library tree · work</h1>", page)
+        self.assertRegex(page, r'class="mute">\d+ notes in \d+ folders · a folder opens')
+        one = self.run_kb("tree", "--in", "general", "--format", "html", env={"KB_CACHE": "off"})[1]
+        self.assertIn("2 notes in 1 folder ·", one)                           # the scope is not counted as a folder
+        self.assertIn('<div class="card tree"><div class="leaf"><a ', page)    # no row for the scope: its heading
+        self.assertIn('<div class="leaf">systems/ <span class="mute">2 · cut by --depth</span></div>', page)
+        self.assertIn(f'<a href="{(self.work / "index.md").as_uri()}">Work</a>', page)
+        _, out = self.run_kb("tree", "--in", "work:systems", "--format", "html", env={"KB_CACHE": "off"})
+        self.assertNotIn("<script>x", out)                                    # a title is text, never markup
+        self.assertIn("&lt;script&gt;x&lt;/script&gt;", out)
+        # billing · orders · services, each shut: every top folder in view at once
+        self.assertEqual((out.count("<details>"), out.count("<details")), (3, 3))
+        self.assertIn('<details><summary>orders <span class="mute">1</span></summary>', out)
+
     def test_an_atlas_cell_says_its_share_and_shades_by_what_it_says(self):
         row = {"notes": 200, "a": ["n"] * 41, "b": ["n"] * 101, "c": []}
         self.assertEqual([kb.atlas_pct(row, k) for k in "abc"], [20, 50, 0])     # 20.5 and 50.5 round to even

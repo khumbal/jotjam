@@ -3021,13 +3021,18 @@ def mentions(lib, lexicon, text):
     many notes may hold one when the rest are those. A word of the dictionary counts every note."""
     cap = max(3, min(lib.df_total() // 50, 25))
     out, tried, looked = {}, set(), 0
-    for w, known in [(w, True) for w in lexicon.matched(text)] + [(w, False) for w in identifiers(text)]:
+    words = [(w, True) for w in lexicon.matched(text)] + [(w, False) for w in identifiers(text)]
+    rows_of = {w.lower(): lib.db.execute("select kind, id from syn where word = ? and kind in ('alias', 'glossary')",
+                                         (w.lower(),)).fetchall() for w, _ in words}
+    # the text's spelling of a map's name (P3.2) also matches any word with its tokens (a glossary's P3-2, a folder)
+    maps = {tuple(lexicon.tokens(w)) for w, rows in rows_of.items()
+            if any(kind == "alias" and is_reference(lib.note(i)) for kind, i in rows)}
+    for w, known in words:
         if w.lower() in tried:
             continue
         tried.add(w.lower())
-        rows = lib.db.execute("select kind, id from syn where word = ? and kind in ('alias', 'glossary')",
-                              (w.lower(),)).fetchall()
-        if (known and not rows) or any(kind == "alias" and is_reference(lib.note(i)) for kind, i in rows):
+        rows = rows_of[w.lower()]
+        if (known and not rows) or tuple(lexicon.tokens(w)) in maps:
             continue        # a common word of the lexicon, or the name of a map
         if not known and w.isalpha() and w.isupper() and not lib.fts(f"names : {quoted(w.lower())}", None, 1):
             continue        # an acronym (HTML, LEGACY) names a thing only when a note is named by it (TRANSREF)

@@ -313,6 +313,19 @@ class KbTest(unittest.TestCase):
             self.assertEqual(self.run_kb("recall", prompt), (2, ""), prompt)
         self.assertEqual(self.run_kb("recall")[0], 64)
 
+    def test_a_maps_name_names_a_place_however_the_glossary_spells_a_word_with_its_terms(self):
+        # a tracker's title "[P3.2][BUY] …": P3.2 names the project's map; the glossary's P3-2 (a docs folder) has the
+        # same terms and must not bring up the notes that mention that folder
+        note(self.work, "projects/p3.2/index.md", "---\ntitle: P3.2 fund\naliases: [P3.2]\ntags: [moc]\n---\n\n- x\n")
+        note(self.work, "glossary.md", "---\ntitle: glossary\ntags: [glossary]\n---\n\n- P3-2 : the docs folder\n")
+        note(self.work, "teams/dev.md", "---\ntitle: dev team\ntags: [team]\n---\n\nWe read the BRD under P3-2.\n")
+        note(self.work, "cases/qr.md", "---\ntitle: old QR still payable\naliases: [BUG-740]\n---\n\nIt stays payable.\n")
+        self.assertEqual(self.run_kb("recall", "[P3.2][BUY] ระบบแสดง error ตอนจ่าย"), (2, ""))
+        code, out = self.run_kb("recall", "[P3.2][BUY] BUG-740 อีกแล้ว")   # what else it names still counts
+        self.assertEqual(code, 0)
+        self.assertIn("work:cases/qr.md", out)
+        self.assertNotIn("work:teams/dev.md", out)
+
     def test_recall_reads_what_thai_typing_and_long_prompts_name_and_keeps_to_its_budget(self):
         json = __import__("json")
         self.recall_shelf()

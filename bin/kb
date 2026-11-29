@@ -1793,16 +1793,39 @@ def stale_days():
         return 365
 
 
+def opts(args):
+    """(the words that may be options, the rest from `--` on): after `--` every word is text."""
+    i = args.index("--") if "--" in args else len(args)
+    return args[:i], args[i:]
+
+
 def flag(args, name):
-    return name in args, [a for a in args if a != name]
+    head, rest = opts(args)
+    return name in head, [a for a in head if a != name] + rest
+
+
+class Usage(Exception):
+    """A word like an option (`--jsno`) that the command does not take: said, never searched for as text."""
+
+
+def free_text(args):
+    """The words a command reads as text, once it has taken its own options. `--` ends the options, so
+    `kb find -- --force` searches for --force; before it, a word that starts with `--` is an option this command
+    does not take (a typo, --help), and searching for it would answer the wrong question."""
+    head, rest = opts(args)
+    for a in head:
+        if a.startswith("--"):
+            raise Usage(a)
+    return " ".join(head + rest[1:])
 
 
 def option(args, name):
     """(the value after `name`, the other args); (None, args) when it is not there, ('', …) when it has no value."""
-    if name not in args:
+    head, rest = opts(args)
+    if name not in head:
         return None, args
-    i = args.index(name)
-    return (args[i + 1] if i + 1 < len(args) else ""), args[:i] + args[i + 2:]
+    i = head.index(name)
+    return (head[i + 1] if i + 1 < len(head) else ""), head[:i] + head[i + 2:] + rest
 
 
 def emit_json(obj):
@@ -1817,14 +1840,13 @@ def note_json(note, **more):
 
 def scoped(args):
     """`--in SHELF[:PATH]` → ((shelf, folder) or None, the rest of the words); (False, args) for an unknown shelf."""
-    if "--in" not in args:
+    where, args = option(args, "--in")
+    if where is None:
         return None, args
-    i = args.index("--in")
-    where = args[i + 1] if i + 1 < len(args) else ""
     shelf, _, folder = where.partition(":")
     if shelf not in shelves():
         return False, args
-    return (shelf, folder.strip("/")), args[:i] + args[i + 2:]
+    return (shelf, folder.strip("/")), args
 
 
 # reading
@@ -1873,13 +1895,14 @@ def cmd_find(args):
     where, args = scoped(args)
     if where is False:
         return bad_in()
-    if not " ".join(args).strip():
+    query = free_text(args)
+    if not query.strip():
         return fail("usage: kb find [--in SHELF[:PATH]] [--json] <text>")
     lib = library()
     lexicon = Lexicon(lib)
-    said_too(lexicon, " ".join(args), where_scope(where))
-    hits = lib.search(" ".join(args), where, lexicon, 20)[:20]
-    log_gap(" ".join(args), len(hits))
+    said_too(lexicon, query, where_scope(where))
+    hits = lib.search(query, where, lexicon, 20)[:20]
+    log_gap(query, len(hits))
     if as_json:
         emit_json([note_json(n, score=round(score, 3)) for score, n in hits])
     for _, n in hits if not as_json else []:
@@ -1986,10 +2009,11 @@ def summary(reasons):
 
 def cmd_related(args):
     as_json, args = flag(args, "--json")
+    name = free_text(args)
     lib = library()
-    found = lib.matches(" ".join(args))
+    found = lib.matches(name)
     if len(found) != 1:
-        return not_one(lib, " ".join(args), found)
+        return not_one(lib, name, found)
     rows = Graph(lib).related(found[0], similar=5)[:20]
     if as_json:
         emit_json([note_json(m, weight=round(w, 3), why=list(dict.fromkeys(why))) for m, w, why in rows])
@@ -2229,12 +2253,13 @@ def cmd_map(args):
     out: each neighbour's own map is in it too."""
     as_json, args = flag(args, "--json")
     fmt, args = option(args, "--format")
-    if fmt not in (None, "text", "mermaid", "html") or not " ".join(args).strip():
+    name = free_text(args)
+    if fmt not in (None, "text", "mermaid", "html") or not name.strip():
         return fail("usage: kb map [--json] [--format text|mermaid|html] <note>")
     lib = library()
-    found = lib.matches(" ".join(args))
+    found = lib.matches(name)
     if len(found) != 1:
-        return not_one(lib, " ".join(args), found)
+        return not_one(lib, name, found)
     g = Graph(lib)
     m, near = map_of(lib, g, found[0])
     if as_json:
@@ -2869,9 +2894,10 @@ def cmd_context(args):
     where, args = scoped(args)
     if where is False:
         return bad_in()
-    if not " ".join(args).strip() or (budget is not None and not budget.isdigit()) or fmt not in (None, "xml", "md"):
+    question = free_text(args)
+    if not question.strip() or (budget is not None and not budget.isdigit()) or fmt not in (None, "xml", "md"):
         return fail("usage: kb context [--in SHELF[:PATH]] [--budget TOKENS] [--format xml|md] [--json] <text>")
-    data = build_context(library(), " ".join(args), where, int(budget) if budget else CONTEXT_BUDGET)
+    data = build_context(library(), question, where, int(budget) if budget else CONTEXT_BUDGET)
     if data is None:
         return 2
     if as_json:
@@ -3095,7 +3121,14 @@ def cmd_recall(args):
             print(f"kb recall: {e}", file=sys.stderr)
             return 0
         raise
-    if where is False or (budget is not None and not budget.isdigit()) or (hook == bool(" ".join(args).strip())):
+    try:
+        prompt = free_text(args)
+    except Usage:
+        if not hook:
+            raise
+        prompt = None       # an option it does not take: the usage below, and a hook still never fails the prompt
+    if where is False or (budget is not None and not budget.isdigit()) or prompt is None \
+            or hook == bool(prompt.strip()):
         usage = "usage: kb recall [--in SHELF[:PATH]] [--budget TOKENS] [--json] <text> | kb recall --hook"
         if hook:            # a hook set up wrong still never fails the prompt; it says why where a person looks
             print(f"kb recall: {usage}", file=sys.stderr)
@@ -3103,7 +3136,7 @@ def cmd_recall(args):
         return fail(usage)
     budget = int(budget) if budget else RECALL_BUDGET
     if not hook:
-        data, named = recall(library(), " ".join(args), where, budget)
+        data, named = recall(library(), prompt, where, budget)
         if data is None:
             print("kb: nothing recalled" + (f" (named: {named_line(named)}; no other note holds them)" if named else
                                              " (the text names nothing the library knows)"), file=sys.stderr)
@@ -3162,9 +3195,9 @@ def cmd_show(args):
     reads with it what a context left out: `kb show <ref> --section 3` (several: 1,3)."""
     as_json, args = flag(args, "--json")
     wanted, args = option(args, "--section")
-    if not args or (wanted is not None and not re.fullmatch(r"\d+(,\d+)*", wanted)):
+    name = free_text(args)
+    if not name.strip() or (wanted is not None and not re.fullmatch(r"\d+(,\d+)*", wanted)):
         return fail("usage: kb show <note> [--section N[,N…]] [--json]")
-    name = " ".join(args)
     if "§" in name:
         name, _, part = name.partition("§")
         wanted = wanted or part
@@ -3227,7 +3260,7 @@ def cmd_dict(args):
         return dict_gaps(lib, lexicon, args[1:])
     if args == ["--eval"]:
         return dict_eval(lib, lexicon)
-    word = " ".join(args).strip()
+    word = free_text(args).strip()
     if not word:
         groups = lexicon.groups()
         for g in groups:
@@ -3414,10 +3447,11 @@ def cmd_recent(args):
 
 def cmd_links(args):
     as_json, args = flag(args, "--json")
+    name = free_text(args)
     lib = library()
-    found = lib.matches(" ".join(args))
+    found = lib.matches(name)
     if len(found) != 1:
-        return not_one(lib, " ".join(args), found)
+        return not_one(lib, name, found)
     note, g = found[0], Graph(lib)
     if as_json:
         targets = [(link, lib.resolve(link, home=note.shelf)) for link in note.links]
@@ -3641,7 +3675,7 @@ def cmd_new(args):
     if len(args) < 2:
         return fail("usage: kb new <shelf:folder> <title>")
     shelf, folder = split_ref(args[0])
-    title = " ".join(args[1:]).strip()
+    title = free_text(args[1:]).strip()
     if shelf is None:
         return fail(f"name the shelf: {', '.join(n + ':' for n in shelves())}")
     if CONTROL.search(folder + title) or "\n" in folder + title:
@@ -3948,14 +3982,11 @@ def cmd_add(args):
     sources, owner, fix_in, ask).
     `--from DIR` does the same for every .md under DIR, at the same path under shelf[:folder], in one commit.
     Append only: nothing already written is changed."""
-    def flag(key):
-        i = args.index(key) if key in args else -1
-        return (args[i + 1] if 0 <= i < len(args) - 1 else ""), ({i, i + 1} if i >= 0 else set())
-    source, s_at = flag("--source")
-    folder, f_at = flag("--from")
-    source = " ".join(clean(source).split())
-    name = " ".join(a for k, a in enumerate(args) if k not in s_at | f_at).strip()
-    if not source or not name or ("--from" in args and not folder):
+    source, args = option(args, "--source")
+    folder, args = option(args, "--from")
+    source = " ".join(clean(source or "").split())
+    name = free_text(args).strip()
+    if not source or not name or folder == "":
         return fail("usage: kb add <note | shelf:path> --source <run / peer / date>   (the text on stdin)\n"
                     "       kb add <shelf[:folder]> --from <dir> --source <run>   (every .md under dir, one commit)")
     if not folder:
@@ -4130,24 +4161,25 @@ def run_captured(argv, stdin=""):
 def mcp_call(name, a):
     """([texts], is_error) of one tool call: the answer first, then what kb said beside it (what the dictionary
     added, a note that it was not found), so a JSON answer stays plain JSON."""
+    # an agent's text goes after `--`: a question that is or starts like an option (--json, --force) stays text
     scope = ["--in", str(a["in"])] if a.get("in") else []
     if name == "kb_context":
         argv = ["context", *scope, *(["--budget", str(int(a["budget"]))] if a.get("budget") else []),
-                str(a.get("question", ""))]
+                "--", str(a.get("question", ""))]
     elif name == "kb_find":
-        argv = ["find", "--json", *scope, str(a.get("query", ""))]
+        argv = ["find", "--json", *scope, "--", str(a.get("query", ""))]
     elif name == "kb_show":
-        argv = ["show", str(a.get("note", "")), *(["--section", str(a["section"])] if a.get("section") else [])]
+        argv = ["show", *(["--section", str(a["section"])] if a.get("section") else []), "--", str(a.get("note", ""))]
     elif name == "kb_related":
-        argv = ["related", "--json", str(a.get("note", ""))]
+        argv = ["related", "--json", "--", str(a.get("note", ""))]
     elif name == "kb_recent":
         argv = ["recent", "--json", *scope, *(["--days", str(int(a["days"]))] if a.get("days") else [])]
     elif name == "kb_terms":
         argv = ["terms", "--json", *scope]
     elif name == "kb_dict":
-        argv = ["dict", str(a.get("word", ""))]
+        argv = ["dict", "--", str(a.get("word", ""))]
     elif name == "kb_add" and any(t["name"] == "kb_add" for t in mcp_tools()):
-        code, out, err = run_captured(["add", str(a.get("note", "")), "--source", str(a.get("source", ""))],
+        code, out, err = run_captured(["add", "--source", str(a.get("source", "")), "--", str(a.get("note", ""))],
                                       stdin=str(a.get("text", "")))
         return [(out + err).strip() or ("committed" if code == 0 else "not written")], code != 0
     else:
@@ -4230,6 +4262,12 @@ def main(argv):
         return COMMANDS[argv[0]](argv[1:])
     except IndexBusy as busy:
         return fail(str(busy), 75)  # EX_TEMPFAIL: the same call later works
+    except Usage as odd:
+        if str(odd) == "--help":
+            print(__doc__.strip())
+            return 0
+        return fail(f"{odd} is not an option of kb {argv[0]} here; text that starts with -- goes after a lone "
+                    f"`--` (kb {argv[0]} … -- {odd})")
     finally:
         if LIBRARY is not None:
             LIBRARY.db.close()

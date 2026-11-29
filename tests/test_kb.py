@@ -1697,6 +1697,27 @@ class KbTest(unittest.TestCase):
         self.run_kb("find", "zebrafish", env={"KB_CACHE": "off"})
         self.assertFalse((self.base / "cache" / "gaps.tsv").exists())
 
+    def test_an_option_a_command_does_not_take_is_refused_not_searched_for(self):
+        for cmd in ("find", "context", "recall", "related", "links", "show", "map", "dict"):
+            self.assertEqual(self.run_kb(cmd, "--jsno", "orders")[0], 64, cmd)      # a typo is said, not searched
+            code, out = self.run_kb(cmd, "--help")
+            self.assertEqual(code, 0, cmd)
+            self.assertIn(f"kb {cmd}", out)                                          # the usage, not a search
+        self.assertEqual(self.run_kb("show", "--")[0], 64)                           # no note named nothing
+        # the commands that write: an option they do not take never becomes a title or a note's name
+        self.assertEqual(self.run_kb("new", "work:runbooks", "--help")[0], 0)
+        self.assertFalse((self.work / "runbooks").exists())
+        self.assertEqual(self.run_kb("add", "work:x.md", "--source", "t", "--jsno", stdin="x")[0], 64)
+        self.assertFalse((self.work / "x.md").exists())
+        self.assertFalse((self.base / "cache" / "gaps.tsv").exists())                # and no gap is noted for it
+        note(self.work, "runbooks/push.md", "---\ntitle: push\n---\n\nnever push with --force on main\n")
+        code, out = self.run_kb("find", "--json", "--", "--force")                  # after --, words are text
+        self.assertEqual((code, [r["ref"] for r in json.loads(out)]), (0, ["work:runbooks/push.md"]))
+        self.assertEqual(self.run_kb("recall", "--hook", "--jsno", stdin="{}")[0], 0)   # a hook never fails
+        got = self.mcp(self.call(1, "kb_find", query="--force"), self.call(2, "kb_find", query="--json"))
+        self.assertEqual(json.loads(got[1]["result"]["content"][0]["text"])[0]["ref"], "work:runbooks/push.md")
+        self.assertFalse(got[2]["result"]["isError"])                                # text, not the option
+
     def test_dict_eval_measures_mined_pairs_against_the_confirmed_ones(self):
         note(self.general, "glossary.md", "---\ntitle: glossary\ntags: [glossary]\n---\n\n"
              "- ตัดรอบ = cutoff\n- ราคา = price\n- rate = throughput\n")

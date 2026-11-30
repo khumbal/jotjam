@@ -1,0 +1,8 @@
+{
+  "description": "kb recall: a note comes to mind when a prompt names its subject (an identifier, an error code, a ticket, an alias). Says nothing when the prompt names nothing the library knows; never fails a prompt.",
+  "hooks": {
+    "UserPromptSubmit": [
+      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/bin/kb recall --hook", "timeout": 10}]}
+    ]
+  }
+}

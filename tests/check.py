@@ -344,7 +344,10 @@ def main():
         registry = os.path.join(tmp, "registry")
         Path(registry).write_text(f"shop = {shop}\ngeneral = {general}\n", "utf-8")
         base = {**os.environ, "JOTJAM_SHELVES": registry, "JOTJAM_THAI": "off", "TZ": "UTC", "JOTJAM_TODAY": DAY,
-                "JOTJAM_LEXICON": str(ROOT / "tests" / "lexicon.md"), "GIT_CONFIG_GLOBAL": "/dev/null"}
+                "JOTJAM_LEXICON": str(ROOT / "tests" / "lexicon.md"), "GIT_CONFIG_GLOBAL": "/dev/null",
+                # the same name on every commit, whatever the machine's git knows of its user
+                "GIT_AUTHOR_NAME": "parity", "GIT_AUTHOR_EMAIL": "parity@jotjam", "GIT_COMMITTER_NAME": "parity",
+                "GIT_COMMITTER_EMAIL": "parity@jotjam"}
         for var in ("CLAUDECODE", "BRIDGE_HOP", "JOTJAM_STALE_DAYS", "JOTJAM_CACHE", "JOTJAM_FRESH"):
             base.pop(var, None)
         programs = (([RUST], "rs", "0"),)

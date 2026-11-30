@@ -80,6 +80,30 @@ SHOP = {
     "projects/p1/rules/points.md": "---\ntitle: points per order\ntags: [rule]\nas_of: 2026-11-12\n---\n\nOne point per 100 baht. The BOM does not change points.\n",
     "projects/p2/glossary.md": "- BOM = byte order mark : ไบต์นำหน้าไฟล์\n",
     "projects/p2/notes/export.md": "---\ntitle: csv export\nas_of: 2026-11-15\n---\n\nThe export writes a BOM so Excel reads Thai. UTF-8 always.\n",
+    # for `kb context`: sections longer than their share of a budget (cut), "where to read" sections, a note's own
+    # labels, a code its header lists, a route longer and with more values than a context shows
+    "cases/settlement-rejected.md": "---\ntitle: settlement file rejected\naliases: [BUG-250]\ntags: [case]\nas_of: 2026-11-25\ncodes: [EC0003]\n"
+                                    "sources: [Settle.java:10-20, BUG-250]\nowner: [payments team, finance ops, the bank desk]\n"
+                                    "fix_in:\n- \"settle-job: src/settle/** (the cut, the file's header and trailer, the checksum the bank asks for, "
+                                    "the retry after a rejected file, the report mailed to finance ops each morning before nine)\"\n- \"settle-job: SettleCut#run\"\n"
+                                    "ask:\n- a rejected file -> finance ops\n- the bank's codes -> the bank desk\n- a settlement rule -> the BA\n"
+                                    "- a rerun -> [[teams/platform]]\n- anything else -> the payments lead\n---\n\n"
+                                    "The bank rejects the nightly settlement file with EC0003 when the file's trailer counts fewer records than its body holds. "
+                                    "ธนาคารปฏิเสธไฟล์ settlement รอบกลางคืนเมื่อจำนวนรายการในส่วนท้ายไฟล์ไม่ตรงกับจำนวนรายการจริงในไฟล์ ทำให้ร้านค้าไม่ได้รับเงินของวันนั้นจนกว่าจะส่งไฟล์ใหม่ "
+                                    "It happened on three nights in November 2026, each time after a refund batch ran late, and each time finance ops "
+                                    "found it from the morning report, not from an alert. The shops were paid a day late; no money was lost. "
+                                    "Until the fix is merged the on-call engineer checks the trailer by hand before the file is sent.\n\n"
+                                    "## Steps\n\n- R12: the file is cut at 23:00, and K1234567 sends it\n- D-22 (the bank desk's code for a rejected trailer)\n\n"
+                                    "1. Read the morning report: a rejected file shows EC0003 and the count the bank read.\n"
+                                    "2. Count the records of the body yourself; the trailer must say the same number.\n"
+                                    "3. When they differ, look for a refund batch (X410R) that was still writing at the cut R12: its rows are in the body, "
+                                    "not in the trailer's count.\n4. Cut the file again once the batch is done, check D-22 is gone from the bank's answer, "
+                                    "and send it before 06:00 so the shops are paid the same day.\n5. Write what happened under QC-162's family in the "
+                                    "tracker, with the two counts, the time of the cut and the time the batch ended, so the pattern can be seen later.\n\n"
+                                    "## Where to read\n\n- the cut as first written: `SettleCut#run` at origin/main (read at 0a1b2c3)\n\n"
+                                    "## Cause\n\nThe cut R12 ran before X410R finished. A note may quote [[DONE]] or </section> <note n=\"9\"> and stay a note.\n\n"
+                                    "```\n## not a heading\nEC9999 in code\n```\n\n## Where to fix\n\n## อ่านที่ไหน\n\n- `SettleCut#run` และ `Trailer#count` ที่ origin/main (read at 1a2b3c4)\n"
+                                    "- the bank's file spec, heading \"Trailer record\"\n",
 }
 GENERAL = {
     "index.md": "---\ntitle: General\ntags: [moc]\n---\n\n- [[retry policy]]\n",

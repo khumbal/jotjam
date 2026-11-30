@@ -100,7 +100,11 @@ pub fn json_list<S: AsRef<str>>(items: &[S], ascii: bool) -> String {
     out
 }
 
-/// `repr(s)` of a str, near enough for a value that should have been one word and was written as a list.
+/// What `str.isprintable()` is not: a control, a format mark, a space other than ` `, a code point no letter has.
+static UNPRINTABLE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"^[\p{C}\p{Zl}\p{Zp}\p{Zs}]$").unwrap());
+
+/// `repr(s)` of a str.
 pub fn repr(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
     let mut out = String::new();
@@ -116,6 +120,12 @@ pub fn repr(s: &str) -> String {
                 out.push(c);
             }
             c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c if c.is_ascii() => out.push(c),
+            c if UNPRINTABLE.is_match(c.encode_utf8(&mut [0; 4])) => out.push_str(&match c as u32 {
+                n if n < 0x100 => format!("\\x{n:02x}"),
+                n if n < 0x10000 => format!("\\u{n:04x}"),
+                n => format!("\\U{n:08x}"),
+            }),
             c => out.push(c),
         }
     }

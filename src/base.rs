@@ -33,7 +33,7 @@ pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-fn expand_user(path: &str) -> PathBuf {
+pub fn expand_user(path: &str) -> PathBuf {
     if path == "~" {
         home()
     } else if let Some(rest) = path.strip_prefix("~/") {

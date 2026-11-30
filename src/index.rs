@@ -334,7 +334,7 @@ impl Library {
         let text = match at.as_str() {
             "off" => String::new(),
             "" => LEXICON.to_string(),
-            file => std::fs::read_to_string(file).unwrap_or_default(),
+            file => std::fs::read_to_string(base::expand_user(file)).unwrap_or_default(),
         };
         let stamp: String = Sha1::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
         if self.setting("lexicon")?.as_deref() == Some(stamp.as_str()) {

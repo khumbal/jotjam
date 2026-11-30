@@ -85,3 +85,6 @@ Every test runs the `jotjam` binary cargo builds (or `$JOTJAM_BIN`) from outside
 2. On GitHub, publish a release with a new tag `v<version>` on `main`. `.github/workflows/release.yml` then builds
    the program for Linux (x86_64, arm64) and macOS (Apple silicon, Intel), adds each with its `.sha256` to the
    release, and puts that version's notes from `CHANGELOG.md` on it. `install.sh` and the plugin take the latest.
+3. The same release publishes the crate to crates.io (`.github/workflows/crates.yml`, with the repository secret
+   `CARGO_REGISTRY_TOKEN`), from the tag's own code; the tag must name the version `Cargo.toml` has. For a tag
+   already released, run that workflow by hand with the tag.

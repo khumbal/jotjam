@@ -10,7 +10,12 @@ finds, cites and grows the shelves registered in ~/.config/kb/shelves (or $KB_SH
     kb context [--in …] [--budget TOKENS] [--format xml|md] [--json] <text>
                                     the notes that answer and the notes woven around them, as one tagged block for
                                     an agent: why each, how they link, the passages that answer best (cited
-                                    shelf:path§n with lines), age and staleness, the question's terms defined
+                                    shelf:path§n with lines), age and staleness, the question's terms defined,
+                                    which of the question's words no note holds (weak: it may not be answered)
+                                    and, then or when nothing is found (exit 2), whom the scope's index says to ask
+    kb eval [--in …] [--budget TOKENS] [--json] <file>   measure the finding: each line `question => note` of the
+                                    file must find that note in the first 5 and show it in the context; `question
+                                    => -` must be said not to be answered; exit 1 when any fails
     kb show <note>[§n] [--section N[,N]] [--json]   a note or some of its sections, numbered and with lines
     kb links <note>                 what a note links to, and what links to it
     kb related <note>               the notes around it, strongest first, and why: links, replacements, shared
@@ -127,7 +132,7 @@ IDENT = re.compile(r"![0-9]{2,7}|[A-Z][A-Z0-9]{1,9}-\d{1,7}|(?=.*(?:\d[A-Za-z]|[
                    r"[A-Z](?:[A-Z0-9]*-)?[A-Z][A-Z0-9]{2,}(?:-[A-Z0-9]+)*")
 HEADING = re.compile(r"^(#{1,4})[ \t]+(.+?)[ \t]*$")
 FENCE_LINE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
-OUR_TAGS = re.compile(r"<(/?)(library_context|guidance|also_searched|terms|term|map|note|section|omitted|meta|route)\b",
+OUR_TAGS = re.compile(r"<(/?)(library_context|guidance|also_searched|terms|term|map|note|section|omitted|meta|route|coverage|ask)\b",
                       re.I)
 
 
@@ -2659,7 +2664,140 @@ def route_line(route):
     return " · ".join(parts)
 
 
-def build_context(lib, question, where, budget, found_=None, route_most=ROUTE_MOST):
+COVER_WEAK = 0.5       # under this share of the question's words in the answering notes, the library may not know
+COVER_SHOWN = 6        # words a coverage line names on each side
+
+
+def note_text(n):
+    """A note as the words a reader can find in it: its names, tags, codes and text, normalised, lower case."""
+    codes = [str(c) for c in as_list(n.meta.get("codes"))]
+    return norm(" ".join([n.title, *n.names, *n.tags, *codes, n.body])).lower()
+
+
+def question_words(lib, lexicon, question, scope):
+    """The words a question is about, [(word as typed, weight, its units, the phrases that mean the same)]: no
+    word that only says how it is asked. A word most notes hold (in over a fifth of them) weighs 0.3: it tells
+    little about whether a note answers."""
+    lexicon.cut("")                                     # the dictionary's own Thai words, loaded
+    found = lexicon.expand(question, scope)
+    common = max(20, lib.df_total() // 5)
+    typed = []
+    for w in WORD.findall(norm(lexicon.split(question)).lower()):
+        if THAI.search(w) and len(w) > 4 and not thai_word(lib, lexicon, w):
+            # a Thai run nothing cuts into words: less the filler inside it (อย่างไร, ทำไม), each rest a word
+            for stop in sorted((x for x in STOP_TH if len(x) >= 3), key=len, reverse=True):
+                w = w.replace(stop, " ")
+        typed += w.split()
+    out, seen = [], set()
+    for w in typed:
+        us = [u for u in units(w) if not is_stop(u)]
+        if not us or w in seen or (len(w) < 2 and not w.isdigit()):
+            continue
+        seen.add(w)
+        same = [x for head, others in found if head == w or w in head.split() for x, *_ in others]
+        df = min(lib.unit_df(u) for u in us)
+        out.append((w, 0.3 if df > common else 1.0, us, same))
+    return out
+
+
+def thai_word(lib, lexicon, w):
+    """Whether the library knows a Thai run as one word: a word of its dictionary, or of its index."""
+    return w in lexicon.thai_known or bool(lib.db.execute("select 1 from thai where word = ?", (w,)).fetchone())
+
+
+def word_held(lib, lexicon, word, text, tf):
+    """(the share of a question's word a text holds, the parts of it the text lacks). An English word, or a Thai
+    word the library knows, is held whole or not at all, itself or a phrase that means the same; a Thai run nothing
+    cuts into words is held by the share of its letters that the text's three-letter pieces cover, and what they
+    do not cover is what it lacks."""
+    w, _, us, same = word
+
+    def unit(u):
+        if not THAI.search(u[0]):
+            return u[0] in tf
+        return (u[0] + "".join(g[-1] for g in u[1:])) in text
+    if all(unit(u) for u in us) or any(all(unit(u) for u in units(x)) for x in same if units(x)):
+        return 1.0, []
+    if not THAI.search(w) or len(us) != 1 or len(w) <= 4 or thai_word(lib, lexicon, w):
+        return 0.0, [w]
+    covered = [False] * len(w)
+    for i in range(len(w) - 2):
+        if w[i:i + 3] in text:
+            covered[i:i + 3] = [True] * 3
+    lacks = "".join(c if not ok else " " for c, ok in zip(w, covered))
+    return sum(covered) / len(w), [part for part in lacks.split() if len(part) >= 3]
+
+
+def coverage_of(lib, lexicon, words, notes):
+    """How much of what a question is about the notes hold, each alone and together: ({found, missing, share,
+    weak}, [(share, the words it holds) per note]). Weak: the notes together hold under COVER_WEAK of the
+    question's words by weight — they may be near the question without answering it."""
+    total = sum(weight for _, weight, _, _ in words) or 1
+    best, lacks, each = {}, {}, []
+    for n in notes:
+        text = note_text(n)
+        tf = set(terms(text))
+        share, holds = 0.0, []
+        for word in words:
+            held, parts = word_held(lib, lexicon, word, text, tf)
+            share += word[1] * held
+            if held >= 0.5:
+                holds.append(word[0])
+            if held > best.get(word[0], -1):
+                best[word[0]], lacks[word[0]] = held, parts
+        each.append((share / total, holds))
+    share = sum(weight * best.get(w, 0) for w, weight, _, _ in words) / total
+    return {"found": [w for w, *_ in words if best.get(w, 0) >= 0.5],
+            "missing": list(dict.fromkeys(part for w, *_ in words for part in lacks.get(w, []))),
+            "share": round(share, 2), "weak": share < COVER_WEAK}, each
+
+
+def scope_routes(lib, g, where, said=()):
+    """Where to take a question the library does not answer: the route (owner, fix in, whom to ask) of the nearest
+    index of the scope asked in, or of each shelf's own index when no scope was named, [{from, route}]."""
+    out = []
+    for shelf, folder in ([where] if where else [(name, "") for name in shelves()][:4]):
+        parts = folder.split("/") if folder else []
+        for k in range(len(parts), -1, -1):
+            row = lib.db.execute("select id from note where shelf = ? and relkey = ?",
+                                 (shelf, "/".join(parts[:k] + ["index"]).lower())).fetchone()
+            line = route_line(route_of(lib, g, lib.note(row[0]))) if row else ""
+            if line:        # the nearest index that says one: its route already climbs the folders above it
+                out.append({"from": lib.note(row[0]).ref, "route": line})
+                break
+    return [r for r in out if r["route"] not in said]
+
+
+NOT_KNOWN = "The library has nothing on this. Find the answer at its source, then write it with `kb add`."
+
+
+def unknown_context(lib, question, where, budget):
+    """What a context says when no note answers: nothing, unless an index of the scope says where to take the
+    question (who owns the subject, whom to ask)."""
+    ask = scope_routes(lib, Graph(lib), where)
+    if not ask:
+        return None
+    return {"question": question, "budget_tokens": budget, "guidance": NOT_KNOWN, "also_searched": [], "terms": [],
+            "coverage": {"found": [], "missing": [], "share": 0.0, "weak": True}, "ask": ask, "notes": []}
+
+
+def coverage_line(cover):
+    """What a context says of its own reach: the question's words the answering notes hold, and those none does."""
+    def some(words):
+        return ", ".join(words[:COVER_SHOWN]) + (f" and {len(words) - COVER_SHOWN} more" if len(words) > COVER_SHOWN
+                                                  else "")
+    parts = []
+    if cover["weak"] and cover["found"]:
+        parts.append(f"These notes hold only: {some(cover['found'])}.")
+    if cover["missing"]:
+        parts.append(f"No note here says: {some(cover['missing'])}.")
+    if cover["weak"] and (cover["found"] or cover["missing"]):
+        parts.append("The library may not answer this: read the notes as near the question, not as its answer, and "
+                     "look or ask where the routes say.")
+    return " ".join(parts)
+
+
+def build_context(lib, question, where, budget, found_=None, route_most=ROUTE_MOST, log=True):
     """The context as data: what the dictionary added, the definitions, the notes chosen (and why, how they link,
     whether they are old), and the passages that fit the budget, the answers first. None when nothing answers.
     `found_` [(score, note)] are the answers already chosen (a recall), in place of a search for them.
@@ -2669,9 +2807,11 @@ def build_context(lib, question, where, budget, found_=None, route_most=ROUTE_MO
     answers they hold, then the rest of the answering notes. A note that shows nothing is a line of the map."""
     lexicon = Lexicon(lib)
     limit = max(3, min(CONTEXT_NOTES, budget // 300))      # fewer notes when there is little room
-    if found_ is None:
+    asked = found_ is None       # a question, searched for: a recall brings the notes it already chose
+    if asked:
         found_ = lib.search(question, where, lexicon, 8)
-        log_gap(question, len(found_) if len(found_) < 3 else 3)
+        if log:
+            log_gap(question, len(found_) if len(found_) < 3 else 3)
     if not found_:
         return None
     # what answers: notes within a thirtieth of the best score (a name matched scores high; a section that answers
@@ -2684,9 +2824,16 @@ def build_context(lib, question, where, budget, found_=None, route_most=ROUTE_MO
     g = Graph(lib)
     top = seeds[0][0]
     pull, reasons = Counter(), {}
-    for score, n in seeds:
+    # what the question is about, and how much of it each answering note holds: a note that holds little of it
+    # is near the question, not its answer, and says so
+    words = question_words(lib, lexicon, question, scope) if asked else []
+    cover, each = coverage_of(lib, lexicon, words, [n for _, n in seeds]) if words else (None, [])
+    for k, (score, n) in enumerate(seeds):
         pull[n] += 10 * score / top
-        reasons[n] = [(-1, "answers the question", None)]
+        said_ = "answers the question"
+        if cover and each[k][0] < COVER_WEAK:
+            said_ = f"holds only: {', '.join(each[k][1][:4])}" if each[k][1] else "matches weakly"
+        reasons[n] = [(-1, said_, None)]
     for score, n in seeds:
         for m, w, rs in g.related(n)[:12]:
             pull[m] += w * score / top
@@ -2722,7 +2869,7 @@ def build_context(lib, question, where, budget, found_=None, route_most=ROUTE_MO
                                                  for x, wt, k, sc in others]} for w, others in found],
         "terms": [{"word": head, "holds_in": sc, "definition": text, "source": n.ref if n else "common lexicon"}
                   for head, text, sc, n in meanings[:8]],
-        "notes": [],
+        "coverage": cover, "ask": [], "notes": [],
     }
     for n in chosen:
         old = g.successor(n)
@@ -2732,6 +2879,8 @@ def build_context(lib, question, where, budget, found_=None, route_most=ROUTE_MO
             links_in=[number[m] for m in (g.back(n) or []) if m in number], sections=[], omitted=[],
             route=route_of(lib, g, n, route_most)))
     routes = [route_line(note["route"]) for note in data["notes"]]
+    if cover and cover["weak"]:      # not answered: where the scope says to take the question
+        data["ask"] = scope_routes(lib, g, where, set(routes))
     routes_said = set()          # a route costs its tokens once; a note with the same one says `same_as`
     left = budget - tokens_of(render_context(data, "xml"))
     # what the codes in the passages mean, said beside them: room kept only when the chosen notes use codes at all
@@ -2804,8 +2953,16 @@ def render_context(data, fmt):
         if line:
             routes[note["n"]] = (line, said.get(line))
             said.setdefault(line, note["n"])
+    cover = coverage_line(data["coverage"]) if data.get("coverage") else ""
+    ask = data.get("ask") or []
     if fmt == "md":
         out = [data["guidance"]]
+        if cover:
+            out.append(cover)
+        if ask:
+            out.append("Where to take it:\n" + "\n".join(f"- {a['route']} ({a['from']})" for a in ask))
+        if not data["notes"]:
+            return neutral(clean("\n\n".join(out)))
         if data["also_searched"]:
             out.append("Also searched, from the library's dictionary: " + described(
                 [(a["word"], [(o["word"], o["weight"], o["kind"], o["holds_in"]) for o in a["others"]])
@@ -2833,6 +2990,11 @@ def render_context(data, fmt):
         return neutral(clean("\n\n".join(out)))
     out = [f'<library_context question="{attr(data["question"])}" notes="{len(data["notes"])}" '
            f'budget_tokens="{data["budget_tokens"]}">', f"<guidance>{data['guidance']}</guidance>"]
+    if cover:
+        out.append(f'<coverage{" weak=\"yes\"" if data["coverage"]["weak"] else ""}>{neutral(clean(cover))}</coverage>')
+    out += [f'<ask from="{attr(a["from"])}">{neutral(clean(a["route"]))}</ask>' for a in ask]
+    if not data["notes"]:
+        return "\n".join(out + ["</library_context>"])
     if data["also_searched"]:
         out.append("<also_searched>" + neutral(clean(described(
             [(a["word"], [(o["word"], o["weight"], o["kind"], o["holds_in"]) for o in a["others"]])
@@ -2897,14 +3059,17 @@ def cmd_context(args):
     question = free_text(args)
     if not question.strip() or (budget is not None and not budget.isdigit()) or fmt not in (None, "xml", "md"):
         return fail("usage: kb context [--in SHELF[:PATH]] [--budget TOKENS] [--format xml|md] [--json] <text>")
-    data = build_context(library(), question, where, int(budget) if budget else CONTEXT_BUDGET)
+    budget = int(budget) if budget else CONTEXT_BUDGET
+    data = build_context(library(), question, where, budget)
+    known = data is not None
+    data = data or unknown_context(library(), question, where, budget)   # no answer, yet where to take it
     if data is None:
         return 2
     if as_json:
         emit_json(data)
     else:
         print(render_context(data, fmt or "xml"))
-    return 0
+    return 0 if known else 2
 
 
 def identifiers(text):
@@ -3182,6 +3347,105 @@ def cmd_recall(args):
     except Exception as e:  # noqa: BLE001 — a reminder that fails is no reminder; the prompt goes on as typed
         print(f"kb recall: {type(e).__name__}: {e}", file=sys.stderr)
     return 0
+
+
+EVAL_LINE = re.compile(r"^(.*?)\s*=>\s*(.*)$")
+EVAL_TOP = 5          # an expected note counts as found within this many of `kb find`
+
+
+def eval_cases(text):
+    """[(line number, question, the notes expected — none: the library should not know)] of a questions file: one
+    `question => note[, note]` a line, a note by shelf:path, name or alias; `question => -` for a question the
+    library should say it cannot answer. Blank lines and lines starting with # are skipped; a line with no `=>`
+    is an error (None in place of the notes)."""
+    out = []
+    for k, line in enumerate(clean(text).splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = EVAL_LINE.match(line)
+        if not m or not m.group(1).strip() or not m.group(2).strip():
+            out.append((k, line, None))
+            continue
+        names = [x.strip() for x in m.group(2).split(",") if x.strip()]
+        out.append((k, m.group(1).strip(), [] if names == ["-"] else names))
+    return out
+
+
+def cmd_eval(args):
+    """How well the library finds what it should, measured on questions whose answers are known: for each line
+    `question => note` of the file, where the note comes in `kb find` and whether `kb context` shows it within
+    the budget; for `question => -`, whether the context says the library does not answer. A question passes when
+    a note it expects is in the first 5 found and is shown (or, for `-`, when nothing is claimed to answer). Exit 1
+    when any fails: run it before and after a change to the notes, the glossaries or kb itself."""
+    as_json, args = flag(args, "--json")
+    budget, args = option(args, "--budget")
+    where, args = scoped(args)
+    if where is False:
+        return bad_in()
+    path = free_text(args).strip()
+    if not path or (budget is not None and not budget.isdigit()):
+        return fail("usage: kb eval [--in SHELF[:PATH]] [--budget TOKENS] [--json] <file>   "
+                    "(lines: question => note[, note] | question => -)")
+    try:
+        cases = eval_cases(Path(path).read_text("utf-8"))
+    except (OSError, UnicodeDecodeError) as e:
+        return fail(f"{path}: {e.__class__.__name__}", 1)
+    if not cases:
+        return fail(f"{path}: no `question => note` lines", 1)
+    lib = library()
+    lexicon, budget, rows = Lexicon(lib), int(budget) if budget else CONTEXT_BUDGET, []
+    for k, question, names in cases:
+        row = {"line": k, "question": question, "expects": names, "rank": None, "shown": False, "ok": False,
+               "why": ""}
+        rows.append(row)
+        if names is None:
+            row["why"] = "no `=>` in the line"
+            continue
+        wanted = set()
+        for name in names:
+            found = lib.matches(name)
+            if len(found) != 1:
+                row["why"] = f"{name} names {'no' if not found else 'more than one'} note"
+                break
+            wanted.add(found[0].ref)
+        if row["why"]:
+            continue
+        hits = [n.ref for _, n in lib.search(question, where, lexicon, 20)]
+        data = build_context(lib, question, where, budget, log=False)
+        if not names:       # the library should not know: nothing found, or a context that says so
+            row["ok"] = data is None or bool(data["coverage"] and data["coverage"]["weak"])
+            row["why"] = "" if row["ok"] else "claims an answer: " + ", ".join(
+                note["ref"] for note in data["notes"] if "answers the question" in note["why"])
+            continue
+        row["rank"] = next((i for i, ref in enumerate(hits, 1) if ref in wanted), None)
+        row["shown"] = bool(data) and any(note["ref"] in wanted and note["shown"] and note["sections"]
+                                          for note in data["notes"])
+        row["weak"] = bool(data and data["coverage"] and data["coverage"]["weak"])
+        row["ok"] = row["rank"] is not None and row["rank"] <= EVAL_TOP and row["shown"] and not row["weak"]
+        row["why"] = "" if row["ok"] else (
+            "not found" if row["rank"] is None else f"found at {row['rank']}, below the first {EVAL_TOP}"
+            if row["rank"] > EVAL_TOP else "found, not shown in the context" if not row["shown"]
+            else "shown, but the context says the library may not answer")
+    known = [r for r in rows if r["expects"]]
+    unknown = [r for r in rows if r["expects"] == []]
+    summary = {"questions": len(rows), "passed": sum(r["ok"] for r in rows),
+               "first": sum(r["rank"] == 1 for r in known),
+               "top": sum(r["rank"] is not None and r["rank"] <= EVAL_TOP for r in known),
+               "shown": sum(r["shown"] for r in known), "known": len(known),
+               "unknown": len(unknown), "unknown_said": sum(r["ok"] for r in unknown)}
+    if as_json:
+        emit_json({"summary": summary, "rows": rows})
+    else:
+        for r in rows:
+            rank = "-" if r["rank"] is None else str(r["rank"])
+            print(clean(f"{'ok  ' if r['ok'] else 'FAIL'}\t{rank}\t{r['question']}" + (f"\t{r['why']}" if r["why"] else "")))
+        print(f"{summary['passed']}/{summary['questions']} passed" + (
+            f" · of {summary['known']} with an answer: first {summary['first']}, in the first {EVAL_TOP} "
+            f"{summary['top']}, shown in the context {summary['shown']}" if known else "") + (
+            f" · of {summary['unknown']} the library should not know: said so {summary['unknown_said']}"
+            if unknown else ""))
+    return 0 if summary["passed"] == len(rows) else 1
 
 
 def not_one(lib, name, found):
@@ -4090,7 +4354,9 @@ MCP_TOOLS = [
     {"name": "kb_context", "description": "The notes that answer a question and the notes woven around them, as one "
      "tagged block for your context: why each was chosen, how they link, the passages that answer best (cited "
      "shelf:path§n with lines), age and staleness, each note's route (who owns its subject, where it is fixed, whom "
-     "to ask about what) and the definitions of the question's terms.",
+     "to ask about what) and the definitions of the question's terms. <coverage> names the question's words no note "
+     "shown holds; with weak=\"yes\" the notes are near the question, not its answer: look or ask where <route> and "
+     "<ask> say rather than answer from them.",
      "inputSchema": {"type": "object", "properties": {
          "question": {"type": "string", "description": "The task or question, in words (Thai or English)."},
          "in": MCP_IN, "budget": {"type": "integer", "description": "Tokens to fill, about (default 4000)."}},
@@ -4194,7 +4460,8 @@ def mcp_call(name, a):
     if code == 0:
         return [out.strip()] + said, False
     if code == 2 and "notes are named" not in err:     # nothing answers: an answer, not a failure
-        return [MCP_EMPTY.get(name, "Nothing in the library answers that.")] + said, False
+        told = out.strip() if name == "kb_context" else ""     # no answer, yet whom to ask
+        return [told or MCP_EMPTY.get(name, "Nothing in the library answers that.")] + said, False
     return said or [out.strip() or f"kb {argv[0]} failed ({code})"], True
 
 
@@ -4250,7 +4517,7 @@ def cmd_mcp(args):
 
 COMMANDS = {"shelves": cmd_shelves, "init": cmd_init, "find": cmd_find, "context": cmd_context, "show": cmd_show,
             "links": cmd_links, "related": cmd_related, "recent": cmd_recent, "dict": cmd_dict, "terms": cmd_terms,
-            "recall": cmd_recall, "map": cmd_map, "atlas": cmd_atlas, "tree": cmd_tree,
+            "recall": cmd_recall, "eval": cmd_eval, "map": cmd_map, "atlas": cmd_atlas, "tree": cmd_tree,
             "lint": cmd_lint, "index": cmd_index, "mcp": cmd_mcp, "add": cmd_add, "new": cmd_new,
             "propose": cmd_propose, "inbox": cmd_inbox, "accept": cmd_accept, "reject": cmd_reject}
 

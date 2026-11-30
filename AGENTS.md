@@ -9,6 +9,9 @@
   - `kb context "<the task, in words>"`: the notes that answer it plus the notes around them, with a map of why
     each is there and how they link (→ / ←), and the passages that answer best, each section numbered with its
     lines. A note marked REPLACED points to the one to read instead; one marked stale needs its source re-checked.
+    `<coverage>` names the words of your question that no note shown holds; with `weak="yes"` the notes are near
+    your question, not its answer: do not answer from them — look or ask where `<route>` and `<ask>` say (`<ask>`
+    is the route of the scope's index, given even when no note was found), then write what you find with `kb add`.
     A note's `<route>` says who owns its subject, where a change for it is made (`fix in`) and whom to ask about
     what: go there before you guess, and re-check a `fix in` path before you edit it.
   - `kb show <shelf:path> --section <n>`: a section the context left out (it lists them under `<omitted>`).
@@ -18,6 +21,8 @@
     `kb tree --in <shelf:folder> [--depth N] [--json]` lists a scope's folders with the notes in each, the way to
     see what a project holds before you search it.
     `--format html` writes a page into the cache (it prints the path); never copy it into a shelf.
+  - `kb eval <file>`: measures the finding on `question => note` lines (`=> -`: the library should not know);
+    run it before and after you change glossaries or many notes.
   - `kb recent --days 7`: what the library learned lately. `kb find` lists matches only.
   - `kb dict <word>`: the words the library treats as meaning the same, Thai and English, technical and everyday
     (its own glossaries plus the common lexicon, `library/lexicon.md`). `find` and `context` already search them.

@@ -155,6 +155,7 @@ kb recent --days 7                         # the dated sections written lately, 
 kb dict ตัดรอบ                              # the library's dictionary: what means the same, and which notes say so
 kb dict --gaps                             # searches that found little: words the library lacks
 kb dict --eval                             # how far the mined pairs agree with the confirmed ones
+kb eval org-a/_eval/questions.txt          # measure the finding on questions whose answers are known (exit 1 if any fails)
 kb terms --in org-a:projects/p1            # the vocabulary that holds in a project: its own, its team's, the org's
 kb links "order cutoff"                    # links out and backlinks
 kb lint                                    # what would mislead a reader; --in org-a for one shelf (exit 1 if any)
@@ -176,6 +177,25 @@ dropped by `propose`.
 `add` and `accept` write one note at a time per shelf, refuse a note with changes not yet committed, commit only in a
 shelf that is a git repo of its own, put every byte back when the commit fails, and push only when their commit is the
 one commit ahead of the shelf's upstream.
+
+### Measuring what is found
+
+Whether a change to the notes, the glossaries or `kb` itself finds more is measured, not believed: keep the
+questions people and agents really ask, each with the note that answers it, in a file (a `_eval/` folder of the
+shelf is never read as notes), and run `kb eval <file>`:
+
+```
+# org-a/_eval/questions.txt
+late orders priced wrong => BUG-12
+ตัดรอบกี่โมง => order cutoff, orders api
+how is the shipping fee computed => -
+```
+
+A question passes when a note it names is among the first 5 of `kb find` and `kb context` shows it within the
+budget without calling the answer weak; `question => -` is a question the library should say it does not answer
+(nothing found, or a weak coverage). Each line prints `ok` or `FAIL`, the note's rank and why it failed; the last
+line counts them. `--in` and `--budget` as for `kb context`; `--json` for a program. Its questions are never logged
+as gaps. `kb dict --gaps` is where new questions for the file come from.
 
 ### Reading, for an agent
 
@@ -212,6 +232,17 @@ An agent reads the library with `kb context` (or the `kb_context` tool), made fo
   the best is not taken for an answer; a moc (a map of links) or a glossary answers only when nothing else does,
   and is never brought in as a neighbour. Words that only say how a question is asked (of, can, on, ทำไม, ยังไง,
   ต้อง) are left out of the search, never out of the index.
+- **What it does not know.** The context says how much of the question the answering notes hold. A word of the
+  question (or a word the dictionary says means the same) that none of them holds is named:
+  `<coverage>No note here says: computed.</coverage>`. When they hold under half of the question's words (a word
+  in over a fifth of the notes counts 0.3), the notes are near the question, not its answer: each says
+  `holds only: order` in the map instead of `answers the question`, and the context opens with
+  `<coverage weak="yes">These notes hold only: order. No note here says: shipping, fee. The library may not answer
+  this …</coverage>`. Thai nothing cuts into words is measured by its three-letter pieces. `--json` has it as
+  `coverage` (`found`, `missing`, `share`, `weak`).
+- **Where to take what it cannot answer.** A weak answer, or none at all, still says who would know: the route
+  (`owner`, `fix in`, `ask`) of the nearest `index.md` of the `--in` scope, or of each shelf's own index, as
+  `<ask from="org-a:projects/p1/index.md">owner: … · ask: …</ask>`. With no note found the exit code stays 2.
 - **Cited by section and line**: `shelf:path§n`, `lines="31-33"`.
 - **Where it goes**: each note shown carries its route (`<route>`: owner, fix in, ask), its own or inherited, each
   inherited part saying the note it comes from; a note whose route is the same as one shown before says

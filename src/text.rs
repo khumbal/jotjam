@@ -439,3 +439,80 @@ pub fn refs_in(sources: &[String], body: &str) -> Vec<String> {
     out.dedup();
     out
 }
+
+// --- a question's words
+
+/// `WORD.findall(text)`: a letter, digit, `_` or Thai letter, then any of those and `.` `-`.
+pub fn find_words(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < chars.len() {
+        if !is_word_start(chars[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && is_word_char(chars[i]) {
+            i += 1;
+        }
+        out.push(chars[start..i].iter().collect());
+    }
+    out
+}
+
+/// The lower-case words of a text, each once, sorted.
+pub fn words(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = find_words(text).iter().map(|w| lower(w)).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+pub fn lower_str(text: &str) -> String {
+    lower(text)
+}
+
+/// `[0-9a-z_]+` in a text, one after another.
+pub fn latin_parts(text: &str) -> Vec<String> {
+    let (mut out, mut cur) = (Vec::new(), String::new());
+    for c in text.chars() {
+        if is_latin(c) {
+            cur.push(c);
+        } else if !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+// words that say how a question is asked, not what it is about: left out of a search (never out of the index)
+const STOP_EN: &str = "a an the of to in on at by for with from as and or but if then than so not no is are was were be been \
+being do does did done can could will would shall should may might must have has had i you he she it we they me us \
+them my your our their this that these those what which who whom whose when where why how there here about into over \
+under again more most some any all each other such only own same too very just also please";
+pub const STOP_TH: &str = "ที่ และ ของ ใน การ ความ เป็น มี จะ ให้ ว่า แล้ว ก็ กับ จาก โดย ต้อง ได้ ไหม มั้ย หรือ ทำไม อย่างไร ยังไง \
+ทำยังไง ทำอย่างไร อะไร ไร เมื่อไหร่ เมื่อไร ที่ไหน ไหน ใคร บ้าง ครับ ค่ะ คะ นะ หน่อย ช่วย อยาก ขอ เรา ผม ฉัน";
+
+static STOP_TERMS: LazyLock<std::collections::HashSet<String>> =
+    LazyLock::new(|| STOP_EN.split_whitespace().map(stem).collect());
+static STOP_THAI: LazyLock<std::collections::HashSet<&'static str>> = LazyLock::new(|| STOP_TH.split_whitespace().collect());
+
+/// A Thai unit's run: its three-letter pieces put back together.
+pub fn run_of(unit: &[String]) -> String {
+    let mut run = unit[0].clone();
+    for g in &unit[1..] {
+        run.extend(g.chars().last());
+    }
+    run
+}
+
+/// A unit of a question that is only how it is asked (of, can, ทำไม, ยังไง).
+pub fn is_stop(unit: &[String]) -> bool {
+    if has_thai(&unit[0]) {
+        return STOP_THAI.contains(run_of(unit).as_str());
+    }
+    unit.len() == 1 && STOP_TERMS.contains(&unit[0])
+}

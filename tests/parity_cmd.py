@@ -1,0 +1,273 @@
+"""Do the Rust kb and the Python kb answer the same? Runs the same commands with each on a sample library and
+compares what they print (stdout, stderr) and how they exit.
+
+    python3 tests/parity_cmd.py [command …] [--rust path/to/kb] [--show N] [-k text]
+
+With no command, every command the Rust kb says it has ported (`kb --ported`). A command's cases are in
+`tests/parity_cases/<command>.py`:
+
+    def cases(sample):          # sample.refs, sample.names, sample.finds, sample.scopes, sample.notes
+        yield ["show", "orders api"]                    # the words after `kb`
+        yield ["add", "shop:x", "--source", "run 1"], "the text on stdin\n"
+    ISOLATED = True     # each case runs on its own copy of the shelves (a command that writes); what it left on
+                        # the shelves (files, commits) is compared too
+    TTY = True          # each case runs in a terminal (a command only the owner may run); what the terminal shows
+                        # is compared, stdout and stderr together
+    ENV = {"KB_STALE_DAYS": "30"}                       # more environment for every case
+
+A case the Python kb itself answers in two ways (its answer depends on the order of a set) is counted apart: there
+is nothing to be the same as.
+"""
+import concurrent.futures
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+ARGV = sys.argv[1:]
+
+
+def take(name, default=None):
+    if name in ARGV:
+        i = ARGV.index(name)
+        value = ARGV[i + 1]
+        del ARGV[i:i + 2]
+        return value
+    return default
+
+
+RUST = take("--rust", str(ROOT / "target" / "release" / "kb"))
+SHOW = int(take("--show", "3"))
+ONLY = take("-k")
+
+# a small library of an invented shop, with what the commands read: routes, glossaries by scope, cases, links,
+# replacements, Thai and English, a second shelf
+SHOP = {
+    "index.md": "---\ntitle: Shop\ntags: [moc]\nas_of: 2026-11-01\nowner: platform team\nask:\n- a deploy -> [[teams/platform]]\n---\n\n"
+                "- [[orders api]]\n- [[payment api]]\n- [[order cutoff]]\n- [[refund runbook]]\n",
+    "glossary.md": "---\ntitle: shop glossary\ntags: [glossary]\n---\n\n- ตัดเงินซ้ำ = double charge = ตัดบัตรซ้ำ : a customer charged twice for one order\n"
+                   "- ตัดรอบ = cutoff = order cutoff : the hour after which an order ships the next day\n- PSP = payment service provider\n"
+                   "- X410R : the refund batch job\n- QC-<n> : a defect in the tracker\n- cutoff != haircut\n",
+    "systems/orders/index.md": "---\ntitle: orders\ntags: [system]\nas_of: 2026-10-01\nowner: \"[[teams/orders]]\"\n"
+                               "fix_in:\n- \"orders-api: src/order/** (order rules)\"\nask:\n- a rule -> the BA\n---\n\n"
+                               "The orders system. Its service: [[orders api]].\n",
+    "systems/orders/services/orders-api.md": "---\ntitle: orders api\naliases: [orders_api, order service]\ntags: [service]\nas_of: 2026-10-03\n"
+                                             "sources: [OrderRetry.java:42, BUG-231]\n---\n\nรับคำสั่งซื้อจากเว็บและแอป แล้วส่งต่อให้ [[payment api]] ตัดเงิน ใช้ [[order cutoff]] กำหนดวันส่ง\n\n"
+                                             "## APIs\n\nPOST /orders creates an order. GET /orders/{id} reads one.\n\n## Retries\n\nRetries a failed payment 3 times with the same idempotency key.\n\n"
+                                             "```\nretry: 3\n## not a heading\n```\n\n## 2026-10-03 · from claude run 0815\n\nพบว่า retry ไม่ได้ส่ง idempotency key เดิมเมื่อ pod รีสตาร์ท ทำให้ PSP ตัดเงินซ้ำได้ (BUG-231)\n",
+    "systems/payments/services/payment-api.md": "---\ntitle: payment api\ntags: [service]\nas_of: 2025-06-10\nowner: payments team\n---\n\n"
+                                                "Charges a card through the PSP (payment service provider). Called by [[orders api]].\n\n## Refunds\n\nA refund goes back through the PSP; the job X410R sends them in batches.\n",
+    "concepts/order-cutoff.md": "---\ntitle: order cutoff\naliases: [cutoff]\ntags: [concept]\nas_of: 2026-06-01\n---\n\n"
+                                "An order placed after 14:00 ships the next working day. ตัดรอบ (cutoff) ใช้เวลาของคลังสินค้า\n",
+    "concepts/old-cutoff.md": "---\ntitle: old cutoff rule\nas_of: 2024-01-01\nsuperseded_by: \"[[order cutoff]]\"\n---\n\nThe cutoff was 16:00 until 2024.\n",
+    "runbooks/refund.md": "---\ntitle: refund runbook\ntags: [runbook]\nas_of: 2026-08-20\nsources: [BUG-231]\n---\n\nขั้นตอนคืนเงินให้ลูกค้า ใช้กับเคสตัดเงินซ้ำ ยกเลิกออร์เดอร์ และสินค้าเสียหาย\n\n"
+                          "## Before you start\n\nCheck the order in [[orders api]].\n\n## Double charge (ตัดเงินซ้ำ)\n\n1. หา transaction ทั้งสองใน PSP dashboard\n2. คืนเงิน transaction ที่สอง\n\n"
+                          "## Refund over 10,000 baht\n\nNeeds the finance lead's approval.\n",
+    "runbooks/deploy.md": "---\ntitle: deploy runbook\ntags: [runbook]\nas_of: 2024-02-01\n---\n\nHow to deploy a service to production: build, stage, release.\n",
+    "cases/double-charge-after-restart.md": "---\ntitle: double charge after pod restart\naliases: [BUG-231]\ntags: [case]\nas_of: 2026-10-05\ncodes: [E-DUPCHARGE]\n"
+                                            "sources: [OrderRetry.java:42, BUG-231]\nfix_in: \"orders-api: OrderRetry#retry\"\n---\n\n"
+                                            "ลูกค้า 14 รายโดนตัดเงินซ้ำเมื่อ 2026-10-02 ระหว่าง [[orders api]] rolling restart\n\n## Cause\n\nThe retry lost its idempotency key.\n\n## Fix\n\nKeep the key across restarts; refund by [[refund runbook]].\n",
+    "cases/stock-negative.md": "---\ntitle: stock goes negative after flash sale\naliases: [BUG-240]\ntags: [case]\nas_of: 2026-11-20\n---\n\n"
+                               "สต็อกติดลบหลัง flash sale เพราะ reserve กับ commit ไม่อยู่ใน transaction เดียว ([[orders api]]). QC-162 tracks it.\n",
+    "teams/platform.md": "---\ntitle: platform team\ntags: [team]\nas_of: 2026-09-01\n---\n\nOwns deploys and the cluster. Ask in #platform.\n",
+    "teams/orders.md": "---\ntitle: orders team\ntags: [team]\nas_of: 2026-09-01\n---\n\nOwns the orders system. SLA (service level agreement) is 99.9%.\n",
+    "projects/p1/index.md": "---\ntitle: P1 loyalty\ntags: [project]\nas_of: 2026-11-10\nowner: team-p1\nask:\n- points rules -> the BA of P1\n---\n\nLoyalty points for orders. Uses [[orders api]].\n",
+    "projects/p1/glossary.md": "- BOM = bill of materials : รายการวัตถุดิบของสินค้า\n- แต้ม = points = loyalty points\n",
+    "projects/p1/rules/points.md": "---\ntitle: points per order\ntags: [rule]\nas_of: 2026-11-12\n---\n\nOne point per 100 baht. The BOM does not change points.\n",
+    "projects/p2/glossary.md": "- BOM = byte order mark : ไบต์นำหน้าไฟล์\n",
+    "projects/p2/notes/export.md": "---\ntitle: csv export\nas_of: 2026-11-15\n---\n\nThe export writes a BOM so Excel reads Thai. UTF-8 always.\n",
+}
+GENERAL = {
+    "index.md": "---\ntitle: General\ntags: [moc]\n---\n\n- [[retry policy]]\n",
+    "glossary.md": "- อีเมล = email = e-mail\n- เว็บ = web = website\n",
+    "methods/retry-policy.md": "---\ntitle: retry policy\nas_of: 2026-03-01\n---\n\nRetry with backoff; keep the idempotency key. See [[shop:orders api]].\n",
+    "methods/email.md": "---\ntitle: writing an email\nas_of: 2026-02-01\n---\n\nShort subject. อีเมลควรสั้น\n",
+}
+FINDS = [
+    "refund", "ตัดเงินซ้ำ", "ลูกค้าโดนตัดเงินซ้ำต้องทำอย่างไร", "cutoff", "ตัดรอบกี่โมง", "orders api retry", "BUG-231", "bug-231",
+    "double charge", "idempotency key", "how do I deploy", "deploy", "สต็อกติดลบ", "stock", "PSP", "payment service provider",
+    "X410R", "E-DUPCHARGE", "QC-162", "BOM", "bill of materials", "byte order mark", "points", "แต้ม", "อีเมล์", "emial", "retries",
+    "retry", "orders", "the", "ทำไม", "order", "service", "runbook", "glossary", "shop glossary", "Shop", "moc", "team", "platform",
+    "zzzunknown", "ค่าส่งของออร์เดอร์ต่างจังหวัดคิดอย่างไร", "how is the shipping fee computed", "web site", "เว็บค้าง",
+    "orders-api", "orders_api", "order service", "OrderRetry.java", "14:00", "10,000 baht", "SLA", "service level agreement",
+    "flash sale", "haircut", "old cutoff", "csv", "utf-8", "loyalty", "P1", "p1 loyalty", "a", "x", "ก", "คืนเงิน", "refund over 10000",
+]
+SCOPES = ["shop", "general", "shop:projects/p1", "shop:projects/p2", "shop:systems", "shop:systems/orders", "nosuch", "shop:nosuch"]
+
+
+class Sample:
+    """What a command's cases are made from."""
+    finds, scopes = FINDS, SCOPES
+    names = ["orders api", "BUG-231", "cutoff", "refund runbook", "shop:orders api", "general:retry policy", "nosuch note",
+             "glossary", "index", "ORDERS API", "orders-api.md", "shop:systems/orders/services/orders-api", "retry"]
+
+    def __init__(self, notes):
+        self.notes = notes                                  # [(shelf, rel)]
+        self.refs = [f"{shelf}:{rel}" for shelf, rel in notes]
+
+
+def load(command):
+    """The module of a command's cases, or None when it has none yet."""
+    import importlib.util
+    path = ROOT / "tests" / "parity_cases" / f"{command.replace('-', '_')}.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location(f"parity_cases_{command}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def write_shelf(root, notes):
+    import parity
+    for rel, text in notes.items():
+        path = Path(root) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, "utf-8")
+    parity.git(root, "init", "-q")
+    parity.git(root, "add", "-A")
+    parity.git(root, "commit", "-qm", "sample")
+
+
+def run(program, argv, env, stdin="", tty=False):
+    if tty:
+        return run_tty(program, argv, env, stdin)
+    done = subprocess.run([*program, *argv], env=env, input=stdin, capture_output=True, text=True, errors="replace")
+    return done.returncode, done.stdout, done.stderr
+
+
+def run_tty(program, argv, env, stdin):
+    """The same in a terminal of its own: (exit code, what the terminal showed, "")."""
+    import pty
+    import select
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvpe(program[0], [*program, *argv], env)
+    if stdin:
+        os.write(fd, stdin.encode())
+    out = b""
+    while True:
+        ready, _, _ = select.select([fd], [], [], 20)
+        if not ready:
+            break
+        try:
+            data = os.read(fd, 65536)
+        except OSError:
+            break
+        if not data:
+            break
+        out += data
+    _, status = os.waitpid(pid, 0)
+    os.close(fd)
+    return os.waitstatus_to_exitcode(status), out.decode("utf-8", "replace").replace("\r\n", "\n"), ""
+
+
+def state(shelves):
+    """What is on the shelves: every file's text, each shelf's commits and what is not committed."""
+    out = []
+    for root in shelves:
+        for path in sorted(Path(root).rglob("*")):
+            if ".git" not in path.parts and path.is_file():
+                out.append((str(path.relative_to(root)), path.read_bytes().decode("utf-8", "replace")))
+        for args in (["log", "--format=%s%n%b"], ["status", "--porcelain"]):
+            out.append((" ".join(args), subprocess.run(["git", "-C", root, *args], capture_output=True, text=True).stdout))
+    return out
+
+
+def main():
+    ported = subprocess.run([RUST, "--ported"], capture_output=True, text=True).stdout.split()
+    commands = ARGV or ported
+    with tempfile.TemporaryDirectory() as tmp:
+        shop, general = os.path.join(tmp, "shop"), os.path.join(tmp, "general")
+        write_shelf(shop, SHOP)
+        write_shelf(general, GENERAL)
+        registry = os.path.join(tmp, "registry")
+        Path(registry).write_text(f"shop = {shop}\ngeneral = {general}\n", "utf-8")
+        base = {**os.environ, "KB_SHELVES": registry, "KB_THAI": "off", "TZ": "UTC", "KB_PYTHON": str(ROOT / "bin" / "kb"),
+                "KB_LEXICON": str(ROOT / "library" / "lexicon.md"), "GIT_CONFIG_GLOBAL": "/dev/null"}
+        for var in ("CLAUDECODE", "BRIDGE_HOP", "KB_STALE_DAYS", "KB_CACHE", "KB_FRESH"):
+            base.pop(var, None)
+        python = [sys.executable, str(ROOT / "bin" / "kb")]
+
+        def env(name, seed="0"):
+            return {**base, "KB_CACHE": os.path.join(tmp, name), "PYTHONHASHSEED": seed}
+        for program, name in ((python, "py"), (python, "py2"), ([RUST], "rs")):
+            code, _, err = run(program, ["index"], env(name))
+            if code:
+                sys.exit(f"{program} index failed: {err}")
+        notes = [(shelf, rel) for shelf, rel in sqlite3.connect(os.path.join(tmp, "py", "index.sqlite")).execute(
+            "select shelf, rel from note order by 1, 2")]
+        sample, todo, missing = Sample(notes), [], []
+        for c in commands:
+            module = load(c)
+            if module is None:
+                missing.append(c)
+                continue
+            for case in module.cases(sample):
+                argv, stdin = case if isinstance(case, tuple) else (case, "")
+                if not ONLY or ONLY in " ".join(argv):
+                    todo.append((c, argv, stdin, module))
+
+        def isolated(name, k):
+            """A copy of the shelves for one program and one case, its own registry and index."""
+            import shutil
+            home = os.path.join(tmp, "iso", str(k), name)
+            for shelf in ("shop", "general"):
+                shutil.copytree(os.path.join(tmp, shelf), os.path.join(home, shelf), symlinks=True)
+            Path(home, "registry").write_text(f"shop = {home}/shop\ngeneral = {home}/general\n", "utf-8")
+            return home
+
+        def one(item):
+            k, (command, argv, stdin, module) = item
+            more, tty = getattr(module, "ENV", {}), getattr(module, "TTY", False)
+            got = []
+            for program, name, seed in ((python, "py", "1"), (python, "py2", "2"), ([RUST], "rs", "0")):
+                e = {**env(name, seed), **more}
+                if getattr(module, "ISOLATED", False):
+                    home = isolated(name, k)
+                    e.update(KB_SHELVES=os.path.join(home, "registry"), KB_CACHE=os.path.join(home, "cache"), HOME=home)
+                    result = run(program, argv, e, stdin, tty)
+                    got.append(tuple(x.replace(home, "<home>") if isinstance(x, str) else x for x in result)
+                               + (repr(state([os.path.join(home, "shop"), os.path.join(home, "general")])).replace(home, "<home>"),))
+                else:
+                    got.append(run(program, argv, e, stdin, tty) + ("",))
+            return command, argv, *got
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            results = list(pool.map(one, enumerate(todo)))
+        bad, unsure, shown = {}, {}, 0
+        for command, argv, a, a2, b in results:
+            # the caches' own paths, and the line a kb says when another holds the index (the cases run together)
+            fix = lambda out: tuple(x.replace(os.path.join(tmp, "py2"), "<cache>").replace(os.path.join(tmp, "py"), "<cache>")
+                                    .replace(os.path.join(tmp, "rs"), "<cache>")
+                                    .replace("kb: another kb is updating the index: reading it as it is\n", "")
+                                    if isinstance(x, str) else x for x in out)
+            a, a2, b = fix(a), fix(a2), fix(b)
+            if a != a2:
+                unsure[command] = unsure.get(command, 0) + 1
+                if a2 == b or a == b:
+                    continue
+            if a == b:
+                continue
+            bad[command] = bad.get(command, 0) + 1
+            if shown < SHOW:
+                shown += 1
+                print(f"--- kb {' '.join(repr(x) if ' ' in x or not x else x for x in argv)}")
+                for what, x, y in (("exit", a[0], b[0]), ("stdout", a[1], b[1]), ("stderr", a[2], b[2]), ("shelves", a[3], b[3])):
+                    if x != y:
+                        print(f"  {what}: python {str(x)[:700]!r}\n  {what}: rust   {str(y)[:700]!r}")
+        for command in missing:
+            print(f"no cases yet for {command} (tests/parity_cases/{command}.py)")
+        for command in commands:
+            if command in missing:
+                continue
+            n = sum(1 for c, *_ in results if c == command)
+            print(f"{'DIFFER' if bad.get(command) else 'same  '} {command:8} {n - bad.get(command, 0)}/{n} cases"
+                  + (f" ({unsure[command]} the Python kb answers two ways)" if unsure.get(command) else ""))
+        sys.exit(1 if bad or missing else 0)
+
+
+main()

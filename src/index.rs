@@ -101,7 +101,7 @@ pub fn index_path() -> String {
 
 /// Where a word of the dictionary holds: the general shelf, everywhere (""); a glossary, its folder and below;
 /// aliases and mined pairs, their shelf.
-fn scope_of(shelf: &str, rel: Option<&str>) -> String {
+pub fn scope_of(shelf: &str, rel: Option<&str>) -> String {
     if shelf.is_empty() || shelf == "general" {
         return String::new();
     }
@@ -145,6 +145,13 @@ pub struct Library {
     pub db: Connection,
     pub path: String,
     pub analyzer: String,
+    /// The registered shelves, in the registry's order.
+    pub shelves: Vec<(String, PathBuf)>,
+    pub(crate) cache: std::cell::RefCell<HashMap<i64, Option<std::rc::Rc<crate::note::Note>>>>,
+    pub(crate) vocab: std::cell::RefCell<HashMap<String, i64>>,
+    pub(crate) total: std::cell::Cell<Option<i64>>,
+    /// The notes that list a code in their header, by the code: read once, when a code's meaning is first asked.
+    pub(crate) listed: std::cell::RefCell<Option<HashMap<String, Vec<i64>>>>,
 }
 
 impl Library {
@@ -175,7 +182,16 @@ impl Library {
         };
         let analyzer: Option<String> =
             sql(db.query_row("select value from meta where key = 'analyzer'", [], |r| r.get(0)).optional())?;
-        Ok(Library { db, path, analyzer: analyzer.unwrap_or_else(|| ANALYZER.into()) })
+        Ok(Library {
+            db,
+            path,
+            analyzer: analyzer.unwrap_or_else(|| ANALYZER.into()),
+            shelves: shelves(),
+            cache: Default::default(),
+            vocab: Default::default(),
+            total: Default::default(),
+            listed: Default::default(),
+        })
     }
 
     fn connect(path: &str) -> rusqlite::Result<Connection> {
@@ -205,6 +221,13 @@ impl Library {
 
     pub fn count(&self, shelf: &str) -> Res<i64> {
         sql(self.db.query_row("select count(*) from note where shelf = ?", [shelf], |r| r.get(0)))
+    }
+
+    /// The index of this run, in step with the shelves.
+    pub fn ready() -> Res<Library> {
+        let mut lib = Library::open()?;
+        lib.sync(false)?;
+        Ok(lib)
     }
 
     /// Bring the index in step with every registered shelf; `force` checks every file of every shelf. One kb

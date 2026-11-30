@@ -1,23 +1,30 @@
-//! kb — the knowledge library's program, in Rust. It keeps the same index as the Python kb (`bin/kb`), so the two
-//! work side by side: what is ported runs here, the rest still runs there.
+//! kb — the knowledge library's program, in Rust. It keeps the same index as the Python kb, so the two work side
+#![allow(dead_code)] // while the port goes on: what a command not ported yet will read
+//! by side while the port goes on: a command ported runs here, any other is handed to the Python kb.
 
 mod analyze;
 mod base;
+mod codes;
+mod common;
+mod graph;
 mod index;
+mod lexicon;
+mod note;
 mod py;
+mod read;
+mod search;
 mod text;
 
+use common::{fail, Usage};
+use std::os::unix::process::CommandExt;
 use std::time::Instant;
 
-const USAGE: &str = "kb (Rust) — the commands ported so far; the others are in the Python kb (bin/kb)
-
-    kb index [--rebuild | --quick]  bring the search index in step now, checking every file (--rebuild: build it
-                                    again from nothing; --quick: by git alone, as every command does)
-    kb terms-of <text>              the index terms of a text, one a line (for comparing with the Python kb)";
-
-fn fail(message: &str, code: i32) -> i32 {
-    eprintln!("kb: {message}");
-    code
+/// The usage text is the Python kb's own (the docstring of kb/cli.py): one text, never two that drift.
+fn usage() -> &'static str {
+    let source = include_str!("../kb/cli.py");
+    let start = source.find("\"\"\"").map(|k| k + 3).unwrap_or(0);
+    let end = source[start..].find("\"\"\"").map(|k| start + k).unwrap_or(source.len());
+    source[start..end].trim()
 }
 
 fn cmd_index(args: &[String]) -> i32 {
@@ -43,20 +50,58 @@ fn cmd_index(args: &[String]) -> i32 {
     0
 }
 
+/// The commands ported so far, by name.
+const PORTED: [&str; 3] = ["index", "find", "related"];
+
+/// A command not ported yet runs in the Python kb: `$KB_PYTHON` (a `bin/kb`), else the one beside this program's
+/// build (`<repo>/bin/kb` from `<repo>/target/release/kb`).
+fn python_kb(args: &[String]) -> i32 {
+    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.parent()?.join("bin").join("kb")));
+    let script = std::env::var_os("KB_PYTHON").map(std::path::PathBuf::from).or(beside);
+    match script.filter(|p| p.is_file()) {
+        Some(p) => {
+            let failed = std::process::Command::new("python3").arg(p).args(args).exec();
+            fail(&format!("python3: {failed}"), 1)
+        }
+        None => fail(&format!("kb {} is not in the Rust kb yet, and the Python kb was not found (set KB_PYTHON to its bin/kb)", args[0]), 69),
+    }
+}
+
 fn main() {
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);   // `kb find … | head`: the reader has what it wanted
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let code = match args.first().map(String::as_str) {
-        Some("index") => cmd_index(&args[1..]),
-        Some("terms-of") => {
-            for t in text::terms(&args[1..].join(" ")) {
-                println!("{t}");
-            }
+    let Some(command) = args.first().map(String::as_str) else {
+        println!("{}", usage());
+        std::process::exit(64);
+    };
+    let rest = &args[1..];
+    let done: Result<i32, Usage> = match command {
+        "index" => Ok(cmd_index(rest)),
+        "find" => read::cmd_find(rest),
+        "related" => read::cmd_related(rest),
+        "--ported" => {
+            println!("{}", PORTED.join("\n"));
+            Ok(0)
+        }
+        "shelves" | "init" | "context" | "show" | "links" | "recent" | "dict" | "terms" | "recall" | "eval" | "map" | "atlas"
+        | "tree" | "lint" | "mcp" | "add" | "new" | "propose" | "inbox" | "accept" | "reject" => Ok(python_kb(&args)),
+        _ => {
+            println!("{}", usage());
+            Ok(64)
+        }
+    };
+    let code = match done {
+        Ok(code) => code,
+        Err(Usage(odd)) if odd == "--help" => {
+            println!("{}", usage());
             0
         }
-        _ => {
-            println!("{USAGE}");
-            64
-        }
+        Err(Usage(odd)) => fail(
+            &format!("{odd} is not an option of kb {command} here; text that starts with -- goes after a lone `--` (kb {command} … -- {odd})"),
+            64,
+        ),
     };
     std::process::exit(code);
 }

@@ -15,6 +15,7 @@ With no command, every command the Rust kb says it has ported (`kb --ported`). A
     TTY = True          # each case runs in a terminal (a command only the owner may run); what the terminal shows
                         # is compared, stdout and stderr together
     ENV = {"KB_STALE_DAYS": "30"}                       # more environment for every case
+    MASK = r"\d+\.\ds"                                  # what in the output is no part of the answer (a time taken)
 
 A case the Python kb itself answers in two ways (its answer depends on the order of a set) is counted apart: there
 is nothing to be the same as.
@@ -240,6 +241,10 @@ def main():
                                + (repr(state([os.path.join(home, "shop"), os.path.join(home, "general")])).replace(home, "<home>"),))
                 else:
                     got.append(run(program, argv, e, stdin, tty) + ("",))
+            mask = getattr(module, "MASK", None)
+            if mask:
+                import re
+                got = [tuple(re.sub(mask, "<…>", x) if isinstance(x, str) else x for x in g) for g in got]
             return command, argv, *got
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             results = list(pool.map(one, enumerate(todo)))

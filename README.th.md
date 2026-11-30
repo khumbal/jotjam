@@ -29,6 +29,9 @@ skill ที่บอกว่าเมื่อไหร่ควรอ่า�
 /plugin install jotjam@jotjam
 ```
 
+ครั้งแรกที่ต้องใช้ plugin จะดาวน์โหลดโปรแกรมของเครื่องนั้นจาก release ของโปรเจกต์เอง (ตรวจ checksum ด้วย)
+ถ้าติดตั้งไว้แล้วหรือมีใน `PATH` ก็ใช้ตัวนั้น
+
 **เครื่องไหนก็ได้** (Linux, macOS) — โปรแกรมเดียวใน `~/.local/bin`:
 
 ```bash
@@ -38,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/khumbal/jotjam/main/install.sh | sh
 **ด้วย cargo** หรือ build เอง:
 
 ```bash
-cargo install --git https://github.com/khumbal/jotjam
+cargo install --locked --git https://github.com/khumbal/jotjam
 git clone https://github.com/khumbal/jotjam && cd knowledge && cargo build --release
 ```
 

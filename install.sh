@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/khumbal/jotjam/main/install.sh | sh
 #
-#   JOTJAM_VERSION=v0.1.0   a release other than the latest
+#   JOTJAM_VERSION=v0.0.1   a release other than the latest
 #   JOTJAM_INSTALL_DIR=DIR  where to put it (default ~/.local/bin)
 #   sh install.sh --dry-run   say what would be fetched, fetch nothing
 set -eu
@@ -20,7 +20,7 @@ esac
 case "$(uname -m)" in
     x86_64 | amd64) arch="x86_64" ;;
     arm64 | aarch64) arch="aarch64" ;;
-    *) echo "jotjam: no build for $(uname -m): build it with cargo install --git https://github.com/$repo" >&2; exit 1 ;;
+    *) echo "jotjam: no build for $(uname -m): build it with cargo install --locked --git https://github.com/$repo" >&2; exit 1 ;;
 esac
 file="jotjam-$arch-$os"
 if [ "$version" = latest ]; then

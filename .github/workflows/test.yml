@@ -11,11 +11,10 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"   # a test build needs no link-time optimisation: half the build time
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5     # the tests are Python scripts that run the jotjam binary; jotjam itself needs none
-        with:
-          python-version: "3.13"
       - uses: actions/cache@v4
         with:
           path: |
@@ -25,15 +24,7 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - name: Build
         run: cargo build --release --locked
-      - name: The functions' own tests
+      - name: Every test
         run: cargo test --release --locked
-      - name: The index, every table, built and then kept in step, against the record
-        run: python tests/check_index.py
-      - name: Every command's answers against the record
-        run: python tests/check.py
-      - name: The tests of jotjam as a program
-        run: python -m unittest discover -s tests
-      - name: The plugin's files are JSON, the scripts are shell
-        run: |
-          python -c "import json; [json.load(open(p)) for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'hooks/hooks.json', 'src/mcp_tools.json')]"
-          sh -n install.sh && sh -n bin/jotjam
+      - name: The scripts are shell
+        run: sh -n install.sh && sh -n bin/jotjam

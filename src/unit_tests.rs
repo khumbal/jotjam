@@ -1,5 +1,5 @@
 //! The small pure functions, each by what it returns: `cargo test`. What the jotjam does as a program is tested from
-//! outside, in tests/test_jotjam.py; a test there that shows one of these only in part says so and points here.
+//! outside, in tests/program/; a test there that shows one of these only in part says so and points here.
 
 use crate::base::{parse, Val};
 use crate::codes::identifiers;

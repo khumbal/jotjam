@@ -62,8 +62,11 @@ SHOW = int(take("--show", "3"))
 ONLY = take("-k")
 # --record: what the Rust kb answers to every case is written to tests/golden/ (once the Python kb has agreed with
 # it); --check: the Rust kb alone is compared with what was recorded, so no Python kb is needed. Both run as on DAY.
+# --golden DIR keeps the record somewhere else, and --full keeps every text whole (to compare two kbs by hand).
 GOLDEN = next((flag[2:] for flag in ("--record", "--check") if flag in ARGV), None)
-ARGV[:] = [a for a in ARGV if a not in ("--record", "--check")]
+FOLDER = Path(take("--golden", str(ROOT / "tests" / "golden")))
+FULL = "--full" in ARGV
+ARGV[:] = [a for a in ARGV if a not in ("--record", "--check", "--full")]
 DAY = "2026-11-30"
 if GOLDEN:
     if os.environ.get("PYTHONHASHSEED") != "0":     # the cases come in one order and one choice, whatever a set's order
@@ -264,14 +267,14 @@ def golden(results, commands, missing, fix, tmp):
     (its commands and stdin, then exit code, stdout, stderr and what it left; a long text as its length and hash)."""
     import hashlib
     import json
-    folder, failed = ROOT / "tests" / "golden", 0
+    folder, failed = FOLDER, 0
 
     def plain(x):
         x = PLACE.sub(lambda m: f"<{m.group(1)}>", x.replace(tmp, "<tmp>")) if isinstance(x, str) else x
         return list(x) if isinstance(x, tuple) else x
 
     def short(x):
-        if isinstance(x, str) and len(x.encode()) > 1500:
+        if isinstance(x, str) and len(x.encode()) > 1500 and not FULL:
             return f"<{len(x.encode())} bytes, sha256 {hashlib.sha256(x.encode()).hexdigest()}>"
         return x
     for command in commands:
@@ -290,7 +293,7 @@ def golden(results, commands, missing, fix, tmp):
                 now[key] = [short(x) for x in full[key]]
         file = folder / f"{command}.jsonl"
         if GOLDEN == "record":
-            folder.mkdir(exist_ok=True)
+            folder.mkdir(parents=True, exist_ok=True)
             if ONLY:
                 sys.exit("--record takes every case of a command: no -k")
             file.write_text("".join(json.dumps([k, *v], ensure_ascii=False) + "\n" for k, v in sorted(now.items())), "utf-8")

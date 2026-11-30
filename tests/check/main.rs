@@ -38,7 +38,7 @@ pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap()
 }
 
-/// The options, as `tests/check.py` took them.
+/// The options.
 struct Options {
     program: PathBuf,
     show: usize,
@@ -104,7 +104,7 @@ struct Got {
     left: String,
 }
 
-/// `run()` of tests/check.py: one command, or several one after another (each one's exit code, what they printed one
+/// One command, or several one after another (each one's exit code, what they printed one
 /// after another, and said).
 fn run_case(program: &Path, argv: &Argv, env: &Dict, stdin: &Stdin, tty: bool, respond: Option<run::Respond>) -> (Exit, String, String) {
     let one = |words: &[String], text: &str| {

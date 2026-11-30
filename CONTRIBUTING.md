@@ -18,15 +18,13 @@ The recorded tests use their own copy of the lexicon, so a new line changes none
 
 ```bash
 cargo build --release                       # target/release/jotjam
-python3 tests/check_index.py                # the index: every table, through rounds of changes
-python3 tests/check.py                      # every command: stdout, stderr, exit code, what it left on the shelves
-python3 -m unittest discover -s tests       # jotjam as a program
-cargo test --release                        # small functions
+cargo test --release                        # every test: behaviour, every command's recorded answers, the index
 ```
 
 `docs/development.md` says how the code is laid out and how it is kept honest. A change to what a command prints
-needs its case in `tests/cases/` (then `python3 tests/check.py --record`, and the diff of `tests/golden/` in the
-pull request shows what changed) or a test in `tests/test_jotjam.py`, and a line in `CHANGELOG.md`.
+needs its case in `tests/check/cases/` (then `cargo test --release --test check -- --record`, and the diff of
+`tests/golden/` in the pull request shows what changed) or a test in `tests/program/`, and a line in
+`CHANGELOG.md`.
 
 Commit messages say what changed and why, in plain words: `fix(jotjam): a map's name spelled another way recalls
 nothing`.

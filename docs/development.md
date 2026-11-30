@@ -58,21 +58,22 @@ A second retriever (a semantic one beside the text one) would be fused by rank; 
 ## Tests
 
 ```bash
-python3 tests/check_index.py               # the index of a sample shelf, every table, through rounds of changes
-python3 tests/check.py                     # every command: about 5,000 cases against tests/golden/
-python3 tests/check.py find -k refund      # one command, the cases that say "refund"
-python3 -m unittest discover -s tests      # jotjam as a program: what each behaviour is for
-cargo test --release                       # small functions on their own
+cargo test --release                                   # everything below, and the small functions
+CARGO_PROFILE_RELEASE_LTO=false cargo test --release   # the same, built in half the time (no link-time optimisation)
+cargo test --release --test program                    # jotjam as a program: what each behaviour is for
+cargo test --release --test check                      # every command: about 5,000 cases against tests/golden/
+cargo test --release --test check -- find -k refund    # one command, the cases that say "refund"
+cargo test --release --test check_index                # the index of a sample shelf, every table, through rounds of changes
 ```
 
-The tests are Python scripts that run the `jotjam` binary (`target/release/jotjam`, or `$JOTJAM_BIN`); `jotjam` itself needs
-no Python.
+Every test runs the `jotjam` binary cargo builds (or `$JOTJAM_BIN`) from outside, as a person or an agent would.
 
-- `tests/check.py` runs each command's cases (`tests/cases/<command>.py`) on a sample library and compares
+- `tests/program/` holds the tests of behaviour, each named for what it shows.
+- `tests/check/` runs each command's cases (`tests/check/cases/<command>.rs`) on a sample library and compares
   stdout, stderr, the exit code and what was left on the shelves with the record in `tests/golden/`. The record
-  began as what the Python program answered. When a change is meant to alter an answer, run `--record` and read
-  the diff of `tests/golden/`: it is exactly what the change did. A long text is kept as its length and hash;
-  `--full --golden DIR` keeps every text whole, to compare two builds.
-- `tests/check_index.py` does the same for the index's tables (`--dump DIR` writes the rows).
+  began as what the Python program answered. When a change is meant to alter an answer, run it with `-- --record`
+  and read the diff of `tests/golden/`: it is exactly what the change did. A long text is kept as its length and
+  hash; `-- --full --golden DIR` keeps every text whole, to compare two builds.
+- `tests/check_index.rs` does the same for the index's tables (`-- --dump DIR` writes the rows).
 - Both run as on one fixed day (`JOTJAM_TODAY`) with the lexicon as it was recorded (`tests/lexicon.md`), so a new
   line in `library/lexicon.md` changes no record.

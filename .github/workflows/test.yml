@@ -28,3 +28,23 @@ jobs:
         run: python -m unittest discover -s tests
       - name: The plugin's files are JSON
         run: python -c "import json; [json.load(open(p)) for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'hooks/hooks.json')]"
+
+  rust:
+    # the Rust kb builds and keeps the same index as the Python kb: every table, row for row
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: Build
+        run: cargo build --release --locked
+      - name: The same index as the Python kb, built and then kept in step
+        run: python tests/parity.py --sample --edit

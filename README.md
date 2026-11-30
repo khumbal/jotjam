@@ -357,6 +357,28 @@ module imports only from the ones above it, so there is no cycle, and Python kee
 `import kb` gives every name as `kb.<name>`; a test that patches a name patches it in its own module
 (`kb.index.BIG_SHELF`, `kb.write.by_user`). `python -m kb …` runs it too.
 
+### The Rust kb (being ported)
+
+`kb` is being written again in Rust for speed on big libraries. The port goes a part at a time, and the two
+programs keep **one index**: the Rust kb writes the very tables and rows the Python kb writes (`tests/parity.py`
+builds an index with each and compares every table, then again after rounds of edits, adds, deletes and
+commits), so either can keep the index in step and the other read it.
+
+```bash
+cargo build --release                      # target/release/kb
+target/release/kb index                    # the same index, built by Rust
+python3 tests/parity.py --sample --edit    # do the two agree? (KB_SHELVES=… for your own shelves, read only)
+```
+
+| ported | on a 200k-note shelf (577 MB), 4 cores |
+|---|---|
+| `kb index` (all three forms): frontmatter, terms, Thai pieces, glossaries, mined pairs, ticket ids, git sync | first build 91 s → 34 s; in step after a change 70 ms → 26 ms |
+
+Still in the Python kb: every other command, and Thai cut into words by PyThaiNLP (the Rust kb refuses to write an
+index built with it, rather than write it wrong). A first build in Rust writes the tables' indexes at the end
+and gives SQLite more memory (`KB_CACHE_MB`, 256; `KB_FTS_HASH_MB`, 64); what is left of its time is SQLite's
+full-text index, written on one thread.
+
 ### Extension points
 
 For what comes later (embeddings, entities), the index has four seams (`ANALYZERS` in `kb/text.py`, the rest in `kb/index.py`):

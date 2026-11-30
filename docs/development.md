@@ -2,15 +2,19 @@
 
 ## The program
 
-`bin/kb` only finds the `kb/` package and runs `kb.cli.run()`. The modules stand on one another in this order: a
-module imports only from the ones above it, so there is no cycle, and Python keeps each one's bytecode
-(a command starts about a quarter faster than when the program was one file).
+`kb` is one Rust program (`src/`, a single binary with SQLite and its full-text search built in). It began as a
+Python program and was ported command by command, each checked against the Python one on the same library until
+every answer and every row of the index was the same; the records of that are now the tests (below).
 
 | module | holds |
 |---|---|
-| `base` | constants, the shelves' registry, a note's frontmatter and files |
-| `text` | how text becomes terms: normalising, stemming, Thai, mined pairs, a note's analysis |
-| `index` | the SQLite index kept in step with git, the search over it, `git` itself |
+| `py` | a few of Python's own habits the port keeps: what counts as blank, how a line ends, `repr`, `int` |
+| `base` | the shelves' registry, a note's frontmatter and files |
+| `text` | how text becomes terms: normalising, stemming, Thai pieces, glossary lines, mined pairs |
+| `thai` | Thai cut into words (nlpO3 with the word lists in `library/thai/`) |
+| `analyze` | one note worked out for the index, on every core |
+| `index` | the SQLite index kept in step with git, `git` itself |
+| `note`, `search` | a note as the index holds it; finding, ranking, resolving a name |
 | `lexicon` | the dictionary: what means the same, where it holds |
 | `common` | what every command shares: options, JSON, tokens, ages, safe text |
 | `graph` | how notes tie to one another |
@@ -18,52 +22,57 @@ module imports only from the ones above it, so there is no cycle, and Python kee
 | `context` | `kb context`: passages, budget, coverage, routes, the tagged block |
 | `recall` | `kb recall` and its prompt hook |
 | `evaluate` | `kb eval` |
-| `read` | `shelves`, `index`, `find`, `related`, `show`, `dict`, `terms`, `recent`, `links` |
+| `read` | `shelves`, `find`, `related`, `show`, `dict`, `terms`, `recent`, `links` |
 | `lint` | `kb lint` |
-| `pages` | `map`, `atlas`, `tree`, as text and HTML |
-| `write` | `add`, `new`, `init`, `propose`, `accept`, `reject` |
-| `mcp` | `kb mcp` |
-| `cli` | the usage text, the table of commands, `main` |
-
-`import kb` gives every name as `kb.<name>`; a test that patches a name patches it in its own module
-(`kb.index.BIG_SHELF`, `kb.write.by_user`). `python -m kb …` runs it too.
-
-## The Rust kb (being ported)
-
-`kb` is being written again in Rust for speed on big libraries. The port goes a part at a time, and the two
-programs keep **one index**: the Rust kb writes the very tables and rows the Python kb writes (`tests/parity.py`
-builds an index with each and compares every table, then again after rounds of edits, adds, deletes and
-commits), so either can keep the index in step and the other read it.
+| `pages` | `map`, `atlas`, `tree`, as text and HTML (`src/pages/` has the page's CSS and scripts) |
+| `write` | `add`, `new`, `init`, `propose`, `inbox`, `accept`, `reject` |
+| `mcp` | `kb mcp` (the tools are listed in `src/mcp_tools.json`) |
+| `main` | the usage text (`src/usage.txt`), the table of commands |
 
 ```bash
 cargo build --release                      # target/release/kb
-target/release/kb index                    # the same index, built by Rust
-python3 tests/parity.py --sample --edit    # do the two agree? (KB_SHELVES=… for your own shelves, read only)
 ```
 
-| ported | on a 200k-note shelf (577 MB), 4 cores |
-|---|---|
-| `kb index` (all three forms): frontmatter, terms, Thai pieces, glossaries, mined pairs, ticket ids, git sync | first build 91 s → 34 s; in step after a change 70 ms → 26 ms |
+`bin/kb` is a shell script for the Claude Code plugin: it finds the program (built here, installed by
+`install.sh`, or on `PATH`) and runs it.
 
-Thai is cut into words without Python too: `KB_THAI=words` makes a Rust-built index use nlpO3 (PyThaiNLP's own
-cutter, in Rust) with the word lists in `library/thai/`; on the test shelves it writes the same words, pairs and
-terms as PyThaiNLP does. It is its own analyzer (`kb+nlpo3`): the Rust kb does not write an index PyThaiNLP built. A first build in Rust writes the tables' indexes at the end
-and gives SQLite more memory (`KB_CACHE_MB`, 256; `KB_FTS_HASH_MB`, 64); what is left of its time is SQLite's
-full-text index, written on one thread.
+On a 200,000-note shelf (577 MB, 4 cores) a first index takes 34 s and a sync after a change 26 ms. A first
+build writes the tables' indexes at its end and gives SQLite more memory (`KB_CACHE_MB`, 256; `KB_FTS_HASH_MB`,
+64); what is left of its time is SQLite's full-text index, written on one thread.
 
-## Extension points
+Thai is cut into words by nlpO3 (PyThaiNLP's own cutter, in Rust) with the word lists in `library/thai/`: the
+analyzer `kb+nlpo3`. `KB_THAI=off` indexes Thai by three-letter pieces alone (the analyzer `kb`). An index
+keeps the analyzer it was built with until `kb index --rebuild`.
 
-For what comes later (embeddings, entities), the index has four seams (`ANALYZERS` in `kb/text.py`, the rest in `kb/index.py`):
+## Seams
 
-1. `ANALYZERS`: how text becomes terms, by name and version. An index from another one is rebuilt, never misread.
-2. `ENRICHERS`: what is drawn from a note beyond its words, kept by kind and version in the `derived` table.
-   `ref` (ticket and MR ids) is the first.
+For what comes later (embeddings, entities), the index keeps three seams:
+
+1. The analyzer, by name and version, written in the index: an index from another one is never misread.
+2. The `derived` table: what is drawn from a note beyond its words, by kind and version. `ref` (ticket and MR
+   ids) is the first.
 3. The content hash: a note whose text did not change is not worked out again, however its file was touched.
-4. `RETRIEVERS`: each ranks on its own; with more than one, their lists are fused by rank (reciprocal rank
-   fusion), so a semantic retriever can be added beside the text one without retuning it.
+
+A second retriever (a semantic one beside the text one) would be fused by rank; that is not built.
 
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests      # the Thai-word test runs where PyThaiNLP is installed
+python3 tests/check_index.py               # the index of a sample shelf, every table, through rounds of changes
+python3 tests/check.py                     # every command: about 5,000 cases against tests/golden/
+python3 tests/check.py find -k refund      # one command, the cases that say "refund"
+python3 -m unittest discover -s tests      # kb as a program: what each behaviour is for
+cargo test --release                       # small functions on their own
 ```
+
+The tests are Python scripts that run the `kb` binary (`target/release/kb`, or `$KB_BIN`); `kb` itself needs
+no Python.
+
+- `tests/check.py` runs each command's cases (`tests/cases/<command>.py`) on a sample library and compares
+  stdout, stderr, the exit code and what was left on the shelves with the record in `tests/golden/`. The record
+  began as what the Python program answered. When a change is meant to alter an answer, run `--record` and read
+  the diff of `tests/golden/`: it is exactly what the change did. A long text is kept as its length and hash;
+  `--full --golden DIR` keeps every text whole, to compare two builds.
+- `tests/check_index.py` does the same for the index's tables (`--dump DIR` writes the rows).
+- Both run as on one fixed day (`KB_TODAY`) with the lexicon as it was recorded (`tests/lexicon.md`), so a new
+  line in `library/lexicon.md` changes no record.

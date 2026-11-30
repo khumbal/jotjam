@@ -16,22 +16,21 @@ Every command brings it in step first, reading only what changed:
   `git config core.fsmonitor true`.
 - any other shelf: every file's mtime, size and inode.
 - a file whose text did not change (same hash) is not worked out again; one changed within two seconds of being
-  indexed is checked again (git's racy-clean rule). Many files at once (a first build) are worked out in several
-  processes (`KB_PARALLEL`, 2000 files). One `kb` updates the index at a time; another reads it as it is meanwhile.
+  indexed is checked again (git's racy-clean rule). Many files at once (a first build) are worked out on every core. One `kb` updates the index at a time; another reads it as it is meanwhile.
 
-On a test shelf of 200,000 notes (4 cores): a first build in 90 s (107 s with PyThaiNLP), 540 MB of index; then
-`find`, `context`, `links`, `dict`, `recent` in 0.1–0.15 s and `related` in 0.15–0.2 s, start-up included. A word in
-over a fifth of the library is looked for in names and tags first, else its newest notes are taken, so even such a
-word answers in about 0.25 s.
+On a test shelf of 200,000 notes (577 MB of markdown, 4 cores): a first build in 34 s; back in step after a change
+in 26 ms; `kb find` for a rare word in 15 ms, start-up included. A word in over a fifth of the library is looked
+for in names and tags first, else its newest notes are taken, so even such a word answers in about 0.13 s.
 
 ## Thai
 
-Without PyThaiNLP, Thai matches by three-letter pieces: `ตัดรอบ` finds `…หลังตัดรอบจะ…`. With it installed
-(`pip install pythainlp`; `KB_THAI=off` leaves it out), the index also keeps Thai words, cut by PyThaiNLP's `newmm`
-with the library's own Thai names, aliases and glossary words added to its dictionary, so `ตัดรอบ` is one word, not
-`ตัด|รอบ`. Only indexing uses PyThaiNLP. A search never imports it: it cuts the question by the words the index
-already holds, and still falls back to the pieces (`ราคา` finds `ได้ราคา`). The index remembers how it was built;
-after installing or removing PyThaiNLP, `kb index --rebuild` builds it the new way.
+The index keeps Thai two ways. By words: cut by nlpO3 (the `newmm` cutter of PyThaiNLP, in Rust) with PyThaiNLP's
+word list and the library's own Thai names, aliases and glossary words added to it, so `ตัดรอบ` is one word, not
+`ตัด|รอบ`. And by three-letter pieces, so a word inside a longer run is still found: `ตัดรอบ` finds
+`…หลังตัดรอบจะ…`, `ราคา` finds `ได้ราคา`. A search cuts the question by the words the index already holds.
+
+`KB_THAI=off` leaves the word cutter out (pieces alone: a smaller index, a quicker first build). The index
+remembers how it was built: after changing `KB_THAI`, `kb index --rebuild` builds it the new way.
 
 ## Ranking and weaving
 

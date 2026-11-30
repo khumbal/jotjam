@@ -3,7 +3,7 @@
 A question finds a note however either was worded: Thai or English, the technical word or the one people say. The
 dictionary starts from a common lexicon of everyday work words and grows from the notes, with no one to approve
 it; every pair can be traced to what says it (`kb dict <word>`). A Thai run in the question is cut into the
-dictionary's words before it is searched (`เว็บค้าง` → `เว็บ ค้าง`), PyThaiNLP or not. A shelf's glossary adds to
+dictionary's words before it is searched (`เว็บค้าง` → `เว็บ ค้าง`). A shelf's glossary adds to
 the common lexicon and overrides it: `เคส != ticket` keeps เคส away from the whole ticket line.
 `KB_LEXICON=off` leaves the lexicon out, `KB_LEXICON=<file>` uses another; a change to the file is picked up on
 the next run. Words every organisation would want belong in `library/lexicon.md` (by a pull request to this
@@ -23,7 +23,7 @@ you call your systems), so both feed the same dictionary.
 |---|---|---|---|---|
 | confirmed | a note's title with its `aliases` (on its shelf); a line `a = b = c` of a `glossary.md` (in its folder) | `ราคา = price = pricing` | 0.6 | groups sharing a word join, where both hold |
 | common | `library/lexicon.md`, shipped with kb: about 200 meanings of everyday work in both languages — technical terms (`repo = repository = รีโป`), slang (`ล่ม = outage = down`, `ค้าง = hang = stuck`, `ขึ้นโปรด = deploy`), loanwords as people spell them (`อัพเดท = อัปเดต = update`) | `เว็บค้าง` finds `the service hung` | 0.5 | joins the shelf's groups by a shared word |
-| mined | what the notes themselves say: `ตัดรอบ (cutoff)` in two notes; `SLA (service level agreement)`, `X aka / หรือที่เรียกว่า Y`, `X ย่อมาจาก / stands for Y` in one; loanwords by PyThaiNLP's table (`ออร์เดอร์ → order`) | `gl ≈ general ledger` | 0.3–0.4 | one step: mined pairs never chain |
+| mined | what the notes themselves say: `ตัดรอบ (cutoff)` in two notes; `SLA (service level agreement)`, `X aka / หรือที่เรียกว่า Y`, `X ย่อมาจาก / stands for Y` in one; loanwords by the transliteration table in `library/thai/` (`ออร์เดอร์ → order`) | `gl ≈ general ledger` | 0.3–0.4 | one step: mined pairs never chain |
 | spelling | a word the library has in fewer than three notes, matched to one it has within an edit (two for a long word) | `อีเมล์ ≈ อีเมล`, `ออเดอร์ ≈ ออร์เดอร์ → order` | 0.5 | one step |
 
 - Thai is read one way however it was typed: no zero-width marks, `ํา` as `ำ`, `เเ` as `แ`, a tone mark after the
@@ -35,6 +35,6 @@ you call your systems), so both feed the same dictionary.
   worth a glossary line. `kb dict --eval` measures the mined pairs against the confirmed groups (how many agree,
   which clash, how many confirmed Thai–English and abbreviation pairs the notes also state) and how many past gaps
   are answered now.
-- Without PyThaiNLP a Thai word next to brackets is taken only as a run of ten letters or fewer, and there is no
-  loanword table; with it, the word cutter finds the word (a three-letter one joined to the word before unless
-  that is a stop word: `ระบบ|จะ|ตัด|รอบ (cutoff)` → `ตัดรอบ`).
+- A Thai word next to brackets is found by the word cutter (a three-letter one joined to the word before unless
+  that is a stop word: `ระบบ|จะ|ตัด|รอบ (cutoff)` → `ตัดรอบ`). With `KB_THAI=off` it is taken only as a run of ten
+  letters or fewer, and there is no loanword table.

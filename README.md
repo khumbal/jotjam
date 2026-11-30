@@ -140,8 +140,8 @@ shelves (git repos of markdown)  ──►  index (SQLite FTS5, a cache)  ──
 ```
 
 - **Search** is lexical and exact about why: BM25 over names, tags and text, widened by the dictionary, then a
-  graph of links, replacements, shared sources and ticket ids pulls in the notes around the answers. No embeddings
-  are needed; there is a seam to fuse another retriever in ([docs/development.md](docs/development.md)).
+  graph of links, replacements, shared sources and ticket ids pulls in the notes around the answers. No embeddings,
+  no model, no network.
 - **The dictionary** needs nobody to approve it: a shipped lexicon of everyday Thai and English work words,
   `glossary.md` files that hold in their own folder (so *BOM* can mean two things in two projects), pairs the
   notes themselves state, and near spellings ([docs/dictionary.md](docs/dictionary.md)).

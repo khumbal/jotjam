@@ -1,12 +1,15 @@
-#!/usr/bin/env python3
-"""kb — the knowledge library's CLI. The program is the `kb` package beside this folder (`kb/cli.py` has the
-commands and their usage); this file only finds it and runs it."""
-
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from kb.cli import run  # noqa: E402
-
-run()
+#!/bin/sh
+# kb for the Claude Code plugin. This file only finds the kb program and runs it: the one built in this folder
+# (cargo build --release), else the one install.sh put in ~/.local/bin, else the one on PATH.
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for kb in "$here/target/release/kb" "${KB_INSTALL_DIR:-$HOME/.local/bin}/kb" "$(command -v kb 2>/dev/null)"; do
+  if [ -n "$kb" ] && [ -x "$kb" ] && [ ! "$kb" -ef "$0" ]; then
+    exec "$kb" "$@"
+  fi
+done
+echo "kb: the kb program is not installed. Install it with:" >&2
+echo "  curl -fsSL https://raw.githubusercontent.com/khumbal/knowledge/main/install.sh | sh" >&2
+case "$1 $2" in
+  "recall --hook") exit 0 ;;    # a prompt is never failed for want of the program
+esac
+exit 127

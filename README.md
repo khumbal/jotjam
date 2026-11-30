@@ -6,7 +6,8 @@ of knowledge has its own home and its own access. **This repo holds no notes and
 
 | path | holds |
 |---|---|
-| `bin/kb` | the librarian: find, cite and grow notes across the shelves |
+| `bin/kb` | the librarian: find, cite and grow notes across the shelves (it runs the `kb/` package beside it) |
+| `kb/` | the program, a module a concern (below) |
 | `library/catalog.md` | how the library is arranged: the shelves, the folders inside one, the kinds of note |
 | `library/librarian.md` | the rules for keeping it: shelving, writing, who writes |
 | `library/lexicon.md` | the common lexicon: everyday Thai and English work words, technical terms and slang, one meaning a line |
@@ -51,7 +52,7 @@ The rest of the format and its rules are in `library/librarian.md`.
 
 ## kb
 
-`bin/kb` uses only the Python 3.11+ standard library (SQLite with FTS5 comes with it). PyThaiNLP is optional.
+`kb` uses only the Python 3.11+ standard library (SQLite with FTS5 comes with it). PyThaiNLP is optional.
 
 ### The index
 
@@ -328,9 +329,37 @@ those were the note the prompt was about. With the shelf's systems, flows, sympt
 63 recalled; every prompt recalled before still was, most now with the symptom or flow it belongs to as well.
 Prompts about a subject without naming one (`consent ทำงานยังไง`) stay with `kb context`.
 
+### The program
+
+`bin/kb` only finds the `kb/` package and runs `kb.cli.run()`. The modules stand on one another in this order: a
+module imports only from the ones above it, so there is no cycle, and Python keeps each one's bytecode
+(a command starts about a quarter faster than when the program was one file).
+
+| module | holds |
+|---|---|
+| `base` | constants, the shelves' registry, a note's frontmatter and files |
+| `text` | how text becomes terms: normalising, stemming, Thai, mined pairs, a note's analysis |
+| `index` | the SQLite index kept in step with git, the search over it, `git` itself |
+| `lexicon` | the dictionary: what means the same, where it holds |
+| `common` | what every command shares: options, JSON, tokens, ages, safe text |
+| `graph` | how notes tie to one another |
+| `codes` | identifiers and codes, and whether the library says what a code means |
+| `context` | `kb context`: passages, budget, coverage, routes, the tagged block |
+| `recall` | `kb recall` and its prompt hook |
+| `evaluate` | `kb eval` |
+| `read` | `shelves`, `index`, `find`, `related`, `show`, `dict`, `terms`, `recent`, `links` |
+| `lint` | `kb lint` |
+| `pages` | `map`, `atlas`, `tree`, as text and HTML |
+| `write` | `add`, `new`, `init`, `propose`, `accept`, `reject` |
+| `mcp` | `kb mcp` |
+| `cli` | the usage text, the table of commands, `main` |
+
+`import kb` gives every name as `kb.<name>`; a test that patches a name patches it in its own module
+(`kb.index.BIG_SHELF`, `kb.write.by_user`). `python -m kb …` runs it too.
+
 ### Extension points
 
-For what comes later (embeddings, entities), the index has four seams, each in `bin/kb`:
+For what comes later (embeddings, entities), the index has four seams (`ANALYZERS` in `kb/text.py`, the rest in `kb/index.py`):
 
 1. `ANALYZERS`: how text becomes terms, by name and version. An index from another one is rebuilt, never misread.
 2. `ENRICHERS`: what is drawn from a note beyond its words, kept by kind and version in the `derived` table.

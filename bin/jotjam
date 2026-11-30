@@ -1,0 +1,15 @@
+#!/bin/sh
+# jotjam for the Claude Code plugin. This file only finds the jotjam program and runs it: the one built in this folder
+# (cargo build --release), else the one install.sh put in ~/.local/bin, else the one on PATH.
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+for jotjam in "$here/target/release/jotjam" "${JOTJAM_INSTALL_DIR:-$HOME/.local/bin}/jotjam" "$(command -v jotjam 2>/dev/null)"; do
+  if [ -n "$jotjam" ] && [ -x "$jotjam" ] && [ ! "$jotjam" -ef "$0" ]; then
+    exec "$jotjam" "$@"
+  fi
+done
+echo "jotjam: the jotjam program is not installed. Install it with:" >&2
+echo "  curl -fsSL https://raw.githubusercontent.com/khumbal/jotjam/main/install.sh | sh" >&2
+case "$1 $2" in
+  "recall --hook") exit 0 ;;    # a prompt is never failed for want of the program
+esac
+exit 127

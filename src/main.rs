@@ -1,29 +1,41 @@
-//! kb — the knowledge library's program, in Rust. It keeps the same index as the Python kb (`bin/kb`), so the two
-//! work side by side: what is ported runs here, the rest still runs there.
+//! jotjam — the librarian of a knowledge library: plain markdown notes on shelves (git repos), one index, and the
+//! commands an agent or a person reads and writes them with. It was ported from a Python program called kb, whose
+//! answers it still gives (the comments say "the Python kb" where that decided something).
+#![allow(dead_code)]
 
 mod analyze;
 mod base;
+mod codes;
+mod common;
+mod context;
+mod evaluate;
+mod graph;
 mod index;
+mod lexicon;
+mod lint;
+mod mcp;
+mod note;
+mod pages;
 mod py;
+mod read;
+mod recall;
+mod search;
 mod text;
+mod thai;
+mod write;
+#[cfg(test)] mod unit_tests;
 
+use common::{fail, Usage};
 use std::time::Instant;
 
-const USAGE: &str = "kb (Rust) — the commands ported so far; the others are in the Python kb (bin/kb)
-
-    kb index [--rebuild | --quick]  bring the search index in step now, checking every file (--rebuild: build it
-                                    again from nothing; --quick: by git alone, as every command does)
-    kb terms-of <text>              the index terms of a text, one a line (for comparing with the Python kb)";
-
-fn fail(message: &str, code: i32) -> i32 {
-    eprintln!("kb: {message}");
-    code
+fn usage() -> &'static str {
+    include_str!("usage.txt").trim()
 }
 
 fn cmd_index(args: &[String]) -> i32 {
     let mode = args.first().map(String::as_str);
     if args.len() > 1 || !matches!(mode, None | Some("--rebuild") | Some("--quick")) {
-        return fail("usage: kb index [--rebuild | --quick]", 64);
+        return fail("usage: jotjam index [--rebuild | --quick]", 64);
     }
     if mode == Some("--rebuild") {
         index::remove(&index::index_path());
@@ -43,20 +55,62 @@ fn cmd_index(args: &[String]) -> i32 {
     0
 }
 
+/// Every command, by name.
+const COMMANDS: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "new", "init", "propose", "inbox", "accept", "reject"];
 fn main() {
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);   // `jotjam find … | head`: the reader has what it wanted
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let code = match args.first().map(String::as_str) {
-        Some("index") => cmd_index(&args[1..]),
-        Some("terms-of") => {
-            for t in text::terms(&args[1..].join(" ")) {
-                println!("{t}");
-            }
-            0
+    let Some(command) = args.first().map(String::as_str) else {
+        println!("{}", usage());
+        std::process::exit(64);
+    };
+    let rest = &args[1..];
+    let done: Result<i32, Usage> = match command {
+        "index" => Ok(cmd_index(rest)),
+        "find" => read::cmd_find(rest),
+        "related" => read::cmd_related(rest),
+        "mcp" => Ok(mcp::cmd_mcp(rest)),
+        "context" => context::cmd_context(rest),
+        "shelves" => read::cmd_shelves(rest),
+        "show" => read::cmd_show(rest),
+        "links" => read::cmd_links(rest),
+        "recent" => read::cmd_recent(rest),
+        "dict" => read::cmd_dict(rest),
+        "terms" => read::cmd_terms(rest),
+        "lint" => lint::cmd_lint(rest),
+        "map" => pages::cmd_map(rest),
+        "atlas" => pages::cmd_atlas(rest),
+        "tree" => pages::cmd_tree(rest),
+        "recall" => recall::cmd_recall(rest),
+        "eval" => evaluate::cmd_eval(rest),
+        "add" => write::cmd_add(rest),
+        "new" => write::cmd_new(rest),
+        "init" => Ok(write::cmd_init(rest)),
+        "propose" => Ok(write::cmd_propose(rest)),
+        "inbox" => Ok(write::cmd_inbox(rest)),
+        "accept" => Ok(write::cmd_accept(rest)),
+        "reject" => Ok(write::cmd_reject(rest)),
+        "--version" | "-V" => {
+            println!("jotjam {}", env!("CARGO_PKG_VERSION"));
+            Ok(0)
         }
         _ => {
-            println!("{USAGE}");
-            64
+            println!("{}", usage());
+            Ok(64)
         }
+    };
+    let code = match done {
+        Ok(code) => code,
+        Err(Usage(odd)) if odd == "--help" => {
+            println!("{}", usage());
+            0
+        }
+        Err(Usage(odd)) => fail(
+            &format!("{odd} is not an option of jotjam {command} here; text that starts with -- goes after a lone `--` (jotjam {command} … -- {odd})"),
+            64,
+        ),
     };
     std::process::exit(code);
 }

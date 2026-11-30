@@ -13,6 +13,13 @@ fn re(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap()
 }
 
+/// A pattern with a look-around or a back-reference, by fancy_regex, with no limit on its backtracking. Python's `re`
+/// has none; at fancy_regex's own (a million steps) a search fails on a note of a megabyte, where the Python kb
+/// answers — and a `find_iter` that fails gives the same failure again without end.
+pub fn fancy(pattern: &str) -> fancy_regex::Regex {
+    fancy_regex::RegexBuilder::new(pattern).backtrack_limit(usize::MAX).build().unwrap()
+}
+
 // --- words
 
 fn is_word_start(c: char) -> bool {
@@ -191,8 +198,7 @@ pub fn phrase(text: &str) -> String {
 
 // --- code fences
 
-static CODE_FENCE: LazyLock<fancy_regex::Regex> =
-    LazyLock::new(|| fancy_regex::Regex::new(r"(?sm)^(`{3,}|~{3,}).*?^\1[ \t]*$").unwrap());
+static CODE_FENCE: LazyLock<fancy_regex::Regex> = LazyLock::new(|| fancy(r"(?sm)^(`{3,}|~{3,}).*?^\1[ \t]*$"));
 
 /// The text less its fenced code, as `CODE_FENCE.sub("", text)`.
 pub fn without_fences(text: &str) -> std::borrow::Cow<'_, str> {
@@ -285,7 +291,7 @@ fn initials<'a>(words: impl Iterator<Item = &'a str>) -> String {
 }
 
 /// The words' initials spell the acronym, with or without its small words (SLA, MTTR, POS).
-fn spells(words: &[&str], acronym: &str) -> bool {
+pub fn spells(words: &[&str], acronym: &str) -> bool {
     let a = lower(acronym.strip_suffix('s').unwrap_or(acronym));
     !words.is_empty()
         && !is_stop_word(words[0])
@@ -326,8 +332,10 @@ fn latin_head(text: &str) -> String {
     ws.join(" ")
 }
 
-/// The Thai word at the end (`last`) or start of a text, with no word cutter: a run of ten letters or fewer whole.
-fn thai_end(text: &str, last: bool) -> String {
+/// The Thai word at the end (`last`) or start of a text: without a word cutter, a run of ten letters or fewer
+/// whole; with one, its last (first) word, joined by the word beside it when it is three letters or fewer and that
+/// one is no stop word (ระบบ|จะ|ตัด|รอบ → ตัดรอบ, ใน|คิว → คิว); "" when it cannot tell.
+fn thai_end(text: &str, cutter: Option<&crate::thai::ThaiWords>, last: bool) -> String {
     let run: String = if last {
         let t = rstrip_marks(text);
         let n = t.chars().rev().take_while(|c| is_thai(*c)).count();
@@ -339,12 +347,30 @@ fn thai_end(text: &str, last: bool) -> String {
         return run;
     }
     let run = norm(&run);
-    if run.chars().count() <= 10 { run } else { String::new() }
+    let Some(cutter) = cutter else {
+        return if run.chars().count() <= 10 { run } else { String::new() };
+    };
+    let mut ws = cutter.cut_run(&run);
+    if !last {
+        ws.reverse();
+    }
+    let Some(end) = ws.last() else { return String::new() };
+    if cutter.stopwords.contains(end.as_str()) {
+        return String::new();
+    }
+    let mut pick: Vec<&String> = vec![end];
+    if end.chars().count() <= 3 && ws.len() > 1 && !cutter.stopwords.contains(ws[ws.len() - 2].as_str()) {
+        pick.insert(0, &ws[ws.len() - 2]);
+    }
+    if !last {
+        pick.reverse();
+    }
+    pick.into_iter().map(String::as_str).collect()
 }
 
 /// A dictionary word from mined text, or "" when it is not one: 2–40 letters, at most five words, no path, URL,
 /// file name, number or code.
-fn term_of(text: &str) -> String {
+pub fn term_of(text: &str) -> String {
     let t = phrase(text);
     let n = t.chars().count();
     if !(2..=40).contains(&n) || py::split_ws(&t).len() > 5 || TERM_BAD.is_match(&t) {
@@ -363,7 +389,7 @@ fn has_ascii_letter(s: &str) -> bool {
 
 /// Pairs of words a note itself says mean the same, as (a, b, kind): `ตัดรอบ (cutoff)` (paren), `SLA (service level
 /// agreement)` (abbr), `X aka Y` (aka), `X stands for Y` (stands). Code is left out.
-pub fn mine_pairs(body: &str) -> Vec<(String, String, &'static str)> {
+pub fn mine_pairs(body: &str, cutter: Option<&crate::thai::ThaiWords>) -> Vec<(String, String, &'static str)> {
     if !body.contains(['(', '（']) && !DEF_WORDS.is_match(body) {
         return Vec::new();
     }
@@ -386,7 +412,7 @@ pub fn mine_pairs(body: &str) -> Vec<(String, String, &'static str)> {
                 } else if has_thai(inner) && !has_ascii_letter(inner) && !last_char_thai(left) {
                     found = Some((latin_tail(left, 4), inner.to_string(), "paren"));
                 } else if has_ascii_letter(inner) && !has_thai(inner) && last_char_thai(py::rstrip(left)) {
-                    found = Some((thai_end(left, true), inner.to_string(), "paren"));
+                    found = Some((thai_end(left, cutter, true), inner.to_string(), "paren"));
                 }
             }
             out.extend(found);
@@ -394,8 +420,8 @@ pub fn mine_pairs(body: &str) -> Vec<(String, String, &'static str)> {
         for m in DEF_WORDS.captures_iter(line) {
             let whole = m.get(0).unwrap();
             let (left, right, word) = (&line[..whole.start()], &line[whole.end()..], lower(m.get(1).unwrap().as_str()));
-            let a = if last_char_thai(py::rstrip(left)) { thai_end(left, true) } else { latin_tail(left, 4) };
-            let b = if py::lstrip(right).chars().next().is_some_and(is_thai) { thai_end(right, false) } else { latin_head(right) };
+            let a = if last_char_thai(py::rstrip(left)) { thai_end(left, cutter, true) } else { latin_tail(left, 4) };
+            let b = if py::lstrip(right).chars().next().is_some_and(is_thai) { thai_end(right, cutter, false) } else { latin_head(right) };
             let mut kind = if ["ย่อมาจาก", "stands for", "short for"].contains(&word.as_str()) { "stands" } else { "aka" };
             if (is_acronym(&a) && spells(&py::split_ws(&b), &a)) || (is_acronym(&b) && spells(&py::split_ws(&a), &b)) {
                 kind = "abbr";
@@ -416,10 +442,9 @@ pub fn mine_pairs(body: &str) -> Vec<(String, String, &'static str)> {
 // --- ticket and merge-request ids
 
 static REF: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
-    fancy_regex::Regex::new(&format!(
+    fancy(&format!(
         r"(?<![{W}/])(?:[A-Z][A-Z0-9]{{1,9}}-\d{{1,7}}|[{W}.\-]*![0-9]{{1,7}}|MR-?\d{{1,7}}|PR-?\d{{1,7}})(?![{W}\-])"
     ))
-    .unwrap()
 });
 
 /// Ticket and merge-request ids a note mentions (BUG-12, PAY-1043, orders-api!34, MR-7), sorted, each once.
@@ -438,4 +463,81 @@ pub fn refs_in(sources: &[String], body: &str) -> Vec<String> {
     out.sort();
     out.dedup();
     out
+}
+
+// --- a question's words
+
+/// `WORD.findall(text)`: a letter, digit, `_` or Thai letter, then any of those and `.` `-`.
+pub fn find_words(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let (mut out, mut i) = (Vec::new(), 0);
+    while i < chars.len() {
+        if !is_word_start(chars[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && is_word_char(chars[i]) {
+            i += 1;
+        }
+        out.push(chars[start..i].iter().collect());
+    }
+    out
+}
+
+/// The lower-case words of a text, each once, sorted.
+pub fn words(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = find_words(text).iter().map(|w| lower(w)).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+pub fn lower_str(text: &str) -> String {
+    lower(text)
+}
+
+/// `[0-9a-z_]+` in a text, one after another.
+pub fn latin_parts(text: &str) -> Vec<String> {
+    let (mut out, mut cur) = (Vec::new(), String::new());
+    for c in text.chars() {
+        if is_latin(c) {
+            cur.push(c);
+        } else if !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+// words that say how a question is asked, not what it is about: left out of a search (never out of the index)
+const STOP_EN: &str = "a an the of to in on at by for with from as and or but if then than so not no is are was were be been \
+being do does did done can could will would shall should may might must have has had i you he she it we they me us \
+them my your our their this that these those what which who whom whose when where why how there here about into over \
+under again more most some any all each other such only own same too very just also please";
+pub const STOP_TH: &str = "ที่ และ ของ ใน การ ความ เป็น มี จะ ให้ ว่า แล้ว ก็ กับ จาก โดย ต้อง ได้ ไหม มั้ย หรือ ทำไม อย่างไร ยังไง \
+ทำยังไง ทำอย่างไร อะไร ไร เมื่อไหร่ เมื่อไร ที่ไหน ไหน ใคร บ้าง ครับ ค่ะ คะ นะ หน่อย ช่วย อยาก ขอ เรา ผม ฉัน";
+
+static STOP_TERMS: LazyLock<std::collections::HashSet<String>> =
+    LazyLock::new(|| STOP_EN.split_whitespace().map(stem).collect());
+static STOP_THAI: LazyLock<std::collections::HashSet<&'static str>> = LazyLock::new(|| STOP_TH.split_whitespace().collect());
+
+/// A Thai unit's run: its three-letter pieces put back together.
+pub fn run_of(unit: &[String]) -> String {
+    let mut run = unit[0].clone();
+    for g in &unit[1..] {
+        run.extend(g.chars().last());
+    }
+    run
+}
+
+/// A unit of a question that is only how it is asked (of, can, ทำไม, ยังไง).
+pub fn is_stop(unit: &[String]) -> bool {
+    if has_thai(&unit[0]) {
+        return STOP_THAI.contains(run_of(unit).as_str());
+    }
+    unit.len() == 1 && STOP_TERMS.contains(&unit[0])
 }

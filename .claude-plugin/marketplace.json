@@ -1,14 +1,14 @@
 {
-  "name": "knowledge",
-  "description": "The kb knowledge library as a Claude Code plugin.",
+  "name": "jotjam",
+  "description": "The jotjam knowledge library as a Claude Code plugin.",
   "owner": {
     "name": "khumbal"
   },
   "plugins": [
     {
-      "name": "kb",
+      "name": "jotjam",
       "source": "./",
-      "description": "The knowledge library for an agent: kb context, recall, add, over MCP and as commands."
+      "description": "The knowledge library for an agent: jotjam context, recall, add, over MCP and as commands."
     }
   ]
 }

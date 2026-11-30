@@ -1,0 +1,8 @@
+["[\"shelves\", \"--\", \"x\"]", 0, "shop\t<tmp>/shop\t22 notes\tno remote\ngeneral\t<tmp>/general\t5 notes\tno remote\n", "", ""]
+["[\"shelves\", \"--help\"]", 0, "shop\t<tmp>/shop\t22 notes\tno remote\ngeneral\t<tmp>/general\t5 notes\tno remote\n", "", ""]
+["[\"shelves\", \"--json\"]", 0, "shop\t<tmp>/shop\t22 notes\tno remote\ngeneral\t<tmp>/general\t5 notes\tno remote\n", "", ""]
+["[\"shelves\", \"x\"]", 0, "shop\t<tmp>/shop\t22 notes\tno remote\ngeneral\t<tmp>/general\t5 notes\tno remote\n", "", ""]
+["[\"shelves\"]", 0, "shop\t<tmp>/shop\t22 notes\tno remote\ngeneral\t<tmp>/general\t5 notes\tno remote\n", "", ""]
+["[[\"shelves\"], \"\", {\"env\": {\"JOTJAM_CACHE\": \"off\", \"JOTJAM_SHELVES\": \"/nonexistent/jotjam//shelves/\"}}]", 2, "", "jotjam: no shelf registered in /nonexistent/jotjam/shelves\n", ""]
+["[[\"shelves\"], \"\", {\"env\": {\"JOTJAM_CACHE\": \"off\", \"JOTJAM_SHELVES\": \"<shelves>/shelves\"}}]", 2, "", "jotjam: no shelf registered in <shelves>/shelves\n", ""]
+["[[\"shelves\"], \"\", {\"env\": {\"JOTJAM_CACHE\": \"off\", \"JOTJAM_SHELVES\": \"<shelves>/shelves\"}}] (again)", 0, "lib\t<shelves>/library\t2 notes\thttps://example.com/acme/library.git\nlib2\t<shelves>/library\t2 notes\thttps://example.com/acme/library.git\n", "", ""]

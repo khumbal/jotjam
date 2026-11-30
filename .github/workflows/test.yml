@@ -11,30 +11,9 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.11", "3.13"]
-        thai: ["", "pythainlp"]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - name: PyThaiNLP (the Thai word cutter, optional at run time)
-        if: matrix.thai != ''
-        run: pip install pythainlp
-      - name: Tests
-        run: python -m unittest discover -s tests
-      - name: The plugin's files are JSON
-        run: python -c "import json; [json.load(open(p)) for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'hooks/hooks.json')]"
-
-  rust:
-    # the Rust kb builds and keeps the same index as the Python kb: every table, row for row
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5     # the tests are Python scripts that run the jotjam binary; jotjam itself needs none
         with:
           python-version: "3.13"
       - uses: actions/cache@v4
@@ -46,5 +25,15 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - name: Build
         run: cargo build --release --locked
-      - name: The same index as the Python kb, built and then kept in step
-        run: python tests/parity.py --sample --edit
+      - name: The functions' own tests
+        run: cargo test --release --locked
+      - name: The index, every table, built and then kept in step, against the record
+        run: python tests/check_index.py
+      - name: Every command's answers against the record
+        run: python tests/check.py
+      - name: The tests of jotjam as a program
+        run: python -m unittest discover -s tests
+      - name: The plugin's files are JSON, the scripts are shell
+        run: |
+          python -c "import json; [json.load(open(p)) for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'hooks/hooks.json', 'src/mcp_tools.json')]"
+          sh -n install.sh && sh -n bin/jotjam

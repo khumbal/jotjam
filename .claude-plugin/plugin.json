@@ -1,11 +1,11 @@
 {
-  "name": "kb",
-  "description": "The knowledge library for an agent: read what is known before work (kb context), be reminded of a note when a prompt names its subject, and write what was learned (kb add).",
+  "name": "jotjam",
+  "description": "The knowledge library for an agent: read what is known before work (jotjam context), be reminded of a note when a prompt names its subject, and write what was learned (jotjam add).",
   "author": {"name": "khumbal"},
-  "repository": "https://github.com/khumbal/knowledge",
+  "repository": "https://github.com/khumbal/jotjam",
   "license": "MIT",
   "keywords": ["knowledge", "notes", "memory", "mcp", "thai"],
   "mcpServers": {
-    "kb": {"command": "${CLAUDE_PLUGIN_ROOT}/bin/kb", "args": ["mcp"]}
+    "jotjam": {"command": "${CLAUDE_PLUGIN_ROOT}/bin/jotjam", "args": ["mcp"]}
   }
 }

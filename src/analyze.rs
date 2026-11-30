@@ -39,7 +39,9 @@ pub struct Analysis {
     pub blocks: Vec<(String, String)>,
     pub sources: Vec<String>,
     pub refs: Vec<String>,
-    pub fts: [String; 3],
+    pub fts: [String; 4],
+    /// The Thai words of the note, each once, sorted (none when Thai is indexed by pieces only).
+    pub thai: Vec<String>,
     pub top: String,
 }
 
@@ -67,7 +69,7 @@ fn dedup_keep_order(items: impl Iterator<Item = String>) -> Vec<String> {
     out
 }
 
-pub fn analyze(rel: &str, full: &Path, known: Option<&str>) -> Outcome {
+pub fn analyze(rel: &str, full: &Path, known: Option<&str>, cutter: Option<&crate::thai::ThaiWords>) -> Outcome {
     let Ok(raw) = std::fs::read(full) else { return Outcome::Unread };
     let Some((stat, _)) = base::lstat(full) else { return Outcome::Unread };
     let hash: String = Sha1::digest(&raw).iter().map(|b| format!("{b:02x}")).collect();
@@ -157,6 +159,15 @@ pub fn analyze(rel: &str, full: &Path, known: Option<&str>) -> Outcome {
             .map(|v| LINE_NO.replace(&py::strip(v).to_lowercase(), "").into_owned())
             .collect(),
     );
+    // Thai words, when the index cuts Thai into words: of the text, the names and the codes
+    let thai: Vec<String> = match cutter {
+        Some(c) => c.words(&format!("{}\n{}", body, names.iter().chain(codes.iter()).cloned().collect::<Vec<_>>().join(" "))),
+        None => Vec::new(),
+    };
+    let mut pairs = mine_pairs(&body, cutter);
+    if let Some(c) = cutter {
+        pairs.extend(c.translit(&thai).into_iter().map(|(a, b)| (a, b, "translit")));
+    }
     let mut dates = vec![meta.text_or_empty("as_of")];
     dates.extend(sections.iter().map(|s| s.0.clone()));
     Outcome::New(Box::new(Analysis {
@@ -167,11 +178,12 @@ pub fn analyze(rel: &str, full: &Path, known: Option<&str>) -> Outcome {
         links,
         dates,
         groups,
-        pairs: mine_pairs(&body),
+        pairs,
         blocks,
         sources,
         refs: refs_in(&listed, &body),
-        fts: [name_terms.join(" "), terms(&tags.join(" ")).join(" "), body_terms.join(" ")],
+        fts: [name_terms.join(" "), terms(&tags.join(" ")).join(" "), body_terms.join(" "), thai.join(" ")],
+        thai: sorted_set(thai),
         top,
         sections,
         names,

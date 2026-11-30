@@ -27,8 +27,18 @@ def note(root, rel, text):
     path.write_text(text, "utf-8")
 
 
+# $KB_BIN names another kb to put to the same tests as a program (the Rust one): a test that reaches into the
+# Python kb's own functions, or patches them, says nothing of another program and is skipped
+KB_BIN = os.environ.get("KB_BIN", "")
+INSIDE = re.compile(r"\bkb\.(?!base\.REGISTRY\b)[A-Za-z_]|\bpatch\b")
+
+
 class KbTest(unittest.TestCase):
     def setUp(self):
+        if KB_BIN:
+            import inspect
+            if INSIDE.search(inspect.getsource(getattr(self, self._testMethodName))):
+                self.skipTest("reads the Python kb from the inside")
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name)
         self.env = {
@@ -83,6 +93,8 @@ class KbTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_kb(self, *args, stdin="", tty=False, env=None):
+        if KB_BIN:
+            return self.run_bin(args, stdin, tty, env)
         out, err = io.StringIO(), io.StringIO()
         fake_in = io.StringIO(stdin)
         fake_in.isatty = lambda: tty
@@ -101,6 +113,36 @@ class KbTest(unittest.TestCase):
             code = kb.main(list(args))
         self.err = err.getvalue()
         return code, out.getvalue()
+
+    def run_bin(self, args, stdin, tty, env):
+        """The same call to another kb ($KB_BIN: the Rust one), as a program: (exit code, stdout), stderr in
+        self.err. With `tty` it runs in a terminal of its own, which shows stdout and stderr as one."""
+        base = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "BRIDGE_HOP")}
+        full = {**base, **self.env, "KB_SHELVES": str(kb.base.REGISTRY), **(env or {})}
+        if not tty:
+            done = subprocess.run([KB_BIN, *args], input=stdin, capture_output=True, text=True, env=full, check=False)
+            self.err = done.stderr
+            return done.returncode, done.stdout
+        import pty
+        import select
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execvpe(KB_BIN, [KB_BIN, *args], full)
+        if stdin:
+            os.write(fd, stdin.encode())
+        shown = b""
+        while select.select([fd], [], [], 20)[0]:
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
+                break
+            if not data:
+                break
+            shown += data
+        code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+        os.close(fd)
+        self.err = shown.decode("utf-8", "replace").replace("\r\n", "\n")
+        return code, self.err
 
     def git(self, root, *a):
         return subprocess.run(
@@ -410,7 +452,7 @@ class KbTest(unittest.TestCase):
 
     def mcp(self, *messages, env=None):
         json = __import__("json")
-        run = subprocess.run([sys.executable, str(BIN), "mcp"], check=False, capture_output=True, text=True, timeout=60,
+        run = subprocess.run([KB_BIN, "mcp"] if KB_BIN else [sys.executable, str(BIN), "mcp"], check=False, capture_output=True, text=True, timeout=60,
                              input="".join(m if isinstance(m, str) else json.dumps(m) + "\n" for m in messages),
                              env={**os.environ, **self.env, "KB_SHELVES": str(kb.base.REGISTRY), **(env or {})})
         self.assertEqual(run.returncode, 0, run.stderr)

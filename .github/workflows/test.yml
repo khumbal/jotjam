@@ -50,3 +50,5 @@ jobs:
         run: python tests/parity.py --sample --edit
       - name: The same answers as the Python kb, for every command ported
         run: python tests/parity_cmd.py
+      - name: The unit tests that speak to kb as a program, put to the Rust kb
+        run: KB_BIN=$PWD/target/release/kb KB_PYTHON=$PWD/bin/kb python -m unittest discover -s tests

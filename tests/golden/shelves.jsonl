@@ -1,0 +1,8 @@
+["[\"shelves\", \"--\", \"x\"]", 0, "shop\t<tmp>/shop\t22 notes\tno remote\ngeneral\t<tmp>/general\t5 notes\tno remote\n", "", ""]
+["[\"shelves\", \"--help\"]", 0, "shop\t<tmp>/shop\t22 notes\tno remote\ngeneral\t<tmp>/general\t5 notes\tno remote\n", "", ""]
+["[\"shelves\", \"--json\"]", 0, "shop\t<tmp>/shop\t22 notes\tno remote\ngeneral\t<tmp>/general\t5 notes\tno remote\n", "", ""]
+["[\"shelves\", \"x\"]", 0, "shop\t<tmp>/shop\t22 notes\tno remote\ngeneral\t<tmp>/general\t5 notes\tno remote\n", "", ""]
+["[\"shelves\"]", 0, "shop\t<tmp>/shop\t22 notes\tno remote\ngeneral\t<tmp>/general\t5 notes\tno remote\n", "", ""]
+["[\"shelves\"] (again)", 2, "", "kb: no shelf registered in /nonexistent/kb/shelves\n", ""]
+["[\"shelves\"] (again) (again)", 2, "", "kb: no shelf registered in <shelves>/shelves\n", ""]
+["[\"shelves\"] (again) (again) (again)", 0, "lib\t/home/user/knowledge/library\t4 notes\thttps://github.com/khumbal/knowledge\nlib2\t/home/user/knowledge/library\t4 notes\thttps://github.com/khumbal/knowledge\n", "", ""]

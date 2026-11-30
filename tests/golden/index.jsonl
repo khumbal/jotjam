@@ -1,0 +1,3 @@
+["[\"index\", \"--bogus\"]", 64, "", "kb: usage: kb index [--rebuild | --quick]\n", ""]
+["[\"index\", \"--quick\", \"x\"]", 64, "", "kb: usage: kb index [--rebuild | --quick]\n", ""]
+["[\"index\", \"--quick\"]", 0, "27 notes on 2 shelves · analyzer kb · <…> · <cache>/index.sqlite\n", "", ""]

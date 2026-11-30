@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/khumbal/jotjam/main/install.sh | sh
 #
-#   JOTJAM_VERSION=v0.1.0   a release other than the latest
+#   JOTJAM_VERSION=v0.0.1   a release other than the latest
 #   JOTJAM_INSTALL_DIR=DIR  where to put it (default ~/.local/bin)
 #   sh install.sh --dry-run   say what would be fetched, fetch nothing
 set -eu

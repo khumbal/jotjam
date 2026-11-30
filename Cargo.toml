@@ -1,6 +1,6 @@
 [package]
 name = "jotjam"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 license = "MIT"
 description = "A knowledge library your AI agents can read, cite and grow: plain markdown in git, cited passages, an MCP server."
@@ -30,3 +30,4 @@ nlpo3 = "1.4"
 [profile.release]
 opt-level = 3
 lto = "thin"
+strip = true            # a release program without its debug symbols: a third of its size

@@ -2,6 +2,7 @@
 
 [![test](https://github.com/khumbal/jotjam/actions/workflows/test.yml/badge.svg)](https://github.com/khumbal/jotjam/actions/workflows/test.yml)
 [![release](https://img.shields.io/github/v/release/khumbal/jotjam)](https://github.com/khumbal/jotjam/releases)
+[![crates.io](https://img.shields.io/crates/v/jotjam)](https://crates.io/crates/jotjam)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **English** · [ภาษาไทย](README.th.md)
@@ -93,10 +94,10 @@ checksum checked); one already installed, or on `PATH`, is used instead.
 curl -fsSL https://raw.githubusercontent.com/khumbal/jotjam/main/install.sh | sh
 ```
 
-**With cargo**, or from source:
+**With cargo** (from [crates.io](https://crates.io/crates/jotjam)), or from source:
 
 ```bash
-cargo install --locked --git https://github.com/khumbal/jotjam      # the binary is `jotjam`
+cargo install jotjam --locked
 git clone https://github.com/khumbal/jotjam && cd jotjam && cargo build --release
 ```
 

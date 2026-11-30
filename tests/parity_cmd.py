@@ -10,8 +10,11 @@ With no command, every command the Rust kb says it has ported (`kb --ported`). A
         yield ["show", "orders api"]                    # the words after `kb`
         yield ["add", "shop:x", "--source", "run 1"], "the text on stdin\n"
         yield ["mcp"], "{…}\n", {"KB_MCP_WRITE": "off"}        # and more environment for this case alone
+        yield [["recall", "x"], ["recall", "--hook"]], ["", "{…}"]     # several commands in turn, each with its stdin
     ISOLATED = True     # each case runs on its own copy of the shelves (a command that writes); what it left on
                         # the shelves (files, commits) is compared too
+    def setup(home):    # with ISOLATED: makes a copy ready before its case runs (home/shop, home/general, home/cache)
+    def left(home):     # with ISOLATED: what else a case left that is compared (a file beside the index)
     TTY = True          # each case runs in a terminal (a command only the owner may run); what the terminal shows
                         # is compared, stdout and stderr together
     ENV = {"KB_STALE_DAYS": "30"}                       # more environment for every case
@@ -159,7 +162,21 @@ def write_shelf(root, notes):
     parity.git(root, "commit", "-qm", "sample")
 
 
+def steps(argv):
+    """Whether a case is several commands, run in turn on the same library."""
+    return bool(argv) and isinstance(argv[0], list)
+
+
+def words(argv):
+    if steps(argv):
+        return " ; kb ".join(words(a) for a in argv)
+    return " ".join(repr(x) if " " in x or not x else x for x in argv)
+
+
 def run(program, argv, env, stdin="", tty=False):
+    if steps(argv):     # (each one's exit code, what they printed one after another, and said)
+        done = [run(program, a, env, s, tty) for a, s in zip(argv, stdin or [""] * len(argv))]
+        return (tuple(d[0] for d in done), *("\n---\n".join(d[k] for d in done) for k in (1, 2)))
     if tty:
         return run_tty(program, argv, env, stdin)
     done = subprocess.run([*program, *argv], env=env, input=stdin, capture_output=True, text=True, errors="replace")
@@ -240,7 +257,7 @@ def main():
                 continue
             for case in module.cases(sample):
                 argv, stdin, own = (*case, {})[:3] if isinstance(case, tuple) else (case, "", {})
-                if not ONLY or ONLY in " ".join(argv) + stdin:
+                if not ONLY or ONLY in " ".join(a if isinstance(a, str) else " ".join(a) for a in argv) + "".join(stdin):
                     todo.append((c, argv, stdin, module, own))
 
         def isolated(name, k):
@@ -259,10 +276,12 @@ def main():
                 e = {**env(name, seed), **more}
                 if getattr(module, "ISOLATED", False):
                     home = isolated(name, k)
-                    e.update(KB_SHELVES=os.path.join(home, "registry"), KB_CACHE=os.path.join(home, "cache"), HOME=home)
+                    e.update({"KB_SHELVES": os.path.join(home, "registry"), "KB_CACHE": os.path.join(home, "cache"), "HOME": home, **more})
+                    getattr(module, "setup", lambda home: None)(home)
                     result = run(program, argv, e, stdin, tty)
                     got.append(tuple(x.replace(home, "<home>") if isinstance(x, str) else x for x in result)
-                               + (repr(state([os.path.join(home, "shop"), os.path.join(home, "general")])).replace(home, "<home>"),))
+                               + (repr((state([os.path.join(home, "shop"), os.path.join(home, "general")]),
+                                        getattr(module, "left", lambda home: None)(home))).replace(home, "<home>"),))
                 else:
                     got.append(run(program, argv, e, stdin, tty) + ("",))
             mask = getattr(module, "MASK", None)
@@ -289,7 +308,7 @@ def main():
             bad[command] = bad.get(command, 0) + 1
             if shown < SHOW:
                 shown += 1
-                print(f"--- kb {' '.join(repr(x) if ' ' in x or not x else x for x in argv)}")
+                print(f"--- kb {words(argv)}")
                 for what, x, y in (("exit", a[0], b[0]), ("stdout", a[1], b[1]), ("stderr", a[2], b[2]), ("shelves", a[3], b[3])):
                     if x != y:
                         print(f"  {what}: python {str(x)[:700]!r}\n  {what}: rust   {str(y)[:700]!r}")

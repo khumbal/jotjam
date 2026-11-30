@@ -2019,7 +2019,8 @@ class KbTest(unittest.TestCase):
         code, out = self.run_kb("index", "--quick")
         self.assertEqual(code, 0, self.err)
         quick = (out, self.err)
-        said = ask("s3", "makerRefId", KB_HOOK_SYNC="0")[1]
+        with unittest.mock.patch.object(kb.subprocess, "Popen"):     # no kb left behind to outlive the test
+            said = ask("s3", "makerRefId", KB_HOOK_SYNC="0")[1]
         hook_err = self.err
         self.assertIn("cases/maker.md", said, f"index --quick: {quick!r}; hook: {hook_err!r}; "
                                               f"find: {self.run_kb('find', 'makerRefId')!r}")

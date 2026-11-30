@@ -255,6 +255,28 @@ An agent reads the library with `kb context` (or the `kb_context` tool), made fo
   `find`, `show`, `related`, `recent`, `terms` and `links` take `--json` too. A note name that matches nothing
   says which notes were likely meant.
 
+#### As a Claude Code plugin
+
+This repo is itself a Claude Code plugin (`.claude-plugin/plugin.json`), so one install gives an agent the whole
+of what follows, with nothing to copy into settings:
+
+```
+/plugin marketplace add khumbal/knowledge
+/plugin install kb@knowledge
+```
+
+| part | what the agent gets |
+|---|---|
+| MCP server `kb` | the `kb_*` tools below (`mcp__plugin_kb_kb__kb_context`, …) |
+| `UserPromptSubmit` hook | `kb recall --hook`: a note comes to mind when a prompt names its subject |
+| skill `kb` (`skills/kb/SKILL.md`) | when to read the library, how to take a weak or missing answer, how to write back |
+| subagent `librarian` (`agents/librarian.md`) | reads many notes and returns a short cited answer, so they stay out of the main context; read only |
+| `bin/kb` | on the Bash tool's `PATH` as `kb` |
+
+The shelves are still the ones in `~/.config/kb/shelves` (or `$KB_SHELVES`) of the machine the agent runs on.
+`claude plugin validate .` checks the manifest. Another harness (anything that reads `AGENTS.md` and speaks MCP)
+uses `AGENTS.md` and the `kb mcp` line below instead.
+
 #### MCP
 
 `kb mcp` serves the library over stdio as Model Context Protocol tools: `kb_context`, `kb_find`, `kb_show`,

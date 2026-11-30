@@ -1953,6 +1953,24 @@ class KbTest(unittest.TestCase):
         self.assertEqual(self.run_kb("eval")[0], 64)
         self.assertEqual(self.run_kb("eval", str(self.base / "missing.txt"))[0], 1)
 
+    def test_the_repo_is_a_claude_code_plugin_whose_parts_name_what_kb_has(self):
+        root = BIN.parent.parent
+        plugin = json.loads((root / ".claude-plugin/plugin.json").read_text("utf-8"))
+        market = json.loads((root / ".claude-plugin/marketplace.json").read_text("utf-8"))
+        self.assertEqual(market["plugins"][0]["name"], plugin["name"])
+        server = plugin["mcpServers"]["kb"]
+        self.assertEqual((server["command"], server["args"]), ("${CLAUDE_PLUGIN_ROOT}/bin/kb", ["mcp"]))
+        hooks = json.loads((root / "hooks/hooks.json").read_text("utf-8"))["hooks"]
+        (hook,) = hooks["UserPromptSubmit"][0]["hooks"]
+        self.assertTrue(hook["command"].endswith("/bin/kb recall --hook"))
+        self.assertLessEqual(hook["timeout"], 30)
+        # the skill and the subagent only name commands kb has
+        for rel in ("skills/kb/SKILL.md", "agents/librarian.md"):
+            text = (root / rel).read_text("utf-8")
+            self.assertTrue(text.startswith("---\nname: "), rel)
+            for command in re.findall(r"`kb ([a-z]+)", text):
+                self.assertIn(command, kb.COMMANDS, f"{rel}: kb {command}")
+
     def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,
                                      env={"CLAUDECODE": "1"})[0], 1)

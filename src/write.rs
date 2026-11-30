@@ -69,12 +69,9 @@ static BARE_LINK: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"(?m)^((?:[A-Za-z_][{W}-]*:|[{S}]*-)[ \t]*)(\[\[[^\n]*\]\])[ \t]*$")));
 static NOT_SLUG: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"[^{W}\x{{0e00}}-\x{{0e7f}}.-]+")));
 
-/// The glossary a new shelf starts with: the Python kb's own text (`GLOSSARY` of kb/write.py), never two that drift.
+/// The glossary a new shelf starts with.
 fn glossary(name: &str, today: &str) -> String {
-    let source = include_str!("../kb/write.py");
-    let start = source.find("GLOSSARY = \"\"\"").map(|k| k + 14).unwrap_or(0);
-    let end = source[start..].find("\"\"\"").map(|k| start + k).unwrap_or(start);
-    source[start..end].replace("{name}", name).replace("{today}", today)
+    include_str!("shelf_glossary.md").replace("{name}", name).replace("{today}", today)
 }
 
 // --- what Python's pathlib, files and processes do

@@ -1,7 +1,7 @@
 """kb new: a note with the frontmatter skeleton, made by the owner in a terminal (no terminal: inbox.py)."""
 import os
 
-from parity_cases import _writing
+from cases import _writing
 
 ISOLATED = True
 TTY = True

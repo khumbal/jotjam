@@ -1,4 +1,4 @@
-"""kb index (the tables it writes are compared by tests/parity.py; here, what it says)."""
+"""kb index (the tables it writes are checked by tests/check_index.py; here, what it says)."""
 
 MASK = r"\d+\.\ds"     # how long it took
 

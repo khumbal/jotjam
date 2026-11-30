@@ -64,9 +64,8 @@ def cases(sample):
     yield from (["dict", "--gaps", "x"], ["dict", "--gaps", "--days"], ["dict", "--gaps", "--days", "x"], ["dict", "--gaps", "--days", "-1"],
                 ["dict", "--gaps", "--days", "7", "x"], ["dict", "--gaps", "--json"], ["dict", "--gaps", "--"],
                 ["dict", "--gaps", "--gaps"], ["dict", "--gaps", "--eval"], ["dict", "--gaps", "--days", ""])
-    # the common lexicon: none, the one built in (named by where the Python kb has it: the Rust kb must be the one
-    # built in this repository), one named the long way, one in the home folder
-    for env, more in (({"KB_LEXICON": "off"}, OWN), ({"KB_LEXICON": ""}, OWN), ({"KB_LEXICON": f"{ROOT}//library/./lexicon.md"}, OWN),
+    # the common lexicon: none, the one built in, one named the long way, one in the home folder
+    for env, more in (({"KB_LEXICON": "off"}, OWN), ({"KB_LEXICON": ""}, OWN), ({"KB_LEXICON": f"{ROOT}//tests/./lexicon.md"}, OWN),
                       ({"KB_LEXICON": "~/cache//lexicon.md"}, {"cache": {"lexicon.md": "- cutoff = cut-off = closing time : when it closes\n"}}),
                       ({"KB_LEXICON": "/nonexistent/lexicon.md"}, OWN)):
         yield from ((argv, "", {"env": env, **more}) for argv in (["dict"], ["dict", "cutoff"], ["dict", "web"], ["dict", "--eval"]))

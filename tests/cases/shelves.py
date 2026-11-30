@@ -1,10 +1,9 @@
 """kb shelves."""
 import atexit
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
-
-ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 def registry(text):
@@ -22,6 +21,12 @@ def cases(sample):
     alone = {"KB_CACHE": "off"}
     yield ["shelves"], "", {"env": {**alone, "KB_SHELVES": "/nonexistent/kb//shelves/"}}
     yield ["shelves"], "", {"env": {**alone, "KB_SHELVES": registry("# none yet\nBad Name = /tmp\ngone = /nonexistent\nno path\n")}}
-    # a shelf inside a repository that may have a remote (this one), its path written the long way; a name said twice
+    # a shelf inside a repository that has a remote, its path written the long way; a name said twice
+    repo = Path(registry("")).parent
+    Path(repo, "library").mkdir()
+    for name in ("catalog", "librarian"):
+        Path(repo, "library", name + ".md").write_text(f"# {name}\n", "utf-8")
+    for args in (["init", "-q"], ["remote", "add", "origin", "https://example.com/acme/library.git"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
     yield ["shelves"], "", {"env": {**alone, "KB_SHELVES": registry(
-        f"# the program's own folder\n  lib =  {ROOT}//library/./ \nlib2={ROOT}/library/\nlib = {ROOT}/library\n")}}
+        f"# a folder of a repository\n  lib =  {repo}//library/./ \nlib2={repo}/library/\nlib = {repo}/library\n")}}

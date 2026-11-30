@@ -1,6 +1,6 @@
 """kb inbox: the proposals that wait. And the owner's commands (accept, reject, new, init) with no terminal: none
 of them writes (their cases in a terminal are in their own files)."""
-from parity_cases import _writing
+from cases import _writing
 
 ISOLATED = True
 ENV = _writing.ENV

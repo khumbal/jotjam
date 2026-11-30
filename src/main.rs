@@ -24,15 +24,10 @@ mod thai;
 mod write;
 
 use common::{fail, Usage};
-use std::os::unix::process::CommandExt;
 use std::time::Instant;
 
-/// The usage text is the Python kb's own (the docstring of kb/cli.py): one text, never two that drift.
 fn usage() -> &'static str {
-    let source = include_str!("../kb/cli.py");
-    let start = source.find("\"\"\"").map(|k| k + 3).unwrap_or(0);
-    let end = source[start..].find("\"\"\"").map(|k| start + k).unwrap_or(source.len());
-    source[start..end].trim()
+    include_str!("usage.txt").trim()
 }
 
 fn cmd_index(args: &[String]) -> i32 {
@@ -58,26 +53,8 @@ fn cmd_index(args: &[String]) -> i32 {
     0
 }
 
-/// The commands ported so far, by name.
-const PORTED: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "new", "init", "propose", "inbox", "accept", "reject"];
-/// Every command kb has: one not ported yet runs in the Python kb.
-const COMMANDS: &[&str] = &["shelves", "init", "find", "context", "show", "links", "related", "recent", "dict", "terms", "recall",
-    "eval", "map", "atlas", "tree", "lint", "index", "mcp", "add", "new", "propose", "inbox", "accept", "reject"];
-
-/// A command not ported yet runs in the Python kb: `$KB_PYTHON` (a `bin/kb`), else the one beside this program's
-/// build (`<repo>/bin/kb` from `<repo>/target/release/kb`).
-fn python_kb(args: &[String]) -> i32 {
-    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.parent()?.join("bin").join("kb")));
-    let script = std::env::var_os("KB_PYTHON").map(std::path::PathBuf::from).or(beside);
-    match script.filter(|p| p.is_file()) {
-        Some(p) => {
-            let failed = std::process::Command::new("python3").arg(p).args(args).exec();
-            fail(&format!("python3: {failed}"), 1)
-        }
-        None => fail(&format!("kb {} is not in the Rust kb yet, and the Python kb was not found (set KB_PYTHON to its bin/kb)", args[0]), 69),
-    }
-}
-
+/// Every command, by name.
+const COMMANDS: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "new", "init", "propose", "inbox", "accept", "reject"];
 fn main() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);   // `kb find … | head`: the reader has what it wanted
@@ -114,10 +91,9 @@ fn main() {
         "accept" => Ok(write::cmd_accept(rest)),
         "reject" => Ok(write::cmd_reject(rest)),
         "--ported" => {
-            println!("{}", PORTED.join("\n"));
+            println!("{}", COMMANDS.join("\n"));
             Ok(0)
         }
-        other if COMMANDS.contains(&other) => Ok(python_kb(&args)),
         _ => {
             println!("{}", usage());
             Ok(64)

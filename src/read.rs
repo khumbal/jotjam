@@ -297,8 +297,7 @@ pub fn cmd_show(args: &[String]) -> Cmd {
 
 // --- the dictionary
 
-/// The common lexicon's file as the Python kb names it: the one KB_LEXICON names, else library/lexicon.md of the
-/// repository this program was built in (its text is built into this program: there may be no such file).
+/// Where the common lexicon is read from: the file KB_LEXICON names, else the one built into this program.
 fn lexicon_path() -> String {
     let at = std::env::var("KB_LEXICON").unwrap_or_default();
     if at == "off" {
@@ -307,14 +306,7 @@ fn lexicon_path() -> String {
     if !at.is_empty() {
         return path_str(&expand_user(&at).to_string_lossy());
     }
-    let beside = std::env::current_exe().ok().and_then(|exe| {
-        let exe = exe.canonicalize().unwrap_or(exe);
-        Some(exe.parent()?.parent()?.parent()?.join("library").join("lexicon.md"))
-    });
-    match beside.filter(|p| p.is_file()) {
-        Some(p) => p.to_string_lossy().into_owned(),
-        None => "(built into kb)".into(),
-    }
+    "(built into kb)".into()
 }
 
 /// What a group of the dictionary is said to mean, if a glossary line defines it.

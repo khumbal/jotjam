@@ -1,5 +1,5 @@
 """kb reject: the owner's no to one proposal, in a terminal, with the nonce typed back (no terminal: inbox.py)."""
-from parity_cases import _writing
+from cases import _writing
 
 ISOLATED = True
 TTY = True

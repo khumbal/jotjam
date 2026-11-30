@@ -17,13 +17,13 @@ pub const INDEX_VERSION: &str = "4";
 pub const ANALYZER: &str = "kb";
 pub const ANALYZER_VERSION: &str = "2";
 
-/// The analyzer a new index gets, and its version: Thai by three-letter pieces (`kb`), or cut into words
-/// (`kb+nlpo3`) when KB_THAI=words asks for it.
+/// The analyzer a new index gets, and its version: Thai cut into words (`kb+nlpo3`), or by three-letter pieces
+/// alone (`kb`) when KB_THAI=off asks for that.
 fn wanted() -> (&'static str, &'static str) {
-    if std::env::var("KB_THAI").as_deref() == Ok("words") {
-        (crate::thai::NAME, crate::thai::VERSION)
-    } else {
+    if std::env::var("KB_THAI").as_deref() == Ok("off") {
         (ANALYZER, ANALYZER_VERSION)
+    } else {
+        (crate::thai::NAME, crate::thai::VERSION)
     }
 }
 

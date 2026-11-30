@@ -1,10 +1,16 @@
-r"""Do the Rust kb and the Python kb answer the same? Runs the same commands with each on a sample library and
-compares what they print (stdout, stderr) and how they exit.
+r"""Does kb still answer as it did? Runs every command's cases on a sample library and compares what kb prints
+(stdout, stderr), how it exits and what it leaves on the shelves with what was recorded in `tests/golden/`.
 
-    python3 tests/parity_cmd.py [command …] [--rust path/to/kb] [--show N] [-k text]
+    python3 tests/check.py [command …] [--kb path/to/kb] [--show N] [-k text]
+    python3 tests/check.py --record [command …]     write the record again, once a changed answer is the right one:
+                                                    the diff of tests/golden/ is then what the change did
+    … --golden DIR --full                           keep the record somewhere else, every text whole (to compare
+                                                    two builds by hand)
 
-With no command, every command the Rust kb says it has ported (`kb --ported`). A command's cases are in
-`tests/parity_cases/<command>.py`:
+The record began as what the Python kb, the reference then, answered to the same cases. Every case runs as on one
+fixed day (KB_TODAY) with the lexicon as it was when recorded (tests/lexicon.md), so neither the calendar nor a new
+line of `library/lexicon.md` changes an answer. With no command, every command with cases. A command's cases are in
+`tests/cases/<command>.py`:
 
     def cases(sample):          # sample.refs, sample.names, sample.finds, sample.scopes, sample.notes
         yield ["show", "orders api"]                    # the words after `kb`
@@ -36,8 +42,6 @@ With no command, every command the Rust kb says it has ported (`kb --ported`). A
     def respond(shown): # TTY: called with what the terminal has shown since its last answer; what it returns
         ...             # (bytes) is typed, so a case can read the nonce it is asked for and type it back
 
-A case the Python kb itself answers in two ways (its answer depends on the order of a set) is counted apart: there
-is nothing to be the same as.
 """
 import concurrent.futures
 import inspect
@@ -64,21 +68,19 @@ def take(name, default=None):
     return default
 
 
-RUST = take("--rust", str(ROOT / "target" / "release" / "kb"))
+RUST = take("--kb", os.environ.get("KB_BIN") or str(ROOT / "target" / "release" / "kb"))
 SHOW = int(take("--show", "3"))
 ONLY = take("-k")
-# --record: what the Rust kb answers to every case is written to tests/golden/ (once the Python kb has agreed with
-# it); --check: the Rust kb alone is compared with what was recorded, so no Python kb is needed. Both run as on DAY.
+# --record: what kb answers to every case is written to tests/golden/; otherwise it is compared with what is there.
 # --golden DIR keeps the record somewhere else, and --full keeps every text whole (to compare two kbs by hand).
-GOLDEN = next((flag[2:] for flag in ("--record", "--check") if flag in ARGV), None)
+GOLDEN = "record" if "--record" in ARGV else "check"
 FOLDER = Path(take("--golden", str(ROOT / "tests" / "golden")))
 FULL = "--full" in ARGV
 ARGV[:] = [a for a in ARGV if a not in ("--record", "--check", "--full")]
 DAY = "2026-11-30"
-if GOLDEN:
-    if os.environ.get("PYTHONHASHSEED") != "0":     # the cases come in one order and one choice, whatever a set's order
-        os.execve(sys.executable, [sys.executable, *sys.argv], {**os.environ, "PYTHONHASHSEED": "0"})
-    os.environ["KB_TODAY"] = DAY                    # a case that writes dates of its own reads the day here
+if os.environ.get("PYTHONHASHSEED") != "0":         # the cases come in one order and one choice, whatever a set's order
+    os.execve(sys.executable, [sys.executable, *sys.argv], {**os.environ, "PYTHONHASHSEED": "0"})
+os.environ["KB_TODAY"] = DAY                        # a case that writes dates of its own reads the day here
 
 # a small library of an invented shop, with what the commands read: routes, glossaries by scope, cases, links,
 # replacements, Thai and English, a second shelf
@@ -191,10 +193,10 @@ class Sample:
 def load(command):
     """The module of a command's cases, or None when it has none yet."""
     import importlib.util
-    path = ROOT / "tests" / "parity_cases" / f"{command.replace('-', '_')}.py"
+    path = ROOT / "tests" / "cases" / f"{command.replace('-', '_')}.py"
     if not path.is_file():
         return None
-    spec = importlib.util.spec_from_file_location(f"parity_cases_{command}", path)
+    spec = importlib.util.spec_from_file_location(f"cases_{command}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -202,14 +204,13 @@ def load(command):
 
 def write_shelf(root, notes, message="sample"):
     """Write notes on a shelf (made a repository when it is none yet) and commit them."""
-    import parity
     for rel, text in notes.items():
         path = Path(root) / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
-    parity.git(root, "init", "-q")
-    parity.git(root, "add", "-A")
-    parity.git(root, "commit", "-qm", message)
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", message]):
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=parity", "-c", "user.email=parity@kb", *args],
+                       check=True, capture_output=True)
 
 
 def steps(argv):
@@ -275,30 +276,30 @@ PLACE = re.compile(r"[^\s\"'=:]*kb-parity-(\w+?)-[A-Za-z0-9_]{8}")     # a folde
 
 
 def golden(results, commands, missing, fix, tmp):
-    """Record what the Rust kb answered, or compare it with what was recorded: a file a command, a line a case
+    """Record what kb answered, or compare it with what was recorded: a file a command, a line a case
     (its commands and stdin, then exit code, stdout, stderr and what it left; a long text as its length and hash)."""
     import hashlib
     import json
     folder, failed = FOLDER, 0
 
     def plain(x):
-        x = PLACE.sub(lambda m: f"<{m.group(1)}>", x.replace(tmp, "<tmp>")) if isinstance(x, str) else x
+        x = PLACE.sub(lambda m: f"<{m.group(1)}>", x.replace(tmp, "<tmp>").replace(str(ROOT), "<repo>")) if isinstance(x, str) else x
         return list(x) if isinstance(x, tuple) else x
 
-    def short(x):
-        if isinstance(x, str) and len(x.encode()) > 1500 and not FULL:
-            return f"<{len(x.encode())} bytes, sha256 {hashlib.sha256(x.encode()).hexdigest()}>"
-        return x
+    def short(x, whole=FULL):
+        raw = x.encode("utf-8", "surrogatepass") if isinstance(x, str) else b""
+        return f"<{len(raw)} bytes, sha256 {hashlib.sha256(raw).hexdigest()}>" if len(raw) > 1500 and not whole else x
     for command in commands:
         if command in missing:
-            print(f"no cases yet for {command} (tests/parity_cases/{command}.py)")
+            print(f"no cases yet for {command} (tests/cases/{command}.py)")
             failed += 1
             continue
         now, full = {}, {}
-        for c, argv, got in results:
-            if c == command:
-                key = json.dumps([plain(json.loads(json.dumps(argv)))][0], ensure_ascii=False)
-                key = PLACE.sub(lambda m: f"<{m.group(1)}>", key.replace(tmp, "<tmp>"))
+        for c, (argv, stdin, own), got in results:
+            if c == command:        # a case is named by its words, and by its stdin and what it brings when it has any
+                typed = [short(x, False) for x in stdin] if isinstance(stdin, list) else short(stdin, False)
+                said = [argv, typed, own] if own else [argv, typed] if stdin else argv
+                key = plain(json.dumps(said, ensure_ascii=False))
                 while key in now:       # the same command twice: each in its turn
                     key += " (again)"
                 full[key] = [plain(x) for x in fix(got)]
@@ -330,8 +331,7 @@ def golden(results, commands, missing, fix, tmp):
 
 
 def main():
-    ported = subprocess.run([RUST, "--ported"], capture_output=True, text=True).stdout.split()
-    commands = ARGV or ported
+    commands = ARGV or sorted(p.stem for p in (ROOT / "tests" / "cases").glob("[a-z]*.py"))
     with tempfile.TemporaryDirectory() as tmp:
         shop, general = os.path.join(tmp, "shop"), os.path.join(tmp, "general")
         write_shelf(shop, SHOP)
@@ -343,17 +343,14 @@ def main():
             shutil.copytree(os.path.join(tmp, shelf), os.path.join(start, shelf), symlinks=True)
         registry = os.path.join(tmp, "registry")
         Path(registry).write_text(f"shop = {shop}\ngeneral = {general}\n", "utf-8")
-        base = {**os.environ, "KB_SHELVES": registry, "KB_THAI": "off", "TZ": "UTC", "KB_PYTHON": str(ROOT / "bin" / "kb"),
-                "KB_LEXICON": str(ROOT / "library" / "lexicon.md"), "GIT_CONFIG_GLOBAL": "/dev/null"}
+        base = {**os.environ, "KB_SHELVES": registry, "KB_THAI": "off", "TZ": "UTC", "KB_TODAY": DAY,
+                "KB_LEXICON": str(ROOT / "tests" / "lexicon.md"), "GIT_CONFIG_GLOBAL": "/dev/null"}
         for var in ("CLAUDECODE", "BRIDGE_HOP", "KB_STALE_DAYS", "KB_CACHE", "KB_FRESH"):
             base.pop(var, None)
-        python = [sys.executable, str(ROOT / "bin" / "kb")]
-        programs = (([RUST], "rs", "0"),) if GOLDEN else ((python, "py", "1"), (python, "py2", "2"), ([RUST], "rs", "0"))
-        if GOLDEN:
-            base["KB_TODAY"] = DAY
+        programs = (([RUST], "rs", "0"),)
 
         def env(name, seed="0"):
-            return {**base, "KB_CACHE": os.path.join(tmp, name), "PYTHONHASHSEED": seed}
+            return {**base, "KB_CACHE": os.path.join(tmp, name)}
         for program, name, _ in programs:
             code, _, err = run(program, ["index"], env(name))
             if code:
@@ -368,7 +365,7 @@ def main():
                 continue
             if getattr(module, "NOTES", None):      # these cases start from the sample and their own notes
                 if not getattr(module, "ISOLATED", False):
-                    sys.exit(f"tests/parity_cases/{c}.py: NOTES takes ISOLATED = True")
+                    sys.exit(f"tests/cases/{c}.py: NOTES takes ISOLATED = True")
                 starts[c] = os.path.join(tmp, "start-" + c)
                 for shelf in ("shop", "general"):
                     shutil.copytree(os.path.join(start, shelf), os.path.join(starts[c], shelf), symlinks=True)
@@ -427,47 +424,15 @@ def main():
             if mask:
                 import re
                 got = [tuple(re.sub(mask, "<…>", x) if isinstance(x, str) else x for x in g) for g in got]
-            return command, argv, *got
+            return command, (argv, stdin, own), *got
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             results = list(pool.map(one, enumerate(todo)))
-        bad, unsure, shown = {}, {}, 0
         # the caches' own paths, the line a kb says when another holds the index (the cases run together), and
         # how long `kb index` says it took
         fix = lambda out: tuple(re.sub(r" · \d+\.\ds · ", " · <time> · ",
-                                       x.replace(os.path.join(tmp, "py2"), "<cache>").replace(os.path.join(tmp, "py"), "<cache>")
-                                       .replace(os.path.join(tmp, "rs"), "<cache>")
+                                       x.replace(os.path.join(tmp, "rs"), "<cache>")
                                        .replace("kb: another kb is updating the index: reading it as it is\n", ""))
                                 if isinstance(x, str) else x for x in out)
-        if GOLDEN:
-            sys.exit(golden(results, commands, missing, lambda out: fix(out), tmp))
-        for command, argv, a, a2, b in results:
-            a, a2, b = fix(a), fix(a2), fix(b)
-            if a != a2:
-                unsure[command] = unsure.get(command, 0) + 1
-                if a2 == b or a == b:
-                    continue
-            if a == b:
-                continue
-            bad[command] = bad.get(command, 0) + 1
-            if shown < SHOW:
-                shown += 1
-                print("--- kb " + " ; kb ".join(" ".join(repr(x) if " " in x or not x else x for x in step)
-                                                for step in steps(argv)))
-                for what, x, y in (("exit", a[0], b[0]), ("stdout", a[1], b[1]), ("stderr", a[2], b[2]), ("files", a[3], b[3])):
-                    if x != y:
-                        x, y = str(x), str(y)       # a long answer (a page): from a little before where the two part
-                        part = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
-                        k = max(0, part - 200) if part > 500 else 0
-                        print(f"  {what}: python {'…' * (k > 0)}{x[k:k + 700]!r}\n  {what}: rust   {'…' * (k > 0)}{y[k:k + 700]!r}")
-        for command in missing:
-            print(f"no cases yet for {command} (tests/parity_cases/{command}.py)")
-        for command in commands:
-            if command in missing:
-                continue
-            n = sum(1 for c, *_ in results if c == command)
-            print(f"{'DIFFER' if bad.get(command) else 'same  '} {command:8} {n - bad.get(command, 0)}/{n} cases"
-                  + (f" ({unsure[command]} the Python kb answers two ways)" if unsure.get(command) else ""))
-        sys.exit(1 if bad or missing else 0)
-
+        sys.exit(golden(results, commands, missing, fix, tmp))
 
 main()

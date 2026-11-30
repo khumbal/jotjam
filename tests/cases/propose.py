@@ -3,7 +3,7 @@ import os
 import time
 from pathlib import Path
 
-from parity_cases import _writing
+from cases import _writing
 
 ISOLATED = True
 ENV = _writing.ENV

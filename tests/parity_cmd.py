@@ -1,4 +1,4 @@
-"""Do the Rust kb and the Python kb answer the same? Runs the same commands with each on a sample library and
+r"""Do the Rust kb and the Python kb answer the same? Runs the same commands with each on a sample library and
 compares what they print (stdout, stderr) and how they exit.
 
     python3 tests/parity_cmd.py [command …] [--rust path/to/kb] [--show N] [-k text]

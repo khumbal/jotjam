@@ -374,8 +374,9 @@ python3 tests/parity.py --sample --edit    # do the two agree? (KB_SHELVES=… f
 |---|---|
 | `kb index` (all three forms): frontmatter, terms, Thai pieces, glossaries, mined pairs, ticket ids, git sync | first build 91 s → 34 s; in step after a change 70 ms → 26 ms |
 
-Still in the Python kb: every other command, and Thai cut into words by PyThaiNLP (the Rust kb refuses to write an
-index built with it, rather than write it wrong). A first build in Rust writes the tables' indexes at the end
+Thai is cut into words without Python too: `KB_THAI=words` makes a Rust-built index use nlpO3 (PyThaiNLP's own
+cutter, in Rust) with the word lists in `library/thai/`; on the test shelves it writes the same words, pairs and
+terms as PyThaiNLP does. It is its own analyzer (`kb+nlpo3`): the Rust kb does not write an index PyThaiNLP built. A first build in Rust writes the tables' indexes at the end
 and gives SQLite more memory (`KB_CACHE_MB`, 256; `KB_FTS_HASH_MB`, 64); what is left of its time is SQLite's
 full-text index, written on one thread.
 

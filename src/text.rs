@@ -326,8 +326,10 @@ fn latin_head(text: &str) -> String {
     ws.join(" ")
 }
 
-/// The Thai word at the end (`last`) or start of a text, with no word cutter: a run of ten letters or fewer whole.
-fn thai_end(text: &str, last: bool) -> String {
+/// The Thai word at the end (`last`) or start of a text: without a word cutter, a run of ten letters or fewer
+/// whole; with one, its last (first) word, joined by the word beside it when it is three letters or fewer and that
+/// one is no stop word (ระบบ|จะ|ตัด|รอบ → ตัดรอบ, ใน|คิว → คิว); "" when it cannot tell.
+fn thai_end(text: &str, cutter: Option<&crate::thai::ThaiWords>, last: bool) -> String {
     let run: String = if last {
         let t = rstrip_marks(text);
         let n = t.chars().rev().take_while(|c| is_thai(*c)).count();
@@ -339,12 +341,30 @@ fn thai_end(text: &str, last: bool) -> String {
         return run;
     }
     let run = norm(&run);
-    if run.chars().count() <= 10 { run } else { String::new() }
+    let Some(cutter) = cutter else {
+        return if run.chars().count() <= 10 { run } else { String::new() };
+    };
+    let mut ws = cutter.cut_run(&run);
+    if !last {
+        ws.reverse();
+    }
+    let Some(end) = ws.last() else { return String::new() };
+    if cutter.stopwords.contains(end.as_str()) {
+        return String::new();
+    }
+    let mut pick: Vec<&String> = vec![end];
+    if end.chars().count() <= 3 && ws.len() > 1 && !cutter.stopwords.contains(ws[ws.len() - 2].as_str()) {
+        pick.insert(0, &ws[ws.len() - 2]);
+    }
+    if !last {
+        pick.reverse();
+    }
+    pick.into_iter().map(String::as_str).collect()
 }
 
 /// A dictionary word from mined text, or "" when it is not one: 2–40 letters, at most five words, no path, URL,
 /// file name, number or code.
-fn term_of(text: &str) -> String {
+pub fn term_of(text: &str) -> String {
     let t = phrase(text);
     let n = t.chars().count();
     if !(2..=40).contains(&n) || py::split_ws(&t).len() > 5 || TERM_BAD.is_match(&t) {
@@ -363,7 +383,7 @@ fn has_ascii_letter(s: &str) -> bool {
 
 /// Pairs of words a note itself says mean the same, as (a, b, kind): `ตัดรอบ (cutoff)` (paren), `SLA (service level
 /// agreement)` (abbr), `X aka Y` (aka), `X stands for Y` (stands). Code is left out.
-pub fn mine_pairs(body: &str) -> Vec<(String, String, &'static str)> {
+pub fn mine_pairs(body: &str, cutter: Option<&crate::thai::ThaiWords>) -> Vec<(String, String, &'static str)> {
     if !body.contains(['(', '（']) && !DEF_WORDS.is_match(body) {
         return Vec::new();
     }
@@ -386,7 +406,7 @@ pub fn mine_pairs(body: &str) -> Vec<(String, String, &'static str)> {
                 } else if has_thai(inner) && !has_ascii_letter(inner) && !last_char_thai(left) {
                     found = Some((latin_tail(left, 4), inner.to_string(), "paren"));
                 } else if has_ascii_letter(inner) && !has_thai(inner) && last_char_thai(py::rstrip(left)) {
-                    found = Some((thai_end(left, true), inner.to_string(), "paren"));
+                    found = Some((thai_end(left, cutter, true), inner.to_string(), "paren"));
                 }
             }
             out.extend(found);
@@ -394,8 +414,8 @@ pub fn mine_pairs(body: &str) -> Vec<(String, String, &'static str)> {
         for m in DEF_WORDS.captures_iter(line) {
             let whole = m.get(0).unwrap();
             let (left, right, word) = (&line[..whole.start()], &line[whole.end()..], lower(m.get(1).unwrap().as_str()));
-            let a = if last_char_thai(py::rstrip(left)) { thai_end(left, true) } else { latin_tail(left, 4) };
-            let b = if py::lstrip(right).chars().next().is_some_and(is_thai) { thai_end(right, false) } else { latin_head(right) };
+            let a = if last_char_thai(py::rstrip(left)) { thai_end(left, cutter, true) } else { latin_tail(left, 4) };
+            let b = if py::lstrip(right).chars().next().is_some_and(is_thai) { thai_end(right, cutter, false) } else { latin_head(right) };
             let mut kind = if ["ย่อมาจาก", "stands for", "short for"].contains(&word.as_str()) { "stands" } else { "aka" };
             if (is_acronym(&a) && spells(&py::split_ws(&b), &a)) || (is_acronym(&b) && spells(&py::split_ws(&a), &b)) {
                 kind = "abbr";

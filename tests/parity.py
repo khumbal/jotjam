@@ -7,6 +7,9 @@ and compares every table, row for row (less the times each wrote).
                                                                 each kb keeping its own index in step by git
     python3 tests/parity.py --sample [--edit]                   on a shelf made here: every note the unit tests
                                                                 write, and the hard cases below
+    … --thai                                                    with Thai cut into words: PyThaiNLP in the Python kb
+                                                                (it must be installed), nlpO3 in the Rust kb; the
+                                                                two analyzers' names differ, nothing else may
 """
 import os
 import sqlite3
@@ -17,8 +20,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EDIT, SAMPLE = "--edit" in sys.argv[1:], "--sample" in sys.argv[1:]
-ARGS = [a for a in sys.argv[1:] if a not in ("--edit", "--sample")]
+EDIT, SAMPLE, THAI = "--edit" in sys.argv[1:], "--sample" in sys.argv[1:], "--thai" in sys.argv[1:]
+ARGS = [a for a in sys.argv[1:] if a not in ("--edit", "--sample", "--thai")]
 RUST = ARGS[0] if ARGS else str(ROOT / "target" / "release" / "kb")
 TABLES = {  # table → the columns compared (a time of writing is not one)
     "meta": "key, value", "shelf": "name, root, head, dirty, notes",
@@ -30,7 +33,8 @@ TABLES = {  # table → the columns compared (a time of writing is not one)
 
 
 def build(command, cache, shelves=None):
-    env = {**os.environ, "KB_CACHE": cache, "KB_THAI": "off", "KB_LEXICON": str(ROOT / "library" / "lexicon.md"),
+    env = {**os.environ, "KB_CACHE": cache, "KB_LEXICON": str(ROOT / "library" / "lexicon.md"),
+           "KB_THAI": "off" if not THAI else "words" if command[0] == RUST else "",
            **({"KB_SHELVES": shelves} if shelves else {})}
     start = time.time()
     run = subprocess.run(command, env=env, capture_output=True, text=True)
@@ -102,7 +106,11 @@ def compare(py, rs):
     a, b = (sqlite3.connect(os.path.join(d, "index.sqlite")) for d in (py, rs))
     bad = 0
     for table, columns in TABLES.items():
-        ra, rb = rows(a, table, columns), rows(b, table, columns)
+        if THAI and table == "meta":
+            columns += " from (select key, value from meta where key not like 'analyzer%')"
+            ra, rb = (db.execute(f"select {columns}").fetchall() for db in (a, b))
+        else:
+            ra, rb = rows(a, table, columns), rows(b, table, columns)
         if ra == rb:
             print(f"same   {table:8} {len(ra)} rows")
             continue
@@ -161,7 +169,9 @@ def rounds(root):
 
     def nothing():
         os.utime(first)
-    yield "only a file's time moved", nothing
+    # git does not see this one, and a quick sync sees it only while the file is "racy" (indexed within two
+    # seconds of its change), which depends on how fast each program ran: a full check sees it always
+    yield "only a file's time moved, then a full check", nothing
 
 
 def main():
@@ -193,8 +203,9 @@ def main():
         print(f"python {t_py:.1f}s · rust {t_rs:.1f}s")
         for what, change in steps:
             change()
-            t_py = build([sys.executable, str(ROOT / "bin" / "kb"), "index", "--quick"], py, shelves)
-            t_rs = build([RUST, "index", "--quick"], rs, shelves)
+            how = ["index"] if "full check" in what else ["index", "--quick"]
+            t_py = build([sys.executable, str(ROOT / "bin" / "kb"), *how], py, shelves)
+            t_rs = build([RUST, *how], rs, shelves)
             print(f"-- after {what}")
             bad += compare(py, rs)
             print(f"python {t_py:.2f}s · rust {t_rs:.2f}s")

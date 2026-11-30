@@ -48,6 +48,8 @@ jobs:
         run: cargo build --release --locked
       - name: The same index as the Python kb, built and then kept in step
         run: python tests/parity.py --sample --edit
+      - name: And with Thai cut into words (PyThaiNLP there, nlpO3 here)
+        run: pip install pythainlp && python tests/parity.py --sample --edit --thai
       - name: The same answers as the Python kb, for every command ported
         run: python tests/parity_cmd.py
       - name: The unit tests that speak to kb as a program, put to the Rust kb

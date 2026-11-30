@@ -16,6 +16,25 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const INDEX_VERSION: &str = "4";
 pub const ANALYZER: &str = "kb";
 pub const ANALYZER_VERSION: &str = "2";
+
+/// The analyzer a new index gets, and its version: Thai by three-letter pieces (`kb`), or cut into words
+/// (`kb+nlpo3`) when KB_THAI=words asks for it.
+fn wanted() -> (&'static str, &'static str) {
+    if std::env::var("KB_THAI").as_deref() == Ok("words") {
+        (crate::thai::NAME, crate::thai::VERSION)
+    } else {
+        (ANALYZER, ANALYZER_VERSION)
+    }
+}
+
+/// The version of an analyzer this kb has, None for one it has not (PyThaiNLP's).
+fn version_of(name: &str) -> Option<&'static str> {
+    match name {
+        ANALYZER => Some(ANALYZER_VERSION),
+        crate::thai::NAME => Some(crate::thai::VERSION),
+        _ => None,
+    }
+}
 const BIG_SHELF: i64 = 50_000;
 const BATCH: usize = 5_000;
 const BULK: usize = 20_000;         // a first build of this many notes writes the tables' indexes at its end
@@ -152,6 +171,8 @@ pub struct Library {
     pub(crate) total: std::cell::Cell<Option<i64>>,
     /// The notes that list a code in their header, by the code: read once, when a code's meaning is first asked.
     pub(crate) listed: std::cell::RefCell<Option<HashMap<String, Vec<i64>>>>,
+    /// The Thai word cutter, set up when there are notes to work out and the index cuts Thai into words.
+    cutter: Option<crate::thai::ThaiWords>,
 }
 
 impl Library {
@@ -191,6 +212,7 @@ impl Library {
             vocab: Default::default(),
             total: Default::default(),
             listed: Default::default(),
+            cutter: None,
         })
     }
 
@@ -265,9 +287,9 @@ impl Library {
             }
         }
         self.analyzer = self.analyzer_name()?;
-        if self.analyzer != ANALYZER {
+        if version_of(&self.analyzer).is_none() {
             return Err(format!(
-                "the index was built with {} (Thai cut into words by PyThaiNLP), which this kb does not have yet: \
+                "the index was built with {} (Thai cut into words by PyThaiNLP), which this kb does not have: \
                  keep it in step with the Python kb, or build it again with `kb index --rebuild`",
                 self.analyzer
             ));
@@ -293,6 +315,12 @@ impl Library {
             // and the search index gathers more terms in memory before it writes a segment (fewer merges)
             sql(self.db.execute("insert into fts(fts, rank) values ('hashsize', ?)", [env_int("KB_FTS_HASH_MB", 64) * 1024 * 1024]))?;
         }
+        if self.analyzer == crate::thai::NAME && plans.iter().any(|p| !p.todo.is_empty()) {
+            // the cutter's dictionary takes the library's own Thai words, those of the files about to be indexed
+            // too, on whichever shelf (a glossary on general cuts the Thai of a note on org-a)
+            let pending: Vec<PathBuf> = plans.iter().flat_map(|p| p.todo.iter().map(|rel| p.root.join(rel))).collect();
+            self.cutter = Some(crate::thai::ThaiWords::new(&self.library_words(&pending)));
+        }
         for plan in plans {
             self.apply(plan)?;
         }
@@ -307,24 +335,54 @@ impl Library {
     /// The index's analyzer: chosen when it is first built, kept after; an index of an older version of it is
     /// emptied and built again.
     fn analyzer_name(&self) -> Res<String> {
+        let (want, version) = wanted();
+        let start = |this: &Library| -> Res<String> {
+            this.set("analyzer_version", version)?;
+            this.set("analyzer", want)?;
+            Ok(want.into())
+        };
         match self.setting("analyzer")? {
-            None => {
-                self.set("analyzer_version", ANALYZER_VERSION)?;
-                self.set("analyzer", ANALYZER)?;
-                Ok(ANALYZER.into())
-            }
-            Some(name) if name == ANALYZER && self.setting("analyzer_version")?.as_deref() != Some(ANALYZER_VERSION) => {
+            None => start(self),
+            Some(name) if version_of(&name).is_some() && self.setting("analyzer_version")?.as_deref() != version_of(&name) => {
                 eprintln!("kb: {name} has changed since the index was built: building it again");
                 for table in TABLES {
                     sql(self.db.execute(&format!("delete from {table}"), []))?;
                 }
                 sql(self.db.execute("delete from meta where key = 'lexicon'", []))?;
-                self.set("analyzer_version", ANALYZER_VERSION)?;
-                self.set("analyzer", ANALYZER)?;
-                Ok(ANALYZER.into())
+                start(self)
             }
-            Some(name) => Ok(name),
+            Some(name) => {
+                if name != want {
+                    eprintln!("kb: the index was built with {name}; `kb index --rebuild` builds it with {want}");
+                }
+                Ok(name)
+            }
         }
+    }
+
+    /// Thai names, aliases and glossary words of the library (and of the files about to be indexed, which the
+    /// index does not hold yet), for the word cutter's dictionary.
+    fn library_words(&self, files: &[PathBuf]) -> Vec<String> {
+        let mut found: BTreeSet<String> = BTreeSet::new();
+        for q in ["select word from syn", "select name from name"] {
+            if let Ok(mut st) = self.db.prepare(q) {
+                if let Ok(rows) = st.query_map([], |r| r.get::<_, Option<String>>(0)) {
+                    found.extend(rows.flatten().flatten());
+                }
+            }
+        }
+        for full in files {
+            let Ok(raw) = std::fs::read(full) else { continue };
+            let (meta, body) = base::parse(&String::from_utf8_lossy(&raw));
+            found.insert(phrase(&meta.get("title").filter(|v| v.truthy()).map(|v| v.text()).unwrap_or_default()));
+            found.extend(meta.list("aliases").iter().map(|a| phrase(a)));
+            let glossary = meta.list("tags").iter().any(|t| t.to_lowercase() == "glossary")
+                || full.file_stem().is_some_and(|s| s == "glossary");
+            if glossary {
+                found.extend(glossary_entries(&body).0.iter().flat_map(|(g, _)| g.iter().map(|x| phrase(x))));
+            }
+        }
+        found.into_iter().filter(|w| base::has_thai(w)).collect()
     }
 
     /// The common lexicon (library/lexicon.md as built in, or the file KB_LEXICON names; `off` leaves it out) as
@@ -514,10 +572,11 @@ impl Library {
             let rows = sql(st.query_map([name], |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default()))))?;
             rows.flatten().collect()
         };
+        let cutter = self.cutter.as_ref();
         let mut done = 0;
         for part in rels.chunks(BATCH) {
             let worked: Vec<Outcome> =
-                part.par_iter().map(|rel| analyze(rel, &root.join(rel), known.get(rel).map(String::as_str))).collect();
+                part.par_iter().map(|rel| analyze(rel, &root.join(rel), known.get(rel).map(String::as_str), cutter)).collect();
             for (rel, outcome) in part.iter().zip(worked) {
                 self.store(name, rel, outcome)?;
             }
@@ -561,7 +620,10 @@ impl Library {
         }))?;
         let i = db.last_insert_rowid();
         let run = |q: &str, p: &[&dyn rusqlite::ToSql]| sql(db.prepare_cached(q).and_then(|mut st| st.execute(p))).map(|_| ());
-        run("insert into fts(rowid, names, tags, body, words) values (?, ?, ?, ?, '')", params![i, d.fts[0], d.fts[1], d.fts[2]])?;
+        run("insert into fts(rowid, names, tags, body, words) values (?, ?, ?, ?, ?)", params![i, d.fts[0], d.fts[1], d.fts[2], d.fts[3]])?;
+        for w in &d.thai {
+            run("insert or ignore into thai values (?)", params![w])?;
+        }
         for n in &d.names {
             run("insert into name values (?, ?)", params![n, i])?;
         }

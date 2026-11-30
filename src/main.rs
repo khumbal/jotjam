@@ -15,6 +15,7 @@ mod py;
 mod read;
 mod search;
 mod text;
+mod thai;
 
 use common::{fail, Usage};
 use std::os::unix::process::CommandExt;

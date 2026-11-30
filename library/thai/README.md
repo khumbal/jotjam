@@ -1,6 +1,6 @@
 # Thai word data
 
-What the Rust kb needs to cut Thai into words and to pair a Thai loanword with its English spelling. These files
+What jotjam needs to cut Thai into words and to pair a Thai loanword with its English spelling. These files
 are data from other projects, under their own licences, not under this repository's MIT licence.
 
 | file | what | from | licence |

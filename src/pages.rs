@@ -1,16 +1,9 @@
 //! Maps of the library: one note's ties, the health of each folder, the tree of a scope; text and HTML.
 //! As `kb/pages.py`.
 //!
-//! The pages' CSS and scripts are the Python kb's own texts (`HTML_CSS`, `MAP_JS`, `ATLAS_JS` of `kb/pages.py`),
-//! each in a file of `src/pages/`, byte for byte, so a page of this jotjam is the page of that one. Written by, and
-//! after a change there written again by:
-//!
-//! ```text
-//! python3 -c "import jotjam.pages as p, pathlib; [pathlib.Path('src/pages', f).write_bytes(t.encode()) for f, t in
-//!     (('html.css', p.HTML_CSS), ('map.js', p.MAP_JS), ('atlas.js', p.ATLAS_JS))]"
-//! ```
-//!
-//! (`tests/parity_cmd.py map atlas tree` compares whole pages, so it says when they drift.)
+//! The pages' CSS and scripts are in `src/pages/` (`html.css`, `map.js`, `atlas.js`), built into the program. They
+//! began as the Python kb's own texts, byte for byte; the recorded `map`, `atlas` and `tree` cases compare whole pages,
+//! so a change to them shows in the record.
 
 use crate::common::{
     age_days, attr, bad_in, clean, emit_json, fail, flag, free_text, is_reference, note_json, option, round3, scoped,

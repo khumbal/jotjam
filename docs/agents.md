@@ -70,11 +70,11 @@ of what follows, with nothing to copy into settings:
 
 | part | what the agent gets |
 |---|---|
-| MCP server `jotjam` | the `kb_*` tools below (`mcp__plugin_kb_kb__kb_context`, …) |
+| MCP server `jotjam` | the `jotjam_*` tools below (`mcp__plugin_jotjam_jotjam__jotjam_context`, …) |
 | `UserPromptSubmit` hook | `jotjam recall --hook`: a note comes to mind when a prompt names its subject |
 | skill `jotjam` (`skills/jotjam/SKILL.md`) | when to read the library, how to take a weak or missing answer, how to write back |
 | subagent `librarian` (`agents/librarian.md`) | reads many notes and returns a short cited answer, so they stay out of the main context; read only |
-| `bin/jotjam` | on the Bash tool's `PATH` as `jotjam` |
+| `bin/jotjam` | on the Bash tool's `PATH` as `jotjam`; with no `jotjam` installed it fetches the program from the releases once |
 
 The hook never holds a prompt up: it spends at most `JOTJAM_HOOK_SYNC` seconds (3) bringing the index in step with
 the shelves; past that it reads the index as it is and leaves `jotjam index --quick` running behind for the next

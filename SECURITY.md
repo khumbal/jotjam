@@ -10,8 +10,10 @@
   deletes. The commands that do more (`init`, `new`, `accept`, `reject`) are the owner's: refused under an agent
   or without a terminal.
 - **No way out of a shelf.** `jotjam` never follows a symlink out of a shelf, and writes only inside one.
-- **Nothing leaves the machine.** No network calls, no telemetry. `git push` runs only for the shelf a write
-  just committed, to the upstream that shelf already has.
+- **Nothing leaves the machine.** The program makes no network calls and sends no telemetry. `git push` runs only
+  for the shelf a write just committed, to the upstream that shelf already has. The one download is the Claude
+  Code plugin's: with no `jotjam` installed it fetches the program from this project's GitHub releases once
+  (`install.sh`, its SHA-256 checked); install `jotjam` yourself first and it fetches nothing.
 
 If you find a way across one of these lines, please report it privately: open a
 [security advisory](https://github.com/khumbal/jotjam/security/advisories/new) rather than a public issue.

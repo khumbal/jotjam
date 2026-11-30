@@ -4,3 +4,4 @@ __pycache__/
 # the global ignore drops AGENTS.md; this vault ships one
 !AGENTS.md
 _inbox/
+target/

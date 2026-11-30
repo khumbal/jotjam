@@ -2,8 +2,6 @@
 
 import contextlib
 import fcntl
-import importlib.machinery
-import importlib.util
 import io
 import json
 import os
@@ -16,18 +14,11 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-BIN = Path(__file__).resolve().parent.parent / "bin" / "kb"
+ROOT = Path(__file__).resolve().parent.parent
+BIN = ROOT / "bin" / "kb"
+sys.path.insert(0, str(ROOT))
 
-
-def load():
-    loader = importlib.machinery.SourceFileLoader("kb", str(BIN))
-    spec = importlib.util.spec_from_loader("kb", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    return mod
-
-
-kb = load()
+import kb  # noqa: E402  (the package beside this folder; a name patched in a test is patched in its own module)
 
 
 def note(root, rel, text):
@@ -52,12 +43,12 @@ class KbTest(unittest.TestCase):
             "KB_THAI": "off",  # Thai by pieces, as on a machine without PyThaiNLP; one test turns it on
             "KB_LEXICON": "off",  # the library's own words only; the common lexicon's tests turn it on
         }
-        kb.REGISTRY = self.base / "shelves"
+        kb.base.REGISTRY = self.base / "shelves"
         kb.shelves.cache_clear()
         self.work, self.general, self.personal = (
             self.base / n for n in ("work", "general", "personal")
         )
-        kb.REGISTRY.write_text(
+        kb.base.REGISTRY.write_text(
             f"# test shelves\nwork = {self.work}\ngeneral = {self.general}\n"
             f"personal = {self.personal}\nghost = {self.base / 'missing'}\n",
             "utf-8",
@@ -421,7 +412,7 @@ class KbTest(unittest.TestCase):
         json = __import__("json")
         run = subprocess.run([sys.executable, str(BIN), "mcp"], check=False, capture_output=True, text=True, timeout=60,
                              input="".join(m if isinstance(m, str) else json.dumps(m) + "\n" for m in messages),
-                             env={**os.environ, **self.env, "KB_SHELVES": str(kb.REGISTRY), **(env or {})})
+                             env={**os.environ, **self.env, "KB_SHELVES": str(kb.base.REGISTRY), **(env or {})})
         self.assertEqual(run.returncode, 0, run.stderr)
         return {m.get("id"): m for m in map(json.loads, run.stdout.splitlines())}
 
@@ -624,7 +615,7 @@ class KbTest(unittest.TestCase):
     def test_a_failed_commit_puts_every_byte_back_and_keeps_the_proposal(self):
         api = self.work / "systems/orders/services/orders-api.md"
         pid = self.proposal("work:systems/orders/services/orders-api.md")
-        with unittest.mock.patch.object(kb, "by_user", return_value=True):
+        with unittest.mock.patch.object(kb.write, "by_user", return_value=True):
             self.assertEqual(self.run_kb("accept", pid)[0], 1)  # not a git repo of its own: refused before writing
         api.write_bytes(api.read_bytes().replace(b"\n", b"\r\n"))
         self.git(self.work, "init", "-q")
@@ -635,7 +626,7 @@ class KbTest(unittest.TestCase):
         hook.chmod(0o755)
         before = api.read_bytes()
         new = self.proposal("work:systems/orders/flows/deep/order", pid="20261123-010000-2")
-        with unittest.mock.patch.object(kb, "by_user", return_value=True):
+        with unittest.mock.patch.object(kb.write, "by_user", return_value=True):
             self.assertEqual(self.run_kb("accept", pid)[0], 1)
             self.assertEqual(self.run_kb("accept", new)[0], 1)
         self.assertEqual(api.read_bytes(), before)
@@ -649,7 +640,7 @@ class KbTest(unittest.TestCase):
         (self.work / "evil.md").symlink_to(outside)
         self.assertNotIn("work:evil.md", self.run_kb("find", "outside")[1])
         pid = self.proposal("work:evil")
-        with unittest.mock.patch.object(kb, "by_user", return_value=True):
+        with unittest.mock.patch.object(kb.write, "by_user", return_value=True):
             self.assertEqual(self.run_kb("accept", pid)[0], 64)
         self.assertEqual(outside.read_text("utf-8"), "---\ntitle: outside\n---\n\nkeep\n")
         elsewhere = self.base / "elsewhere"
@@ -915,7 +906,7 @@ class KbTest(unittest.TestCase):
         self.git(self.work, "commit", "-q", "-m", "init")
         tree = self.base / "tree"
         self.git(self.work, "worktree", "add", "-q", str(tree))
-        kb.REGISTRY.write_text(kb.REGISTRY.read_text("utf-8") + f"tree = {tree}\n", "utf-8")
+        kb.base.REGISTRY.write_text(kb.base.REGISTRY.read_text("utf-8") + f"tree = {tree}\n", "utf-8")
         kb.shelves.cache_clear()
         code, out = self.run_kb("add", "tree:index", "--source", "r", env={"CLAUDECODE": "1"}, stdin="x\n")
         self.assertEqual((code, out.splitlines()[0]), (0, "committed tree:index.md"))
@@ -935,7 +926,7 @@ class KbTest(unittest.TestCase):
         dangling.parent.mkdir(parents=True)
         dangling.symlink_to(self.work / "nowhere.md")
         pid = self.proposal("work:systems/orders/flows/order")
-        with unittest.mock.patch.object(kb, "by_user", return_value=True):
+        with unittest.mock.patch.object(kb.write, "by_user", return_value=True):
             self.assertEqual(self.run_kb("accept", pid)[0], 1)
         self.assertTrue(dangling.is_symlink())
 
@@ -1131,7 +1122,7 @@ class KbTest(unittest.TestCase):
         pid = self.proposal("work:index")
         (self.work / "_inbox/20261123-010000-1.md").write_text(
             "---\nnote: work:index\nsource: hand\n---\n\nAKIAABCDEFGHIJKLMNOP\n", "utf-8")
-        with unittest.mock.patch.object(kb, "by_user", return_value=True):
+        with unittest.mock.patch.object(kb.write, "by_user", return_value=True):
             self.assertEqual(self.run_kb("accept", pid)[0], 1)
         self.assertNotIn("AKIA", (self.work / "index.md").read_text("utf-8"))
 
@@ -1141,7 +1132,7 @@ class KbTest(unittest.TestCase):
         (self.work / "_inbox/20261123-010000-1.md").write_text(
             "---\nnote: work:index\nsource: r\n---\n\nsee [[orders api]]\n", "utf-8")
         note(self.work, "systems/orders/index.md", "---\ntitle: orders\naliases: [orders api]\n---\n\nx\n")
-        with unittest.mock.patch.object(kb, "by_user", return_value=False):
+        with unittest.mock.patch.object(kb.write, "by_user", return_value=False):
             self.run_kb("accept", pid)
         self.assertIn("[[orders api]] means 2 notes", self.err)
 
@@ -1211,7 +1202,7 @@ class KbTest(unittest.TestCase):
     def test_the_index_reads_only_what_changed_and_never_trusts_itself_over_a_file(self):
         self.run_kb("find", "cutoff")
         self.assertTrue((self.base / "cache" / "index.sqlite").exists())
-        with unittest.mock.patch.object(kb, "parse", wraps=kb.parse) as parsed:
+        with unittest.mock.patch.object(kb.text, "parse", wraps=kb.parse) as parsed:
             self.assertEqual(self.refs(self.run_kb("find", "cutoff")[1])[0], "general:concepts/order-cutoff.md")
             self.assertEqual(parsed.call_count, 0)  # nothing changed: no note is read again
             note(self.general, "concepts/order-cutoff.md", "---\ntitle: order cutoff\n---\n\nnow 16:45 pricing\n")
@@ -1243,7 +1234,7 @@ class KbTest(unittest.TestCase):
             return real(library)
 
         with unittest.mock.patch.object(kb.Library, "connect", locked_then_free), \
-                unittest.mock.patch.object(kb, "INDEX_RETRY_S", 0):
+                unittest.mock.patch.object(kb.index, "INDEX_RETRY_S", 0):
             self.assertEqual(self.run_kb("find", "cutoff")[0], 0)
         self.assertEqual(len(tries), 3)
         self.assertNotIn("could not be read", self.err)  # waited, not rebuilt
@@ -1253,7 +1244,7 @@ class KbTest(unittest.TestCase):
             raise sqlite3.OperationalError("database is locked")
 
         with unittest.mock.patch.object(kb.Library, "connect", always_locked), \
-                unittest.mock.patch.object(kb, "INDEX_WAIT_S", 0):
+                unittest.mock.patch.object(kb.index, "INDEX_WAIT_S", 0):
             self.assertEqual(self.run_kb("find", "cutoff")[0], 75)
         self.assertIn("busy", self.err)
         self.assertTrue(index.exists())  # still there for the kb that holds it
@@ -1267,7 +1258,7 @@ class KbTest(unittest.TestCase):
             writer = sqlite3.connect(index, isolation_level=None)
             writer.execute("begin immediate")
             try:
-                with unittest.mock.patch.object(kb, "INDEX_WAIT_S", 0):
+                with unittest.mock.patch.object(kb.index, "INDEX_WAIT_S", 0):
                     code, out = self.run_kb("find", "cutoff")
             finally:
                 writer.rollback()
@@ -1597,14 +1588,14 @@ class KbTest(unittest.TestCase):
         for p in self.general.rglob("*.md"):
             os.utime(p, (old, old))
         self.run_kb("find", "cutoff")
-        with unittest.mock.patch.object(kb, "INDEX_VERSION", 999), \
-                unittest.mock.patch.object(kb, "parse", wraps=kb.parse) as parsed:
+        with unittest.mock.patch.object(kb.index, "INDEX_VERSION", 999), \
+                unittest.mock.patch.object(kb.text, "parse", wraps=kb.parse) as parsed:
             self.run_kb("find", "cutoff")
             self.assertGreater(parsed.call_count, 0)
             self.assertIn("from another kb", self.err)
         self.run_kb("find", "cutoff")  # back to this kb's index
         with unittest.mock.patch.object(kb.Analyzer, "version", 99), \
-                unittest.mock.patch.object(kb, "parse", wraps=kb.parse) as parsed:
+                unittest.mock.patch.object(kb.text, "parse", wraps=kb.parse) as parsed:
             self.assertEqual(self.refs(self.run_kb("find", "cutoff")[1])[0], "general:concepts/order-cutoff.md")
             self.assertGreater(parsed.call_count, 0)
             self.assertIn("has changed since the index was built", self.err)
@@ -1623,7 +1614,7 @@ class KbTest(unittest.TestCase):
     def test_a_second_retriever_is_fused_by_rank(self):
         def newest(lib, query, where, lexicon, limit):
             return [(1.0, n) for n in lib.all() if n.rel == "projects/side-tool.md"]
-        with unittest.mock.patch.object(kb, "RETRIEVERS", kb.RETRIEVERS + [("newest", newest)]):
+        with unittest.mock.patch.object(kb.index, "RETRIEVERS", kb.RETRIEVERS + [("newest", newest)]):
             _, out = self.run_kb("find", "orders_api")
         # each list's first counts the same; the tie goes by shelf:path
         self.assertEqual(self.refs(out)[:2], ["personal:projects/side-tool.md",
@@ -1633,7 +1624,7 @@ class KbTest(unittest.TestCase):
         self.git(self.work, "init", "-q")
         self.git(self.work, "add", "-A")
         self.git(self.work, "commit", "-q", "-m", "init")
-        with unittest.mock.patch.object(kb, "BIG_SHELF", 1):
+        with unittest.mock.patch.object(kb.index, "BIG_SHELF", 1):
             self.run_kb("find", "x", env={"KB_FRESH": "3600"})
             note(self.work, "late.md", "---\ntitle: late\n---\n\nzebracorn\n")
             self.assertEqual(self.run_kb("find", "zebracorn", env={"KB_FRESH": "3600"})[0], 2)  # not yet
@@ -1644,7 +1635,7 @@ class KbTest(unittest.TestCase):
 
     def test_a_shelf_taken_off_the_registry_leaves_the_index(self):
         self.assertEqual(self.run_kb("find", "--in", "personal", "cutoff")[0], 0)
-        kb.REGISTRY.write_text(f"work = {self.work}\ngeneral = {self.general}\n", "utf-8")
+        kb.base.REGISTRY.write_text(f"work = {self.work}\ngeneral = {self.general}\n", "utf-8")
         kb.shelves.cache_clear()
         self.assertNotIn("personal:", self.run_kb("find", "cutoff")[1])
 
@@ -1653,16 +1644,23 @@ class KbTest(unittest.TestCase):
             note(self.general, f"bulk/n{i}.md", f"---\ntitle: bulk {i}\n---\n\nbulkword{i} [[order cutoff]]\n")
         run = subprocess.run([sys.executable, str(BIN), "find", "bulkword7"], check=False, capture_output=True,
                              text=True,
-                             env={**os.environ, **self.env, "KB_SHELVES": str(kb.REGISTRY), "KB_PARALLEL": "5"})
+                             env={**os.environ, **self.env, "KB_SHELVES": str(kb.base.REGISTRY), "KB_PARALLEL": "5"})
         self.assertEqual(self.refs(run.stdout), ["general:bulk/n7.md"])
         self.assertNotIn("one process", run.stderr)        # several processes did it
         for f in (self.base / "cache").glob("index.sqlite*"):
             f.unlink()
-        # in this process kb is not an importable module, so its work cannot be sent to other processes: it says so
-        # and does it all here, to the same result
+        # in this process too, now that kb is a package its work can be sent to
         self.assertEqual(self.refs(self.run_kb("find", "bulkword7", env={"KB_PARALLEL": "5"})[1]),
                          ["general:bulk/n7.md"])
-        self.assertIn("indexing in one process", self.err)
+        self.assertNotIn("one process", self.err)
+        for f in (self.base / "cache").glob("index.sqlite*"):
+            f.unlink()
+        # where no worker process can start (a sandbox), it says so and does it all here, to the same result
+        import concurrent.futures
+        with unittest.mock.patch.object(concurrent.futures, "ProcessPoolExecutor", side_effect=OSError("no fork")):
+            self.assertEqual(self.refs(self.run_kb("find", "bulkword7", env={"KB_PARALLEL": "5"})[1]),
+                             ["general:bulk/n7.md"])
+        self.assertIn("indexing in one process (OSError)", self.err)
         _, out = self.run_kb("links", "order cutoff")
         self.assertEqual(sum(1 for l in out.splitlines() if l.startswith("<- general:bulk/")), 30)
 
@@ -2068,7 +2066,7 @@ class KbTest(unittest.TestCase):
             self.assertEqual(ask("s2", "makerRefId", KB_HOOK_SYNC="0"), (0, ""))
             # a kb is left running behind to bring the index in step, by git alone
             self.assertEqual(behind.call_args[0][0][-2:], ["index", "--quick"])
-        self.assertIsNone(kb.SYNC_BY)
+        self.assertIsNone(kb.index.SYNC_BY)
         code, out = self.run_kb("index", "--quick")
         self.assertEqual(code, 0, self.err)
         quick = (out, self.err)
@@ -2084,7 +2082,7 @@ class KbTest(unittest.TestCase):
     def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,
                                      env={"CLAUDECODE": "1"})[0], 1)
-        kb.REGISTRY.write_text(kb.REGISTRY.read_text("utf-8").rstrip("\n"), "utf-8")
+        kb.base.REGISTRY.write_text(kb.base.REGISTRY.read_text("utf-8").rstrip("\n"), "utf-8")
         code, _ = self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True)
         self.assertEqual(code, 0)
         self.assertEqual(list(kb.shelves())[-1], "team-x")

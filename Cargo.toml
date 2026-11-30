@@ -1,0 +1,22 @@
+[package]
+name = "kb"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "The knowledge library's program, in Rust: the same index as the Python kb, built and kept in step faster."
+
+[[bin]]
+name = "kb"
+path = "src/main.rs"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+regex = "1"
+fancy-regex = "0.13"
+sha1 = "0.10"
+rayon = "1"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"

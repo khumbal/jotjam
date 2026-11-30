@@ -7,8 +7,7 @@ import os
 import sys
 
 from .base import fail
-from .text import INDEX_VERSION
-from .index import close_library
+from .index import INDEX_VERSION, close_library
 from .write import MCP_VERSIONS
 
 

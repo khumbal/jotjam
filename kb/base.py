@@ -152,4 +152,6 @@ def note_path(root, path):
 def slug(title):
     s = re.sub(r"[^\w\u0e00-\u0e7f.-]+", "-", title.strip()).strip("-.")
     return s or "note"
+
+
 BARE_LINK = re.compile(r"^((?:[A-Za-z_][\w-]*:|\s*-)[ \t]*)(\[\[[^\n]*\]\])[ \t]*$", re.M)   # YAML reads it as a list

@@ -100,7 +100,11 @@ pub fn json_list<S: AsRef<str>>(items: &[S], ascii: bool) -> String {
     out
 }
 
-/// `repr(s)` of a str, near enough for a value that should have been one word and was written as a list.
+/// What `str.isprintable()` is false for past ASCII: a control or format character, a private or unassigned one,
+/// a separator.
+static UNPRINTABLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"[\p{C}\p{Z}]").unwrap());
+
+/// `repr(s)` of a str: quoted, and what does not print written as Python escapes it.
 pub fn repr(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') { '"' } else { '\'' };
     let mut out = String::new();
@@ -116,6 +120,11 @@ pub fn repr(s: &str) -> String {
                 out.push(c);
             }
             c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\x{:02x}", c as u32)),
+            c if !c.is_ascii() && UNPRINTABLE.is_match(c.encode_utf8(&mut [0; 4])) => match c as u32 {
+                n if n <= 0xff => out.push_str(&format!("\\x{n:02x}")),
+                n if n <= 0xffff => out.push_str(&format!("\\u{n:04x}")),
+                n => out.push_str(&format!("\\U{n:08x}")),
+            },
             c => out.push(c),
         }
     }

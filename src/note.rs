@@ -97,10 +97,11 @@ impl Note {
         }
     }
 
-    /// The file's text: no byte-order mark, Unix line ends; "" when it cannot be read.
+    /// The file's text: no byte-order mark, Unix line ends; "" when it cannot be read. Python reads it as text, so
+    /// a lone \r is a line end too (the index, which reads bytes, keeps it).
     pub fn raw(&self) -> &str {
         self.raw.get_or_init(|| match std::fs::read(&self.path) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').replace("\r\n", "\n"),
+            Ok(bytes) => String::from_utf8_lossy(&bytes).replace("\r\n", "\n").replace('\r', "\n").trim_start_matches('\u{feff}').to_string(),
             Err(_) => String::new(),
         })
     }

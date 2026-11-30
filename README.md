@@ -96,7 +96,7 @@ curl -fsSL https://raw.githubusercontent.com/khumbal/jotjam/main/install.sh | sh
 **With cargo**, or from source:
 
 ```bash
-cargo install --git https://github.com/khumbal/jotjam      # the binary is `jotjam`
+cargo install --locked --git https://github.com/khumbal/jotjam      # the binary is `jotjam`
 git clone https://github.com/khumbal/jotjam && cd jotjam && cargo build --release
 ```
 

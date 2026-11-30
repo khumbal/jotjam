@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/khumbal/jotjam/main/install.sh | sh
 **ด้วย cargo** หรือ build เอง:
 
 ```bash
-cargo install --git https://github.com/khumbal/jotjam
+cargo install --locked --git https://github.com/khumbal/jotjam
 git clone https://github.com/khumbal/jotjam && cd knowledge && cargo build --release
 ```
 

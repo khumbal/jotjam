@@ -20,7 +20,7 @@ esac
 case "$(uname -m)" in
     x86_64 | amd64) arch="x86_64" ;;
     arm64 | aarch64) arch="aarch64" ;;
-    *) echo "jotjam: no build for $(uname -m): build it with cargo install --git https://github.com/$repo" >&2; exit 1 ;;
+    *) echo "jotjam: no build for $(uname -m): build it with cargo install --locked --git https://github.com/$repo" >&2; exit 1 ;;
 esac
 file="jotjam-$arch-$os"
 if [ "$version" = latest ]; then

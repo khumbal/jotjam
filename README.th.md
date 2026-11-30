@@ -38,11 +38,11 @@ skill ที่บอกว่าเมื่อไหร่ควรอ่า�
 curl -fsSL https://raw.githubusercontent.com/khumbal/jotjam/main/install.sh | sh
 ```
 
-**ด้วย cargo** หรือ build เอง:
+**ด้วย cargo** (จาก [crates.io](https://crates.io/crates/jotjam)) หรือ build เอง:
 
 ```bash
-cargo install --locked --git https://github.com/khumbal/jotjam
-git clone https://github.com/khumbal/jotjam && cd knowledge && cargo build --release
+cargo install jotjam --locked
+git clone https://github.com/khumbal/jotjam && cd jotjam && cargo build --release
 ```
 
 Windows ยังไม่รองรับโดยตรง ใช้ผ่าน WSL

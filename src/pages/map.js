@@ -6,7 +6,7 @@ const end = ref => MAPS[ref] ? "</a>" : "</span>";
 const named = w => w.replace(/\[\[([^\]|]*)(?:\|[^\]]*)?\]\]/g, "“$1”");
 // the branches whose notes gather under the value they share, and how that line reads
 const SHARED = { "via": "via ", "also mentions": "both mention ", "also cites": "both cite " };
-// reason prefixes of MAP_BRANCHES (bin/kb): a branch's heading says SAID's already; a LISTS reason comes once per
+// reason prefixes of MAP_BRANCHES (bin/jotjam): a branch's heading says SAID's already; a LISTS reason comes once per
 // value, so it is said once, where its first value stands (`why` is strongest first), the values joined
 const SAID = ["linked from", "links to", "similar"], LISTS = Object.keys(SHARED).map(k => k + " ");
 const mr = v => v.replace(/^([A-Z0-9_.-]+)!(\d+)$/, (_, repo, n) => `${repo.toLowerCase()}!${n}`);  // as GitLab writes

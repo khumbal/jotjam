@@ -1,6 +1,6 @@
-"""kb atlas."""
+"""jotjam atlas."""
 
-OFF = {"KB_CACHE": "off"}       # no cache: the page itself is printed
+OFF = {"JOTJAM_CACHE": "off"}       # no cache: the page itself is printed
 PAGES = "pages/*"               # the page a case writes beside the index
 # beyond sample.scopes: a folder with one note, with none weak, with Thai in its name, deep; a scope written oddly
 SCOPES = ["shop:", "shop:/runbooks/", "shop:cases", "shop:teams", "shop:concepts", "shop:systems/orders/services",
@@ -18,9 +18,9 @@ def cases(sample):
     yield from ((["atlas", "--in", s, "--format", "html"], "", OFF) for s in scopes)
     yield ["atlas", "--format", "html"], "", {}, PAGES
     yield from ((["atlas", "--in", s, "--format", "html"], "", {}, PAGES) for s in scopes)
-    # what is stale turns with KB_STALE_DAYS
+    # what is stale turns with JOTJAM_STALE_DAYS
     for days in ("30", "1", "100", "100000", "0", "x", "", "-5"):
-        yield from ((["atlas", *where, *how], "", {"KB_STALE_DAYS": days, **OFF})
+        yield from ((["atlas", *where, *how], "", {"JOTJAM_STALE_DAYS": days, **OFF})
                     for where in ([], ["--in", "shop"], ["--in", "general"], ["--in", "shop:projects"])
                     for how in ([], ["--json"], ["--format", "html"]))
     yield from (["atlas", "x"], ["atlas", "--format", "mermaid"], ["atlas", "--format"], ["atlas", "--format", ""],

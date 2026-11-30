@@ -608,10 +608,10 @@ fn recorded(record: Option<&Path>) -> Result<(BTreeSet<String>, Option<&'static 
     Ok((seen, odd))
 }
 
-/// Seconds a prompt hook may spend bringing the index in step (KB_HOOK_SYNC, 3): a big shelf's `git status` on a
+/// Seconds a prompt hook may spend bringing the index in step (JOTJAM_HOOK_SYNC, 3): a big shelf's `git status` on a
 /// cold disk takes far longer than a prompt should wait.
 fn hook_sync_s() -> f64 {
-    let Ok(said) = std::env::var("KB_HOOK_SYNC") else { return 3.0 };
+    let Ok(said) = crate::base::env("JOTJAM_HOOK_SYNC") else { return 3.0 };
     // Python's `float` also reads 1_000: a `_` between two digits
     let b = py::strip(&said).as_bytes();
     let between = |k: usize| k > 0 && b[k - 1].is_ascii_digit() && b.get(k + 1).is_some_and(u8::is_ascii_digit);
@@ -625,8 +625,8 @@ fn hook_sync_s() -> f64 {
     }
 }
 
-/// The index for a prompt hook: in step when that takes under hook_sync_s(), else as it is — and a kb left
-/// running behind (`kb index --quick`) brings it in step for the next prompt.
+/// The index for a prompt hook: in step when that takes under hook_sync_s(), else as it is — and a jotjam left
+/// running behind (`jotjam index --quick`) brings it in step for the next prompt.
 pub fn library_for_hook() -> Result<Library, String> {
     let most = hook_sync_s();
     if most.is_infinite() && !crate::base::shelves().is_empty() {
@@ -636,7 +636,7 @@ pub fn library_for_hook() -> Result<Library, String> {
     sync_by(Duration::try_from_secs_f64(most).ok().and_then(|left| Instant::now().checked_add(left)));
     let opened = Library::open().and_then(|mut lib| match lib.sync(false) {
         Err(e) if e == SYNC_LATE => {
-            eprintln!("kb recall: the shelves were not checked in time: the index is read as it is");
+            eprintln!("jotjam recall: the shelves were not checked in time: the index is read as it is");
             if let Ok(exe) = std::env::current_exe() {
                 let mut behind = Command::new(exe);
                 behind.args(["index", "--quick"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -721,9 +721,9 @@ pub fn cmd_recall(args: &[String]) -> Cmd {
     };
     let tokens = budget.as_deref().map(budget_of);
     let (Ok(at), Some(prompt), false) = (at, prompt.filter(|p| hook_ == py::strip(p).is_empty()), tokens == Some(None)) else {
-        let usage = "usage: kb recall [--in SHELF[:PATH]] [--budget TOKENS] [--json] <text> | kb recall --hook";
+        let usage = "usage: jotjam recall [--in SHELF[:PATH]] [--budget TOKENS] [--json] <text> | jotjam recall --hook";
         if hook_ {      // a hook set up wrong still never fails the prompt; it says why where a person looks
-            eprintln!("kb recall: {usage}");
+            eprintln!("jotjam recall: {usage}");
             return Ok(0);
         }
         return Ok(fail(usage, 64));
@@ -731,7 +731,7 @@ pub fn cmd_recall(args: &[String]) -> Cmd {
     let budget = tokens.flatten().unwrap_or(RECALL_BUDGET);
     if hook_ {
         if let Err(why) = hook(&at, budget) {
-            eprintln!("kb recall: {why}");
+            eprintln!("jotjam recall: {why}");
         }
         return Ok(0);
     }
@@ -741,7 +741,7 @@ pub fn cmd_recall(args: &[String]) -> Cmd {
     };
     let (data, named) = recall(&lib, &prompt, &at, budget, &BTreeSet::new());
     let Some(data) = data else {
-        eprintln!("kb: nothing recalled{}", if named.is_empty() {
+        eprintln!("jotjam: nothing recalled{}", if named.is_empty() {
             " (the text names nothing the library knows)".to_string()
         } else {
             format!(" (named: {}; no other note holds them)", named_line(&named))

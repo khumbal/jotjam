@@ -1,8 +1,8 @@
-# kb for an agent
+# jotjam for an agent
 
 ## Reading, for an agent
 
-An agent reads the library with `kb context` (or the `kb_context` tool), made for a model's context:
+An agent reads the library with `jotjam context` (or the `jotjam_context` tool), made for a model's context:
 
 ```xml
 <library_context question="why are late orders priced wrong" notes="5" budget_tokens="4000">
@@ -17,7 +17,7 @@ An agent reads the library with `kb context` (or the `kb_context` tool), made fo
 <route>owner: [[org-a:teams/orders]] · fix in: orders-api: src/order/** · ask: a host error → [[org-a:teams/host]] (from org-a:systems/orders/index.md)</route>
 <section n="0" lines="8-8">Takes orders. Applies [[general:order cutoff]] before pricing.</section>
 <section n="4" heading="2026-11-20 · from claude run 12" lines="31-33">Retries a failed payment 3 times …</section>
-<omitted>§1 APIs · §2 Calls — kb show org-a:…/orders-api.md --section <n></omitted>
+<omitted>§1 APIs · §2 Calls — jotjam show org-a:…/orders-api.md --section <n></omitted>
 </note>
 </library_context>
 ```
@@ -29,7 +29,7 @@ An agent reads the library with `kb context` (or the `kb_context` tool), made fo
   token) is spent in this order: the sections that answer in the notes that answer (each with a short §0 saying
   what the note is), then a short §0 of the notes around them, then the answers those hold, then the rest of the
   answering notes. A note that showed nothing is its line of the map (`· not shown`); a note's sections left out
-  are listed under `<omitted>`, to read with `kb show <ref> --section <n>`. A small budget picks fewer notes
+  are listed under `<omitted>`, to read with `jotjam show <ref> --section <n>`. A small budget picks fewer notes
   (about one per 300 tokens, three to eight).
 - **What answers.** The notes that answer come before the notes around them; a note scoring under a thirtieth of
   the best is not taken for an answer; a moc (a map of links) or a glossary answers only when nothing else does,
@@ -50,7 +50,7 @@ An agent reads the library with `kb context` (or the `kb_context` tool), made fo
 - **Where it goes**: each note shown carries its route (`<route>`: owner, fix in, ask), its own or inherited, each
   inherited part saying the note it comes from; a note whose route is the same as one shown before says
   `<route same_as="n"/>`.
-- **Age**: `as_of`, its age in days, and `stale="yes"` past `KB_STALE_DAYS` (365): re-check the source first.
+- **Age**: `as_of`, its age in days, and `stale="yes"` past `JOTJAM_STALE_DAYS` (365): re-check the source first.
 - **Tags a note cannot forge**: a note's text that holds `</note>`, `<section …>` or another of the context's tags
   is escaped (`&lt;/note>`), and `[[DONE]]`-like markers are defused, so no note closes its own tag to pass itself
   off as guidance or as another note.
@@ -64,41 +64,41 @@ This repo is itself a Claude Code plugin (`.claude-plugin/plugin.json`), so one 
 of what follows, with nothing to copy into settings:
 
 ```
-/plugin marketplace add khumbal/knowledge
-/plugin install kb@knowledge
+/plugin marketplace add khumbal/jotjam
+/plugin install jotjam@jotjam
 ```
 
 | part | what the agent gets |
 |---|---|
-| MCP server `kb` | the `kb_*` tools below (`mcp__plugin_kb_kb__kb_context`, …) |
-| `UserPromptSubmit` hook | `kb recall --hook`: a note comes to mind when a prompt names its subject |
-| skill `kb` (`skills/kb/SKILL.md`) | when to read the library, how to take a weak or missing answer, how to write back |
+| MCP server `jotjam` | the `kb_*` tools below (`mcp__plugin_kb_kb__kb_context`, …) |
+| `UserPromptSubmit` hook | `jotjam recall --hook`: a note comes to mind when a prompt names its subject |
+| skill `jotjam` (`skills/jotjam/SKILL.md`) | when to read the library, how to take a weak or missing answer, how to write back |
 | subagent `librarian` (`agents/librarian.md`) | reads many notes and returns a short cited answer, so they stay out of the main context; read only |
-| `bin/kb` | on the Bash tool's `PATH` as `kb` |
+| `bin/jotjam` | on the Bash tool's `PATH` as `jotjam` |
 
-The hook never holds a prompt up: it spends at most `KB_HOOK_SYNC` seconds (3) bringing the index in step with
-the shelves; past that it reads the index as it is and leaves `kb index --quick` running behind for the next
+The hook never holds a prompt up: it spends at most `JOTJAM_HOOK_SYNC` seconds (3) bringing the index in step with
+the shelves; past that it reads the index as it is and leaves `jotjam index --quick` running behind for the next
 prompt.
 
-The shelves are still the ones in `~/.config/kb/shelves` (or `$KB_SHELVES`) of the machine the agent runs on.
+The shelves are still the ones in `~/.config/jotjam/shelves` (or `$JOTJAM_SHELVES`) of the machine the agent runs on.
 `claude plugin validate .` checks the manifest. Another harness (anything that reads `AGENTS.md` and speaks MCP)
-uses `AGENTS.md` and the `kb mcp` line below instead.
+uses `AGENTS.md` and the `jotjam mcp` line below instead.
 
 ### MCP
 
-`kb mcp` serves the library over stdio as Model Context Protocol tools: `kb_context`, `kb_find`, `kb_show`,
-`kb_related`, `kb_recent`, `kb_terms`, `kb_dict`, and `kb_add` (append only, secrets refused; `KB_MCP_WRITE=off`
+`jotjam mcp` serves the library over stdio as Model Context Protocol tools: `jotjam_context`, `jotjam_find`, `jotjam_show`,
+`jotjam_related`, `jotjam_recent`, `jotjam_terms`, `jotjam_dict`, and `jotjam_add` (append only, secrets refused; `JOTJAM_MCP_WRITE=off`
 leaves it out). It tells the agent at connection how to use them, and each call reads the shelves as they are then. It is tested
 with the official MCP Python SDK's stdio client as well as by raw JSON-RPC.
 For Claude Code, in the project (or user) settings:
 
 ```json
-{"mcpServers": {"kb": {"command": "kb", "args": ["mcp"]}}}
+{"mcpServers": {"jotjam": {"command": "jotjam", "args": ["mcp"]}}}
 ```
 
 ### Recall
 
-`kb context` answers a question an agent thought to ask. `kb recall` brings a note to mind when the work merely
+`jotjam context` answers a question an agent thought to ask. `jotjam recall` brings a note to mind when the work merely
 mentions its subject, the way a name reminds a person of what they know about it:
 
 - It acts only on what a prompt *names*: an identifier (`customerDocId`, `ORDER_SUBMITTED`, `TX120R`,
@@ -119,7 +119,7 @@ mentions its subject, the way a name reminds a person of what they know about it
 As a Claude Code hook, in a project's `.claude/settings.local.json`:
 
 ```json
-{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "kb recall --hook", "timeout": 10}]}]}}
+{"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "jotjam recall --hook", "timeout": 10}]}]}}
 ```
 
 The hook reminds each session of a note once, keeping a record in the index's folder for 7 days. It never fails a
@@ -129,4 +129,4 @@ answered at the same moment may both remind of a note.
 Measured on 934 real prompts from three projects, on a shelf of 231 cases: 46 recalled something, and 44 of
 those were the note the prompt was about. With the shelf's systems, flows, symptoms and teams added (385 notes),
 63 recalled; every prompt recalled before still was, most now with the symptom or flow it belongs to as well.
-Prompts about a subject without naming one (`consent ทำงานยังไง`) stay with `kb context`.
+Prompts about a subject without naming one (`consent ทำงานยังไง`) stay with `jotjam context`.

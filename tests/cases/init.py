@@ -1,4 +1,4 @@
-"""kb init: a new empty shelf, a git repo, registered — by the owner in a terminal (no terminal: inbox.py)."""
+"""jotjam init: a new empty shelf, a git repo, registered — by the owner in a terminal (no terminal: inbox.py)."""
 import os
 from pathlib import Path
 

@@ -2,9 +2,9 @@
 unit tests once wrote, and the cases a tokenizer, a frontmatter reader or a miner of pairs gets wrong first), keeps
 it in step through rounds of changes (an edit, a commit, a delete and a move, a file whose time alone moved), and
 after each round compares every table and the search index with what was recorded in tests/golden/index.json.
-Twice: with Thai cut into words (as kb does unless told otherwise) and by pieces alone (KB_THAI=off).
+Twice: with Thai cut into words (as jotjam does unless told otherwise) and by pieces alone (JOTJAM_THAI=off).
 
-    python3 tests/check_index.py [path/to/kb]       exit 1 when a table differs
+    python3 tests/check_index.py [path/to/jotjam]       exit 1 when a table differs
     python3 tests/check_index.py --record           write the record again, once a change is the right one
     python3 tests/check_index.py --dump DIR         write every table's rows as text, a file a round: the diff of
                                                     two builds' dumps shows what a change did to the index
@@ -26,7 +26,7 @@ ARGS = sys.argv[1:]
 RECORD = "--record" in ARGS
 DUMP = ARGS[ARGS.index("--dump") + 1] if "--dump" in ARGS else None
 REST = [a for a in ARGS if a != "--record" and a != "--dump" and a != DUMP]
-KB = REST[0] if REST else os.environ.get("KB_BIN") or str(ROOT / "target" / "release" / "kb")
+KB = REST[0] if REST else os.environ.get("JOTJAM_BIN") or str(ROOT / "target" / "release" / "jotjam")
 GOLDEN = ROOT / "tests" / "golden" / "index.json"
 TABLES = {  # table → the columns compared: not a time of writing, a file's time or number, a path of this machine
     "meta": "key, value", "shelf": "name, dirty, notes",
@@ -38,7 +38,7 @@ TABLES = {  # table → the columns compared: not a time of writing, a file's ti
 
 
 def git(root, *args):
-    subprocess.run(["git", "-C", str(root), "-c", "user.name=check", "-c", "user.email=check@kb", *args],
+    subprocess.run(["git", "-C", str(root), "-c", "user.name=check", "-c", "user.email=check@jotjam", *args],
                    check=True, capture_output=True)
 
 
@@ -108,8 +108,8 @@ def main():
             os.makedirs(shelf)
             count = sample_shelf(shelf)
             Path(tmp, "registry").write_text(f"sample = {shelf}\n", "utf-8")
-            env = {**os.environ, "KB_SHELVES": os.path.join(tmp, "registry"), "KB_CACHE": cache, "KB_THAI": thai,
-                   "KB_LEXICON": str(ROOT / "tests" / "lexicon.md"), "TZ": "UTC", "KB_TODAY": "2026-11-30"}
+            env = {**os.environ, "JOTJAM_SHELVES": os.path.join(tmp, "registry"), "JOTJAM_CACHE": cache, "JOTJAM_THAI": thai,
+                   "JOTJAM_LEXICON": str(ROOT / "tests" / "lexicon.md"), "TZ": "UTC", "JOTJAM_TODAY": "2026-11-30"}
             print(f"== Thai {'cut into words' if thai == 'words' else 'by pieces alone'}: a shelf of {count} notes")
             for what, change in [("the first build", None), *rounds(shelf)]:
                 if change:
@@ -118,7 +118,7 @@ def main():
                 start = time.time()
                 run = subprocess.run([KB, *how], env=env, capture_output=True, text=True)
                 if run.returncode != 0:
-                    sys.exit(f"kb {' '.join(how)} failed: {run.stderr[-2000:]}")
+                    sys.exit(f"jotjam {' '.join(how)} failed: {run.stderr[-2000:]}")
                 took, got = time.time() - start, tables(cache)
                 name = f"Thai {thai} · {what}"
                 now[name] = {table: digest(rows) for table, rows in got.items()}

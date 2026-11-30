@@ -14,20 +14,20 @@ use std::process::{Command, Stdio};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub const INDEX_VERSION: &str = "4";
-pub const ANALYZER: &str = "kb";
+pub const ANALYZER: &str = "jotjam";
 pub const ANALYZER_VERSION: &str = "2";
 
-/// The analyzer a new index gets, and its version: Thai cut into words (`kb+nlpo3`), or by three-letter pieces
-/// alone (`kb`) when KB_THAI=off asks for that.
+/// The analyzer a new index gets, and its version: Thai cut into words (`jotjam+nlpo3`), or by three-letter pieces
+/// alone (`jotjam`) when JOTJAM_THAI=off asks for that.
 fn wanted() -> (&'static str, &'static str) {
-    if std::env::var("KB_THAI").as_deref() == Ok("off") {
+    if crate::base::env("JOTJAM_THAI").as_deref() == Ok("off") {
         (ANALYZER, ANALYZER_VERSION)
     } else {
         (crate::thai::NAME, crate::thai::VERSION)
     }
 }
 
-/// The version of an analyzer this kb has, None for one it has not (PyThaiNLP's).
+/// The version of an analyzer this jotjam has, None for one it has not (PyThaiNLP's).
 fn version_of(name: &str) -> Option<&'static str> {
     match name {
         ANALYZER => Some(ANALYZER_VERSION),
@@ -97,12 +97,12 @@ fn now_ns() -> i64 {
 }
 
 fn env_int(name: &str, default: i64) -> i64 {
-    std::env::var(name).ok().filter(|v| !v.is_empty()).and_then(|v| py::int(&v)).unwrap_or(default)
+    base::env(name).ok().filter(|v| !v.is_empty()).and_then(|v| py::int(&v)).unwrap_or(default)
 }
 
-/// Where the index lives ($KB_CACHE, else ~/.cache/kb; `off` keeps it in memory for one run).
+/// Where the index lives ($JOTJAM_CACHE, else ~/.cache/jotjam; `off` keeps it in memory for one run).
 pub fn index_path() -> String {
-    let at = std::env::var("KB_CACHE").unwrap_or_default();
+    let at = crate::base::env("JOTJAM_CACHE").unwrap_or_default();
     if at == "off" {
         return ":memory:".into();
     }
@@ -110,8 +110,8 @@ pub fn index_path() -> String {
         PathBuf::from(at)
     } else {
         match std::env::var_os("XDG_CACHE_HOME") {
-            Some(x) if !x.is_empty() => PathBuf::from(x).join("kb"),
-            _ => base::home().join(".cache").join("kb"),
+            Some(x) if !x.is_empty() => PathBuf::from(x).join("jotjam"),
+            _ => base::home().join(".cache").join("jotjam"),
         }
     };
     let _ = std::fs::create_dir_all(&dir);
@@ -223,7 +223,7 @@ pub struct Library {
 }
 
 impl Library {
-    /// The index, opened; built again from nothing when it is another kb's version or cannot be read.
+    /// The index, opened; built again from nothing when it is another jotjam's version or cannot be read.
     pub fn open() -> Res<Library> {
         let path = index_path();
         let db = match Self::connect_when_free(&path) {
@@ -231,7 +231,7 @@ impl Library {
                 let version: Option<String> =
                     sql(db.query_row("select value from meta where key = 'version'", [], |r| r.get(0)).optional())?;
                 if version.as_deref().is_some_and(|v| v != INDEX_VERSION) {
-                    eprintln!("kb: the index is from another kb (version {}): building it again", version.unwrap());
+                    eprintln!("jotjam: the index is from another jotjam (version {}): building it again", version.unwrap());
                     drop(db);
                     remove(&path);
                     sql(Self::connect(&path))?
@@ -240,10 +240,10 @@ impl Library {
                 }
             }
             Err(e) if e.to_string().contains("locked") || e.to_string().contains("busy") => {
-                return Err("the index is busy: another kb is writing it; try again".into());
+                return Err("the index is busy: another jotjam is writing it; try again".into());
             }
             Err(_) => {
-                eprintln!("kb: the index could not be read: building it again");
+                eprintln!("jotjam: the index could not be read: building it again");
                 remove(&path);
                 sql(Self::connect(&path))?
             }
@@ -263,10 +263,10 @@ impl Library {
         })
     }
 
-    /// The index, waited for while another program holds it (KB_INDEX_WAIT seconds, 30; each try also waits
+    /// The index, waited for while another program holds it (JOTJAM_INDEX_WAIT seconds, 30; each try also waits
     /// sqlite's own 2 s): a lock is no broken index. Past that, the lock's own error is the answer.
     fn connect_when_free(path: &str) -> rusqlite::Result<Connection> {
-        let deadline = Instant::now() + std::time::Duration::from_secs(env_int("KB_INDEX_WAIT", 30).max(0) as u64);
+        let deadline = Instant::now() + std::time::Duration::from_secs(env_int("JOTJAM_INDEX_WAIT", 30).max(0) as u64);
         loop {
             match Self::connect(path) {
                 Err(e) if (e.to_string().contains("locked") || e.to_string().contains("busy")) && Instant::now() < deadline => {
@@ -283,11 +283,11 @@ impl Library {
         db.pragma_update(None, "journal_mode", "wal")?;
         db.pragma_update(None, "synchronous", "normal")?;
         // room to work in: a build of a big shelf writes a dozen indexes at once, and each wants its pages at hand
-        db.pragma_update(None, "cache_size", -env_int("KB_CACHE_MB", 256) * 1024)?;
+        db.pragma_update(None, "cache_size", -env_int("JOTJAM_CACHE_MB", 256) * 1024)?;
         db.pragma_update(None, "temp_store", "memory")?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(FTS)?;
-        // only a new index writes here: a reader never waits for the write lock a syncing kb holds
+        // only a new index writes here: a reader never waits for the write lock a syncing jotjam holds
         if db.query_row("select 1 from meta where key = 'version'", [], |_| Ok(())).optional()?.is_none() {
             db.execute("insert or ignore into meta values ('version', ?)", [INDEX_VERSION])?;
         }
@@ -313,14 +313,14 @@ impl Library {
         Ok(lib)
     }
 
-    /// Bring the index in step with every registered shelf; `force` checks every file of every shelf. One kb
+    /// Bring the index in step with every registered shelf; `force` checks every file of every shelf. One jotjam
     /// updates the index at a time (a lock file beside it); another reads it as it is meanwhile.
     pub fn sync(&mut self, force: bool) -> Res<()> {
         let lock = if self.path != ":memory:" {
             let f = std::fs::OpenOptions::new().append(true).create(true).open(format!("{}.lock", self.path))
                 .map_err(|e| format!("{}.lock: {e}", self.path))?;
             if f.try_lock().is_err() {
-                eprintln!("kb: another kb is updating the index: reading it as it is");
+                eprintln!("jotjam: another jotjam is updating the index: reading it as it is");
                 return Ok(());
             }
             Some(f)
@@ -350,8 +350,8 @@ impl Library {
         self.analyzer = self.analyzer_name()?;
         if version_of(&self.analyzer).is_none() {
             return Err(format!(
-                "the index was built with {} (Thai cut into words by PyThaiNLP), which this kb does not have: \
-                 keep it in step with the Python kb, or build it again with `kb index --rebuild`",
+                "the index was built with {}, which this jotjam does not have: build it again with \
+                 `jotjam index --rebuild`",
                 self.analyzer
             ));
         }
@@ -374,7 +374,7 @@ impl Library {
                 sql(self.db.execute_batch(&format!("drop index if exists \"{name}\"")))?;
             }
             // and the search index gathers more terms in memory before it writes a segment (fewer merges)
-            sql(self.db.execute("insert into fts(fts, rank) values ('hashsize', ?)", [env_int("KB_FTS_HASH_MB", 64) * 1024 * 1024]))?;
+            sql(self.db.execute("insert into fts(fts, rank) values ('hashsize', ?)", [env_int("JOTJAM_FTS_HASH_MB", 64) * 1024 * 1024]))?;
         }
         if self.analyzer == crate::thai::NAME && plans.iter().any(|p| !p.todo.is_empty()) {
             // the cutter's dictionary takes the library's own Thai words, those of the files about to be indexed
@@ -386,7 +386,7 @@ impl Library {
             self.apply(plan)?;
         }
         if bulk {
-            eprintln!("kb: indexing: the tables' indexes");
+            eprintln!("jotjam: indexing: the tables' indexes");
             sql(self.db.execute_batch(SCHEMA))?;
             sql(self.db.execute("insert into fts(fts, rank) values ('hashsize', 1048576)", []))?;
         }
@@ -397,6 +397,10 @@ impl Library {
     /// emptied and built again.
     fn analyzer_name(&self) -> Res<String> {
         let (want, version) = wanted();
+        // an index written while the program was called kb is this one's own: only the analyzer's name changed
+        if let Some(old) = self.setting("analyzer")?.filter(|n| n == "kb" || n == "kb+nlpo3") {
+            self.set("analyzer", &old.replacen("kb", "jotjam", 1))?;
+        }
         let start = |this: &Library| -> Res<String> {
             this.set("analyzer_version", version)?;
             this.set("analyzer", want)?;
@@ -405,7 +409,7 @@ impl Library {
         match self.setting("analyzer")? {
             None => start(self),
             Some(name) if version_of(&name).is_some() && self.setting("analyzer_version")?.as_deref() != version_of(&name) => {
-                eprintln!("kb: {name} has changed since the index was built: building it again");
+                eprintln!("jotjam: {name} has changed since the index was built: building it again");
                 for table in TABLES {
                     sql(self.db.execute(&format!("delete from {table}"), []))?;
                 }
@@ -414,7 +418,7 @@ impl Library {
             }
             Some(name) => {
                 if name != want {
-                    eprintln!("kb: the index was built with {name}; `kb index --rebuild` builds it with {want}");
+                    eprintln!("jotjam: the index was built with {name}; `jotjam index --rebuild` builds it with {want}");
                 }
                 Ok(name)
             }
@@ -446,10 +450,10 @@ impl Library {
         found.into_iter().filter(|w| base::has_thai(w)).collect()
     }
 
-    /// The common lexicon (library/lexicon.md as built in, or the file KB_LEXICON names; `off` leaves it out) as
+    /// The common lexicon (library/lexicon.md as built in, or the file JOTJAM_LEXICON names; `off` leaves it out) as
     /// groups and blocks of note 0, loaded again only when its text changes.
     fn load_lexicon(&self) -> Res<()> {
-        let at = std::env::var("KB_LEXICON").unwrap_or_default();
+        let at = crate::base::env("JOTJAM_LEXICON").unwrap_or_default();
         let text = match at.as_str() {
             "off" => String::new(),
             "" => LEXICON.to_string(),
@@ -524,7 +528,7 @@ impl Library {
             })
             .optional())?;
         let now = now_ns();
-        let fresh = env_int("KB_FRESH", 60) * 1_000_000_000;
+        let fresh = env_int("JOTJAM_FRESH", 60) * 1_000_000_000;
         // one call for both: the top line, then HEAD's sha (nothing on a repo with no commit yet)
         let top = git(root, &["rev-parse", "--show-toplevel", "--verify", "-q", "HEAD"])?;
         let lines: Vec<&str> = py::splitlines(&top.out);
@@ -645,7 +649,7 @@ impl Library {
             if done % BATCH == 0 {
                 // a long build keeps what it has done if it is stopped
                 sql(self.db.execute_batch("commit; begin immediate"))?;
-                eprintln!("kb: indexing {name}: {done}/{}", rels.len());
+                eprintln!("jotjam: indexing {name}: {done}/{}", rels.len());
             }
         }
         Ok(())

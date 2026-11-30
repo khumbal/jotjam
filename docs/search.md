@@ -2,27 +2,27 @@
 
 ## The index
 
-The files are the only truth. `kb` searches a SQLite index of them, `~/.cache/kb/index.sqlite` (`KB_CACHE=dir`
-moves it, `KB_CACHE=off` keeps it in memory for one run): full-text (FTS5) over names, tags, text and Thai words,
+The files are the only truth. `jotjam` searches a SQLite index of them, `~/.cache/jotjam/index.sqlite` (`JOTJAM_CACHE=dir`
+moves it, `JOTJAM_CACHE=off` keeps it in memory for one run): full-text (FTS5) over names, tags, text and Thai words,
 and tables of names, links, sources, dated sections, dictionary groups and ticket ids. It holds the notes' terms and
 stays on this machine, like the shelves without a remote. Delete it any time; the next run builds it again.
 
 Every command brings it in step first, reading only what changed:
 
-- a shelf that is a git repo of its own: `git diff` from the commit the index last saw (so `kb add` and `accept`
+- a shelf that is a git repo of its own: `git diff` from the commit the index last saw (so `jotjam add` and `accept`
   show at once), and `git status` for what is not committed: on every call while a shelf has under 50,000 notes,
-  at most every `KB_FRESH` seconds (60) above that. `kb index` checks every file now. A big shelf's `git status`
-  is quicker with `git config core.untrackedCache true` (`kb init` sets it) and, on macOS and Windows,
+  at most every `JOTJAM_FRESH` seconds (60) above that. `jotjam index` checks every file now. A big shelf's `git status`
+  is quicker with `git config core.untrackedCache true` (`jotjam init` sets it) and, on macOS and Windows,
   `git config core.fsmonitor true`.
 - any other shelf: every file's mtime, size and inode.
 - a file whose text did not change (same hash) is not worked out again; one changed within two seconds of being
   indexed is checked again (git's racy-clean rule). Many files at once (a first build) are worked out on every
-  core. One `kb` updates the index at a time; another reads it as it is meanwhile. While another program holds
-  the whole index, a `kb` waits for it (`KB_INDEX_WAIT` seconds, 30) and then says it is busy (exit 75); a locked
+  core. One `jotjam` updates the index at a time; another reads it as it is meanwhile. While another program holds
+  the whole index, a `jotjam` waits for it (`JOTJAM_INDEX_WAIT` seconds, 30) and then says it is busy (exit 75); a locked
   index is never removed.
 
 On a test shelf of 200,000 notes (577 MB of markdown, 4 cores): a first build in 34 s; back in step after a change
-in 26 ms; `kb find` for a rare word in 15 ms, start-up included. A word in over a fifth of the library is looked
+in 26 ms; `jotjam find` for a rare word in 15 ms, start-up included. A word in over a fifth of the library is looked
 for in names and tags first, else its newest notes are taken, so even such a word answers in about 0.13 s.
 
 ## Thai
@@ -32,8 +32,8 @@ word list and the library's own Thai names, aliases and glossary words added to 
 `ตัด|รอบ`. And by three-letter pieces, so a word inside a longer run is still found: `ตัดรอบ` finds
 `…หลังตัดรอบจะ…`, `ราคา` finds `ได้ราคา`. A search cuts the question by the words the index already holds.
 
-`KB_THAI=off` leaves the word cutter out (pieces alone: a smaller index, a quicker first build). The index
-remembers how it was built: after changing `KB_THAI`, `kb index --rebuild` builds it the new way.
+`JOTJAM_THAI=off` leaves the word cutter out (pieces alone: a smaller index, a quicker first build). The index
+remembers how it was built: after changing `JOTJAM_THAI`, `jotjam index --rebuild` builds it the new way.
 
 ## Ranking and weaving
 

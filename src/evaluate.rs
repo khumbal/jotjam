@@ -9,7 +9,7 @@ use crate::recall::os_error_name;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
-/// An expected note counts as found within this many of `kb find`.
+/// An expected note counts as found within this many of `jotjam find`.
 const EVAL_TOP: usize = 5;
 
 /// [(line number, question, the notes expected — none: the library should not know)] of a questions file: one
@@ -78,10 +78,10 @@ impl Row {
 }
 
 /// How well the library finds what it should, measured on questions whose answers are known: for each line
-/// `question => note` of the file, where the note comes in `kb find` and whether `kb context` shows it within
+/// `question => note` of the file, where the note comes in `jotjam find` and whether `jotjam context` shows it within
 /// the budget; for `question => -`, whether the context says the library does not answer. A question passes when
 /// a note it expects is in the first 5 found and is shown (or, for `-`, when nothing is claimed to answer). Exit 1
-/// when any fails: run it before and after a change to the notes, the glossaries or kb itself.
+/// when any fails: run it before and after a change to the notes, the glossaries or jotjam itself.
 pub fn cmd_eval(args: &[String]) -> Cmd {
     let (as_json, args) = flag(args, "--json");
     let (budget, args) = option(&args, "--budget");
@@ -91,7 +91,7 @@ pub fn cmd_eval(args: &[String]) -> Cmd {
     let tokens = budget.as_deref().map(budget_of);
     if path.is_empty() || tokens == Some(None) {
         return Ok(fail(
-            "usage: kb eval [--in SHELF[:PATH]] [--budget TOKENS] [--json] <file>   (lines: question => note[, note] | question => -)",
+            "usage: jotjam eval [--in SHELF[:PATH]] [--budget TOKENS] [--json] <file>   (lines: question => note[, note] | question => -)",
             64,
         ));
     }

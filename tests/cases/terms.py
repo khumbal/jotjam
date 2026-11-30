@@ -1,4 +1,4 @@
-"""kb terms."""
+"""jotjam terms."""
 
 
 def cases(sample):
@@ -11,6 +11,6 @@ def cases(sample):
                 ["terms", "--", "--in", "shop"], ["terms", "--common", "--in"], ["terms", "--in", "shop", "--in", "general"],
                 ["terms", "--json", "x"])
     # no shelf registered, and no lexicon: an index of its own (in memory), never the other cases'
-    none = {"KB_CACHE": "off", "KB_SHELVES": "/nonexistent/kb/shelves"}
-    yield from ((argv, "", {"env": env}) for env in (none, {**none, "KB_LEXICON": "off"})
+    none = {"JOTJAM_CACHE": "off", "JOTJAM_SHELVES": "/nonexistent/jotjam/shelves"}
+    yield from ((argv, "", {"env": env}) for env in (none, {**none, "JOTJAM_LEXICON": "off"})
                 for argv in (["terms"], ["terms", "--common"], ["terms", "--json"], ["terms", "--common", "--json"], ["terms", "--in", "shop"]))

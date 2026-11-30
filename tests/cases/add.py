@@ -1,4 +1,4 @@
-"""kb add: stdin as a dated section of a note, or a new note; --from a folder; what it refuses, warns of, commits."""
+"""jotjam add: stdin as a dated section of a note, or a new note; --from a folder; what it refuses, warns of, commits."""
 import os
 from pathlib import Path
 

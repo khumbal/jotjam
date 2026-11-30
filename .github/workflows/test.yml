@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5     # the tests are Python scripts that run the kb binary; kb itself needs none
+      - uses: actions/setup-python@v5     # the tests are Python scripts that run the jotjam binary; jotjam itself needs none
         with:
           python-version: "3.13"
       - uses: actions/cache@v4
@@ -31,9 +31,9 @@ jobs:
         run: python tests/check_index.py
       - name: Every command's answers against the record
         run: python tests/check.py
-      - name: The tests of kb as a program
+      - name: The tests of jotjam as a program
         run: python -m unittest discover -s tests
       - name: The plugin's files are JSON, the scripts are shell
         run: |
           python -c "import json; [json.load(open(p)) for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'hooks/hooks.json', 'src/mcp_tools.json')]"
-          sh -n install.sh && sh -n bin/kb
+          sh -n install.sh && sh -n bin/jotjam

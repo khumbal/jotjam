@@ -1,4 +1,4 @@
-"""kb context."""
+"""jotjam context."""
 
 BUDGETS = ["120", "300", "800", "4000", "20000"]
 # beyond sample.finds: questions of several words, answered in part or not at all, Thai runs nothing cuts into

@@ -27,10 +27,10 @@ const S: &str = r"\t-\r\x1c-\x1f \x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x
 /// lower case is one of them (İ ı ſ and the Kelvin sign). Rust's `(?i)` takes only the last two.
 const L: &str = r"A-Za-z\x{130}\x{131}\x{17f}\x{212a}";
 
-/// `BARE_LINK` of kb/base.py, on one line: `key: [[note]]` or `- [[note]]`, which YAML reads as a list.
+/// `BARE_LINK` of jotjam/base.py, on one line: `key: [[note]]` or `- [[note]]`, which YAML reads as a list.
 static BARE_LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&format!(r"^(?:[A-Za-z_][{W}-]*:|[{S}]*-)[ \t]*\[\[[^\n]*\]\][ \t]*$")).unwrap());
-/// `SECTION` of kb/base.py: the date of a section an agent added.
+/// `SECTION` of jotjam/base.py: the date of a section an agent added.
 static SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^## (\d{4}-\d{2}-\d{2}) · from ").unwrap());
 
 /// Python's `\w` of one character.
@@ -111,7 +111,7 @@ fn any_case(words: &str) -> String {
     out
 }
 
-/// `SECRETS` of kb/read.py, in its order: a line is called by the first it matches. Each pattern is Python's with
+/// `SECRETS` of jotjam/read.py, in its order: a line is called by the first it matches. Each pattern is Python's with
 /// its `\b` taken out into `Rest::Edges`, and `\s` written as Python's class.
 static SECRETS: LazyLock<Vec<Secret>> = LazyLock::new(|| {
     let secret = |what, core: &str, rest| Secret { what, core: Regex::new(core).unwrap(), rest };
@@ -134,7 +134,7 @@ static SECRETS: LazyLock<Vec<Secret>> = LazyLock::new(|| {
     ]
 });
 
-/// `CONTROL` of kb/base.py: a character a reader does not see, or that moves what is read.
+/// `CONTROL` of jotjam/base.py: a character a reader does not see, or that moves what is read.
 fn is_control(c: char) -> bool {
     matches!(c, '\x00'..='\x08' | '\x0b'..='\x1f' | '\x7f'..='\u{9f}' | '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}'
         | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{2060}'..='\u{2064}' | '\u{feff}'
@@ -171,7 +171,7 @@ pub fn frontmatter_problems(text: &str) -> Vec<Problem> {
         return Vec::new();
     }
     let Some((end, _)) = fence_end(&text, 4) else {
-        return vec![(1, "frontmatter", "no closing --- line: kb reads the whole file as text".into())];
+        return vec![(1, "frontmatter", "no closing --- line: jotjam reads the whole file as text".into())];
     };
     let mut out: Vec<Problem> = Vec::new();
     let mut keyed = false;   // a key was read: a `- item` line after it is its list
@@ -190,9 +190,9 @@ pub fn frontmatter_problems(text: &str) -> Vec<Problem> {
         }
         let key = line.split_once(':').map(|(key, _)| key);
         if line.chars().next().is_some_and(py::is_space) {
-            out.push((i, "frontmatter", "nested YAML: kb reads flat `key: value` and lists only".into()));
+            out.push((i, "frontmatter", "nested YAML: jotjam reads flat `key: value` and lists only".into()));
         } else if key.is_none_or(|key| py::strip(key).is_empty()) {
-            out.push((i, "frontmatter", "not `key: value`: kb skips this line".into()));
+            out.push((i, "frontmatter", "not `key: value`: jotjam skips this line".into()));
         } else {
             keyed = true;
         }
@@ -224,7 +224,7 @@ pub fn problems(n: &Note, lib: &Library) -> Vec<Problem> {
         Err(e) => return vec![(0, "read", os_error(&e, &n.path))],
     };
     let Ok(text_) = String::from_utf8(raw) else {
-        return vec![(0, "encoding", "not UTF-8: kb reads it with replacement characters".into())];
+        return vec![(0, "encoding", "not UTF-8: jotjam reads it with replacement characters".into())];
     };
     let text_ = text_.trim_start_matches('\u{feff}').replace("\r\n", "\n");
     let mut out = frontmatter_problems(&text_);
@@ -322,7 +322,7 @@ pub fn cmd_lint(args: &[String]) -> Cmd {
     let (at, args) = scoped(args);
     let Ok(at) = at else { return Ok(bad_in()) };
     if !args.is_empty() {
-        return Ok(fail("usage: kb lint [--in SHELF[:PATH]]", 64));
+        return Ok(fail("usage: jotjam lint [--in SHELF[:PATH]]", 64));
     }
     let lib = match library() {
         Ok(lib) => lib,
@@ -344,6 +344,6 @@ pub fn cmd_lint(args: &[String]) -> Cmd {
         }
     }
     let count = if found > 0 { found.to_string() } else { "no".to_string() };
-    eprintln!("kb: {seen} notes, {count} problem{}", if found == 1 { "" } else { "s" });
+    eprintln!("jotjam: {seen} notes, {count} problem{}", if found == 1 { "" } else { "s" });
     Ok(if found > 0 { 1 } else { 0 })
 }

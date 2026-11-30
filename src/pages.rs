@@ -2,11 +2,11 @@
 //! As `kb/pages.py`.
 //!
 //! The pages' CSS and scripts are the Python kb's own texts (`HTML_CSS`, `MAP_JS`, `ATLAS_JS` of `kb/pages.py`),
-//! each in a file of `src/pages/`, byte for byte, so a page of this kb is the page of that one. Written by, and
+//! each in a file of `src/pages/`, byte for byte, so a page of this jotjam is the page of that one. Written by, and
 //! after a change there written again by:
 //!
 //! ```text
-//! python3 -c "import kb.pages as p, pathlib; [pathlib.Path('src/pages', f).write_bytes(t.encode()) for f, t in
+//! python3 -c "import jotjam.pages as p, pathlib; [pathlib.Path('src/pages', f).write_bytes(t.encode()) for f, t in
 //!     (('html.css', p.HTML_CSS), ('map.js', p.MAP_JS), ('atlas.js', p.ATLAS_JS))]"
 //! ```
 //!
@@ -222,7 +222,7 @@ fn file_uri(path: &Path) -> String {
 }
 
 /// A page goes beside the index (the cache, never a shelf: it carries the notes' words); its path is printed.
-/// With KB_CACHE=off there is no cache, so the page itself is printed.
+/// With JOTJAM_CACHE=off there is no cache, so the page itself is printed.
 pub fn write_page(name: &str, page: &str) -> Result<(), String> {
     let at = index_path();
     if at == ":memory:" {
@@ -258,7 +258,7 @@ pub fn cmd_map(args: &[String]) -> Cmd {
     let (fmt, args) = option(&args, "--format");
     let name = free_text(&args)?;
     if !matches!(fmt.as_deref(), None | Some("text") | Some("mermaid") | Some("html")) || py::strip(&name).is_empty() {
-        return Ok(fail("usage: kb map [--json] [--format text|mermaid|html] <note>", 64));
+        return Ok(fail("usage: jotjam map [--json] [--format text|mermaid|html] <note>", 64));
     }
     let lib = match library() {
         Ok(lib) => lib,
@@ -284,7 +284,7 @@ pub fn cmd_map(args: &[String]) -> Cmd {
             }
         }
         let frame = "<div id=\"trail\" class=\"trail\"></div><div id=\"out\"></div>";
-        let page = html_page(&format!("kb map · {}", c.title), frame, Some(&Value::Object(maps)), MAP_JS);
+        let page = html_page(&format!("jotjam map · {}", c.title), frame, Some(&Value::Object(maps)), MAP_JS);
         if let Err(e) = write_page(&format!("map-{}-{}", c.shelf, py::remove_suffix(&c.rel, ".md")), &page) {
             return Ok(fail(&e, 1));
         }
@@ -495,7 +495,7 @@ pub fn cmd_atlas(args: &[String]) -> Cmd {
     let (at, args) = scoped(&args);
     let Ok(at) = at else { return Ok(bad_in()) };
     if !args.is_empty() || !matches!(fmt.as_deref(), None | Some("text") | Some("html")) {
-        return Ok(fail("usage: kb atlas [--in SHELF[:PATH]] [--json] [--format text|html]", 64));
+        return Ok(fail("usage: jotjam atlas [--in SHELF[:PATH]] [--json] [--format text|html]", 64));
     }
     let lib = match library() {
         Ok(lib) => lib,
@@ -686,8 +686,8 @@ fn depth_of(text: &str) -> Option<u64> {
     Some(text.parse().unwrap_or(u64::MAX)).filter(|depth| *depth >= 1)     // more levels than a number holds: all
 }
 
-/// The scope's folders, each with the notes in it, as the shape of what the library holds (kb map follows one
-/// note, kb atlas counts what is weak). --depth N shows N folder levels below the scope, the last one by name and
+/// The scope's folders, each with the notes in it, as the shape of what the library holds (jotjam map follows one
+/// note, jotjam atlas counts what is weak). --depth N shows N folder levels below the scope, the last one by name and
 /// total only; --json for a program; --format mermaid for a markdown note (folders only); --format html for a
 /// page, written beside the index, whose folders open to their notes.
 pub fn cmd_tree(args: &[String]) -> Cmd {
@@ -698,7 +698,7 @@ pub fn cmd_tree(args: &[String]) -> Cmd {
     let Ok(at) = at else { return Ok(bad_in()) };
     let levels = depth.as_deref().map(depth_of);
     if !args.is_empty() || !matches!(fmt.as_deref(), None | Some("text") | Some("mermaid") | Some("html")) || levels == Some(None) {
-        return Ok(fail("usage: kb tree [--in SHELF[:PATH]] [--depth N] [--json] [--format text|mermaid|html]", 64));
+        return Ok(fail("usage: jotjam tree [--in SHELF[:PATH]] [--depth N] [--json] [--format text|mermaid|html]", 64));
     }
     let lib = match library() {
         Ok(lib) => lib,

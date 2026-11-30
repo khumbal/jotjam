@@ -1,7 +1,7 @@
 //! Writing: add, new, init, propose, inbox, accept, reject — append only, screened, committed in the shelf.
 //! As `kb/write.py`: the same words said, the same files written, the same git commands in the same order.
 //!
-//! Where the Python kb would stop on an error it does not expect (a traceback, exit 1), this kb says the error in
+//! Where the Python kb would stop on an error it does not expect (a traceback, exit 1), this jotjam says the error in
 //! one line and leaves with 1 too (`die`).
 
 use crate::base::{self, is_shelf_name, parse, Meta, ROOT_FILES};
@@ -24,7 +24,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 const INBOX: &str = "_inbox";
-/// Who owns a subject, where it is fixed, whom to ask about what: `ROUTE` of kb/context.py, kept here until the
+/// Who owns a subject, where it is fixed, whom to ask about what: `ROUTE` of jotjam/context.py, kept here until the
 /// context is ported.
 const ROUTE: [&str; 3] = ["owner", "fix_in", "ask"];
 /// The keys a new note's header may take: these, then the route.
@@ -60,11 +60,11 @@ static SYMBOL: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
 static COMMIT: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
     fancy(&format!(r"(?<![{W}-])(?=[0-9a-f]*[a-f])(?:[0-9a-f]{{7,12}}|[0-9a-f]{{40}})(?![{W}-])"))
 });
-/// A section heading as kb writes it (`SECTION` of kb/base.py).
+/// A section heading as jotjam writes it (`SECTION` of jotjam/base.py).
 static SECTION: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^## (\d{4}-\d{2}-\d{2}) · from "));
 /// A line a frontmatter block may hold: `key:` or a list item.
 static HEADER_LINE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:[A-Za-z_][{W}-]*:|[{S}]*-[{S}])")));
-/// A link as a whole value, which YAML reads as a list (`BARE_LINK` of kb/base.py).
+/// A link as a whole value, which YAML reads as a list (`BARE_LINK` of jotjam/base.py).
 static BARE_LINK: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"(?m)^((?:[A-Za-z_][{W}-]*:|[{S}]*-)[ \t]*)(\[\[[^\n]*\]\])[ \t]*$")));
 static NOT_SLUG: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"[^{W}\x{{0e00}}-\x{{0e7f}}.-]+")));
@@ -78,7 +78,7 @@ fn glossary(name: &str, today: &str) -> String {
 
 /// Where the Python kb stops with a traceback: the error in a line, and the same exit code.
 fn die(message: &str) -> ! {
-    eprintln!("kb: {message}");
+    eprintln!("jotjam: {message}");
     std::process::exit(1)
 }
 
@@ -296,7 +296,8 @@ fn git_on(root: &Path, words: &[&str], rels: &[String]) -> Git {
 /// Now, here, as 20261130-101500.
 fn stamp() -> String {
     unsafe {
-        let now = libc::time(std::ptr::null_mut());
+        // the exact clock: time() reads a coarse one, which just after a second begins may still say the one before
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&now, &mut tm);
         format!("{:04}{:02}{:02}-{:02}{:02}{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
@@ -347,7 +348,7 @@ impl Writer {
 }
 
 /// True when `path` is a note path of the shelf at `root`, with no way out of it. A path that is not there yet is
-/// one too (`note_path` of kb/base.py; the one in base.rs asks for a file that is there).
+/// one too (`note_path` of jotjam/base.py; the one in base.rs asks for a file that is there).
 fn note_path(root: &Path, path: &Path) -> bool {
     let (real, base) = (resolve(path), resolve(root));
     let Ok(rel) = real.strip_prefix(&base) else { return false };
@@ -358,14 +359,14 @@ fn note_path(root: &Path, path: &Path) -> bool {
         && !parts[..parts.len() - 1].iter().any(|p| p.starts_with('.') || p.starts_with('_'))
 }
 
-/// A control or invisible character (`CONTROL` of kb/base.py: what `clean` takes out).
+/// A control or invisible character (`CONTROL` of jotjam/base.py: what `clean` takes out).
 fn has_control(text: &str) -> bool {
     clean(text).len() != text.len()
 }
 
 // --- writing
 
-/// An agent's run (Claude Code's env, a bridged hop, or no terminal): it writes with `kb add` only.
+/// An agent's run (Claude Code's env, a bridged hop, or no terminal): it writes with `jotjam add` only.
 fn agent_run() -> bool {
     let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
     set("CLAUDECODE") || set("BRIDGE_HOP") || !unsafe { libc::isatty(0) == 1 && libc::isatty(1) == 1 }
@@ -375,7 +376,7 @@ fn agent_run() -> bool {
 /// files can still edit a shelf directly — the trust boundary the README states.
 fn by_user() -> bool {
     if agent_run() {
-        eprintln!("kb: writing to the library is the owner's, in their own terminal");
+        eprintln!("jotjam: writing to the library is the owner's, in their own terminal");
         return false;
     }
     let nonce = nonce();
@@ -390,7 +391,7 @@ fn by_user() -> bool {
 
 pub fn cmd_init(args: &[String]) -> i32 {
     if args.len() != 2 || !is_shelf_name(&args[0]) {
-        return fail("usage: kb init <name: a-z 0-9 -> <path>", 64);
+        return fail("usage: jotjam init <name: a-z 0-9 -> <path>", 64);
     }
     if agent_run() {
         return fail("writing to the library is the owner's, in their own terminal", 1);
@@ -422,7 +423,7 @@ pub fn cmd_init(args: &[String]) -> i32 {
         ),
         ("glossary.md", glossary(name, &today)),
         ("README.md", format!(
-            "# {name}\n\nA shelf of the knowledge library: notes only. Read and grow it with `kb` (the knowledge repo); its \
+            "# {name}\n\nA shelf of the knowledge library: notes only. Read and grow it with `jotjam` (the knowledge repo); its \
              categories and rules are the library's `library/catalog.md` and `library/librarian.md`.\n"
         )),
     ];
@@ -457,7 +458,7 @@ fn slug(title: &str) -> String {
 
 pub fn cmd_new(args: &[String]) -> Result<i32, Usage> {
     if args.len() < 2 {
-        return Ok(fail("usage: kb new <shelf:folder> <title>", 64));
+        return Ok(fail("usage: jotjam new <shelf:folder> <title>", 64));
     }
     let w = Writer::new();
     let (shelf, folder) = w.split_ref(&args[0]);
@@ -547,7 +548,7 @@ pub fn cmd_propose(args: &[String]) -> i32 {
         _ => String::new(),
     };
     if source.is_empty() {
-        return fail("usage: kb propose --source <run / peer / date>", 64);
+        return fail("usage: jotjam propose --source <run / peer / date>", 64);
     }
     let w = Writer::new();
     let stamp = stamp();
@@ -564,20 +565,20 @@ pub fn cmd_propose(args: &[String]) -> i32 {
         let note = py::squeeze(&meta.text_or_empty("note"));
         let target = if note.is_empty() { None } else { target_of(&w, &note) };
         let (Some(body), Some(target)) = (body.filter(|b| !py::strip(b).is_empty()), target) else {
-            eprintln!("kb: block {n} needs `note:` naming one note (or shelf:path for a new one), a `---` line and the text — skipped");
+            eprintln!("jotjam: block {n} needs `note:` naming one note (or shelf:path for a new one), a `---` line and the text — skipped");
             continue;
         };
         if let Some((line, what)) = secrets_in(body).first() {
-            eprintln!("kb: block {n} line {line} looks like {what} — skipped: a secret never enters the library");
+            eprintln!("jotjam: block {n} line {line} looks like {what} — skipped: a secret never enters the library");
             continue;
         }
         let shelf = target.shelf.as_str();
         // kept for the owner, who sees it again at accept: an agent's block is not lost for it
         if let Some(unclear) = unexplained(&w, shelf, &target.path, target.note.as_deref(), body, None, &format!("block {n}")) {
-            eprintln!("kb: {unclear}");
+            eprintln!("jotjam: {unclear}");
         }
         let Some(inbox) = inbox_of(&w, shelf, true) else {
-            eprintln!("kb: {shelf}'s {INBOX} is not a plain folder inside it — block {n} skipped");
+            eprintln!("jotjam: {shelf}'s {INBOX} is not a plain folder inside it — block {n} skipped");
             continue;
         };
         let rel = rel_of(w.root(shelf), &target.path);
@@ -604,7 +605,7 @@ pub fn cmd_propose(args: &[String]) -> i32 {
     if stored > 0 { 0 } else { 2 }
 }
 
-/// (shelf, file) of an id from `kb inbox`; nothing else under any spelling.
+/// (shelf, file) of an id from `jotjam inbox`; nothing else under any spelling.
 fn proposal(w: &Writer, args: &[String]) -> Option<(String, PathBuf)> {
     if args.len() != 1 {
         return None;
@@ -615,7 +616,7 @@ fn proposal(w: &Writer, args: &[String]) -> Option<(String, PathBuf)> {
     (p.is_file() && !is_symlink(&p)).then(|| (shelf.to_string(), p))
 }
 
-/// A line of the text that looks like a section heading kb writes is kept as text, never read as one.
+/// A line of the text that looks like a section heading jotjam writes is kept as text, never read as one.
 fn unforged(body: &str) -> String {
     SECTION.replace_all(body, "\\${0}").into_owned()
 }
@@ -725,7 +726,7 @@ struct Item {
 fn record(w: &Writer, shelf: &str, items: &[Item], source: &str, subject: &str) -> Option<String> {
     let root = w.root(shelf);
     let rels: Vec<String> = items.iter().map(|item| rel_of(root, &item.path)).collect();
-    let at = git(root, &["rev-parse", "--path-format=absolute", "--git-path", "kb.lock"]);
+    let at = git(root, &["rev-parse", "--path-format=absolute", "--git-path", "jotjam.lock"]);
     if !at.ok {
         return Some(at.said());
     }
@@ -835,15 +836,15 @@ fn push_if_alone(w: &Writer, shelf: &str) {
     let ahead = git(root, &["rev-list", "--count", "@{u}..HEAD"]);
     let count = py::strip(&ahead.stdout);
     if !ahead.ok {
-        println!("kb: no upstream — not pushed");
+        println!("jotjam: no upstream — not pushed");
     } else if count != "1" {
-        println!("kb: {count} commits are ahead of the upstream — push them yourself after a look");
+        println!("jotjam: {count} commits are ahead of the upstream — push them yourself after a look");
     } else {
         let pushed = git(root, &["push"]);
         if pushed.ok {
             println!("pushed");
         } else {
-            println!("kb: push failed — {}", py::strip(&pushed.stderr));
+            println!("jotjam: push failed — {}", py::strip(&pushed.stderr));
         }
     }
 }
@@ -865,7 +866,7 @@ fn screened(w: &Writer, body: &str, shelf: &str, what: &str) -> Option<String> {
         let means = lib.matches(link, Some(shelf));
         if means.len() > 1 {
             eprintln!(
-                "kb: [[{link}]] means {} notes ({}) — link by shelf:path; `kb lint` will flag it",
+                "jotjam: [[{link}]] means {} notes ({}) — link by shelf:path; `jotjam lint` will flag it",
                 means.len(),
                 means.iter().take(4).map(|m| m.ref_.as_str()).collect::<Vec<_>>().join(", ")
             );
@@ -873,7 +874,7 @@ fn screened(w: &Writer, body: &str, shelf: &str, what: &str) -> Option<String> {
     }
     if let Some(loose) = unpinned(body) {
         eprintln!(
-            "kb: {what}: {loose} — a line number moves with the code: point by Class#method at origin/<branch> and the commit \
+            "jotjam: {what}: {loose} — a line number moves with the code: point by Class#method at origin/<branch> and the commit \
              read, a config file by its key (library/librarian.md § Writing)"
         );
     }
@@ -911,13 +912,13 @@ fn unpinned(text: &str) -> Option<String> {
     Some(format!("{what}{no_commit}"))
 }
 
-/// (shelf, the item) for one `kb add`, or (why it cannot be written, the exit code).
+/// (shelf, the item) for one `jotjam add`, or (why it cannot be written, the exit code).
 fn add_item(w: &Writer, name: &str, text: &str, what: &str) -> Result<(String, Item), (String, i32)> {
     let (meta, text) = split_header(&clean(text).replace(DEFUSED, "[["));
     let body = unforged(py::strip(&text));
     if body.is_empty() {
         let at = if what == "the text" { "on stdin".to_string() } else { format!("in {what}") };
-        return Err((format!("kb add: no text {at}"), 64));
+        return Err((format!("jotjam add: no text {at}"), 64));
     }
     let Some(Target { shelf, note, path }) = target_of(w, name) else {
         return Err((format!("{name} names no single note, nor a free shelf:path: name one by shelf:path"), 64));
@@ -1013,8 +1014,8 @@ pub fn cmd_add(args: &[String]) -> Result<i32, Usage> {
     let name = py::strip(&free_text(&args)?).to_string();
     if source.is_empty() || name.is_empty() || folder.as_deref() == Some("") {
         return Ok(fail(
-            "usage: kb add <note | shelf:path> --source <run / peer / date>   (the text on stdin)\n       \
-             kb add <shelf[:folder]> --from <dir> --source <run>   (every .md under dir, one commit)",
+            "usage: jotjam add <note | shelf:path> --source <run / peer / date>   (the text on stdin)\n       \
+             jotjam add <shelf[:folder]> --from <dir> --source <run>   (every .md under dir, one commit)",
             64,
         ));
     }
@@ -1075,7 +1076,7 @@ pub fn cmd_add(args: &[String]) -> Result<i32, Usage> {
 pub fn cmd_accept(args: &[String]) -> i32 {
     let w = Writer::new();
     let Some((shelf, p)) = proposal(&w, args) else {
-        return fail("usage: kb accept <shelf:id from kb inbox>", 64);
+        return fail("usage: jotjam accept <shelf:id from jotjam inbox>", 64);
     };
     let (target_name, source, body) = read_proposal(&p);
     let source = if source.is_empty() { "a proposal".to_string() } else { source };
@@ -1090,7 +1091,7 @@ pub fn cmd_accept(args: &[String]) -> i32 {
     let (meta, _) = split_header(&body);
     // the owner's call: accept it as it is, or reject and ask for the meanings first
     if let Some(unclear) = unexplained(&w, &shelf, &path, note.as_deref(), &body, meta.as_ref(), "warning") {
-        println!("kb: {unclear}\n");
+        println!("jotjam: {unclear}\n");
     }
     if !by_user() {
         return 1;
@@ -1111,7 +1112,7 @@ pub fn cmd_accept(args: &[String]) -> i32 {
 pub fn cmd_reject(args: &[String]) -> i32 {
     let w = Writer::new();
     let Some((_, p)) = proposal(&w, args) else {
-        return fail("usage: kb reject <shelf:id from kb inbox>", 64);
+        return fail("usage: jotjam reject <shelf:id from jotjam inbox>", 64);
     };
     let (note, source, body) = read_proposal(&p);
     println!("drop {} -> {note} · from {source}\n\n{}\n", args[0], first_line(&body, 200));

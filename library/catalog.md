@@ -1,6 +1,6 @@
 # Catalog — how the library is arranged
 
-The library is the set of shelves registered in `~/.config/kb/shelves`. A shelf is its own git repo of notes, so
+The library is the set of shelves registered in `~/.config/jotjam/shelves`. A shelf is its own git repo of notes, so
 each body of knowledge has its own home, its own remote (or none) and its own access. This repo holds the program
 and these rules, never a shelf's notes.
 
@@ -20,7 +20,7 @@ organisation's shelf, as a new project.
 
 ```
 index.md                 the map of this shelf (a moc)
-glossary.md              the organisation's vocabulary (`kb init` starts it)
+glossary.md              the organisation's vocabulary (`jotjam init` starts it)
 systems/<system>/        a system, whichever team owns it
   index.md               what it is, who owns it, its repos
   glossary.md            the system's own words, if it has any
@@ -40,7 +40,7 @@ teams/<team>/glossary.md the team's own words
 ways-of-working/         how this organisation works: message kinds, review and deploy steps
 ```
 
-A system has one home; every project that touches it links to it. Below the shelf these are plain folders: `kb`
+A system has one home; every project that touches it links to it. Below the shelf these are plain folders: `jotjam`
 enforces none of them, so the layout can grow without a code change.
 
 ## Routes: who owns it, where it is fixed, whom to ask
@@ -57,8 +57,8 @@ A note that lacks one takes it from the systems and services its text links to (
 route's own included, does not count; a system or a service takes none from what it links to), then from the
 `index.md` of each folder above it, the nearest first: `owner` and `fix_in` from the nearest that says them, `ask` from all of them. So a
 case that links its system already says who owns it and whom to ask; it adds only what is its own (the file the
-fix went into). `kb context` and `kb recall` show each note's route, and where each part comes from. A link in
-frontmatter is quoted (`"[[x]]"`); unquoted, YAML reads it as a list and `kb lint` says so. Point `ask` at a team
+fix went into). `jotjam context` and `jotjam recall` show each note's route, and where each part comes from. A link in
+frontmatter is quoted (`"[[x]]"`); unquoted, YAML reads it as a list and `jotjam lint` says so. Point `ask` at a team
 note rather than a person: people change, and a team note takes a new dated section when they do.
 
 ## Vocabularies
@@ -67,7 +67,7 @@ A file named `glossary.md` (or a note tagged `glossary`) is a vocabulary, and it
 folder and every folder below. The general shelf's glossaries and the common lexicon (`library/lexicon.md`) hold
 everywhere; an organisation's `glossary.md` on all of its shelf; a team's, a system's or a project's in its folder
 only. So one word can mean one thing in one project and another in the next (BOM: bill of materials, byte order
-mark), and a search counts each meaning only for the notes where it holds. `kb terms --in org-a:projects/p1`
+mark), and a search counts each meaning only for the notes where it holds. `jotjam terms --in org-a:projects/p1`
 lists what holds there: that folder's words, those of the folders above it, the shelf's and the general shelf's.
 
 ## Kinds of note

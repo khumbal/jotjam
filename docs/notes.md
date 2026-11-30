@@ -3,9 +3,9 @@
 ## A shelf
 
 ```bash
-ln -sf "$PWD/bin/kb" ~/.local/bin/kb
-kb init general ~/knowledge-shelves/general      # a new shelf: an empty git repo, registered in ~/.config/kb/shelves
-kb shelves                                       # name · path · notes · remote
+ln -sf "$PWD/bin/jotjam" ~/.local/bin/jotjam
+jotjam init general ~/knowledge-shelves/general      # a new shelf: an empty git repo, registered in ~/.config/jotjam/shelves
+jotjam shelves                                       # name · path · notes · remote
 ```
 
 Each shelf's remote is the owner's choice: an organisation's shelf lives where that organisation allows its data to

@@ -1,9 +1,9 @@
 # Lexicon — the words of everyday work, Thai and English
 
-`kb` ships this list so that a search finds a note however it was worded: in Thai or English, the technical
+`jotjam` ships this list so that a search finds a note however it was worded: in Thai or English, the technical
 term or the everyday one, a loanword in any of the ways people spell it. It is the program's data, not any
 organisation's: a shelf's own words go in that shelf's `glossary.md`, which also adds to and overrides this list
-(`a != b` there stops a pair here). `KB_LEXICON=off` leaves the list out; `KB_LEXICON=<file>` uses another file in
+(`a != b` there stops a pair here). `JOTJAM_LEXICON=off` leaves the list out; `JOTJAM_LEXICON=<file>` uses another file in
 the same form.
 
 One meaning a line, its words joined by `=`. Keep a line to one meaning: a word on two lines joins them. A word
@@ -225,7 +225,7 @@ that also means something else in daily speech (โปรด, ตาราง, �
 
 ## Codes of any work
 
-What a standard's or a tool's code is, so a note may use it without a glossary line of its own (`kb add` asks the
+What a standard's or a tool's code is, so a note may use it without a glossary line of its own (`jotjam add` asks the
 meaning of every code a note uses). `<n>` stands for the number: one line says what every such code is.
 
 - UTF-<n> : a Unicode text encoding (UTF-8, UTF-16)

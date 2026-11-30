@@ -1,4 +1,4 @@
-"""kb links."""
+"""jotjam links."""
 
 
 def cases(sample):

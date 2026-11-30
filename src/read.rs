@@ -31,7 +31,7 @@ pub fn library() -> Result<Library, i32> {
 pub fn said_too(lexicon: &Lexicon, query: &str, scope: &str) {
     let found = lexicon.expand(query, scope);
     if !found.is_empty() {
-        eprintln!("{}", clean(&format!("kb: also searched, from the library's dictionary: {}", described(&found))));
+        eprintln!("{}", clean(&format!("jotjam: also searched, from the library's dictionary: {}", described(&found))));
     }
 }
 
@@ -40,9 +40,9 @@ pub fn not_one(lib: &Library, name: &str, found: &[Rc<Note>]) -> i32 {
     if found.is_empty() {
         let near = lib.search(name, &None, Some(&Lexicon::new(lib)), 5);
         let meant = near.iter().take(5).map(|(_, n)| format!("{} ({})", n.ref_, n.title)).collect::<Vec<_>>().join(", ");
-        eprintln!("kb: 0 notes are named {}{}", py::repr(name), if near.is_empty() { String::new() } else { format!(": did you mean {meant}") });
+        eprintln!("jotjam: 0 notes are named {}{}", py::repr(name), if near.is_empty() { String::new() } else { format!(": did you mean {meant}") });
     } else {
-        eprintln!("kb: {} notes are named {}: {}", found.len(), py::repr(name),
+        eprintln!("jotjam: {} notes are named {}: {}", found.len(), py::repr(name),
                   found.iter().take(8).map(|n| n.ref_.as_str()).collect::<Vec<_>>().join(", "));
     }
     2
@@ -54,7 +54,7 @@ pub fn cmd_find(args: &[String]) -> Cmd {
     let Ok(at) = at else { return Ok(bad_in()) };
     let query = free_text(&args)?;
     if py::strip(&query).is_empty() {
-        return Ok(fail("usage: kb find [--in SHELF[:PATH]] [--json] <text>", 64));
+        return Ok(fail("usage: jotjam find [--in SHELF[:PATH]] [--json] <text>", 64));
     }
     let lib = match library() {
         Ok(lib) => lib,
@@ -213,13 +213,13 @@ pub fn cmd_shelves(_args: &[String]) -> Cmd {
     Ok(0)
 }
 
-/// A note, or some of its sections, as `kb context` cites them: each section with its number and lines. An agent
-/// reads with it what a context left out: `kb show <ref> --section 3` (several: 1,3).
+/// A note, or some of its sections, as `jotjam context` cites them: each section with its number and lines. An agent
+/// reads with it what a context left out: `jotjam show <ref> --section 3` (several: 1,3).
 pub fn cmd_show(args: &[String]) -> Cmd {
     let (as_json, args) = flag(args, "--json");
     let (wanted, args) = option(&args, "--section");
     let name = free_text(&args)?;
-    let usage = "usage: kb show <note> [--section N[,N…]] [--json]";
+    let usage = "usage: jotjam show <note> [--section N[,N…]] [--json]";
     if py::strip(&name).is_empty() || wanted.as_ref().is_some_and(|w| !SECTIONS.is_match(w)) {
         return Ok(fail(usage, 64));
     }
@@ -297,16 +297,16 @@ pub fn cmd_show(args: &[String]) -> Cmd {
 
 // --- the dictionary
 
-/// Where the common lexicon is read from: the file KB_LEXICON names, else the one built into this program.
+/// Where the common lexicon is read from: the file JOTJAM_LEXICON names, else the one built into this program.
 fn lexicon_path() -> String {
-    let at = std::env::var("KB_LEXICON").unwrap_or_default();
+    let at = crate::base::env("JOTJAM_LEXICON").unwrap_or_default();
     if at == "off" {
         return "None".into();
     }
     if !at.is_empty() {
         return path_str(&expand_user(&at).to_string_lossy());
     }
-    "(built into kb)".into()
+    "(built into jotjam)".into()
 }
 
 /// What a group of the dictionary is said to mean, if a glossary line defines it.
@@ -333,9 +333,9 @@ fn meanings_of(lib: &Library, word: &str) -> Vec<String> {
     out
 }
 
-/// The library's dictionary. `kb dict <word>`: its confirmed group and where that is said, the pairs the notes
+/// The library's dictionary. `jotjam dict <word>`: its confirmed group and where that is said, the pairs the notes
 /// themselves make with it (and in which notes), what is blocked, near spellings, and the notes that define it.
-/// `kb dict`: every confirmed group. `kb dict --gaps [--days N]`: searches that found little. `kb dict --eval`: how
+/// `jotjam dict`: every confirmed group. `jotjam dict --gaps [--days N]`: searches that found little. `jotjam dict --eval`: how
 /// the mined pairs agree with the confirmed ones, and how many past gaps are answered now.
 pub fn cmd_dict(args: &[String]) -> Cmd {
     let lib = match library() {
@@ -358,15 +358,15 @@ pub fn cmd_dict(args: &[String]) -> Cmd {
         }
         let mined = lexicon.active_pairs();
         let common = lib.ids("select count(distinct grp) from syn where id = 0", &[]).first().copied().unwrap_or(0);
-        eprintln!("kb: {} groups of the library's own; {} pairs mined from the notes; {common} lines of the common lexicon \
-                   (`kb dict <word>` shows any word)", groups.len(), mined.len());
+        eprintln!("jotjam: {} groups of the library's own; {} pairs mined from the notes; {common} lines of the common lexicon \
+                   (`jotjam dict <word>` shows any word)", groups.len(), mined.len());
         return Ok(if groups.is_empty() && mined.is_empty() { 2 } else { 0 });
     }
     let w = lexicon.lookup(word);
     if w.is_empty() {
         let near = lexicon.near(&phrase(word));
         if near.is_empty() {
-            eprintln!("kb: {} is not in the library's dictionary. Add a line `{} = …` to a shelf's glossary (kb add \
+            eprintln!("jotjam: {} is not in the library's dictionary. Add a line `{} = …` to a shelf's glossary (jotjam add \
                        <shelf>:glossary), or an alias to the note that defines it.", py::repr(word), phrase(word));
             return Ok(2);
         }
@@ -420,7 +420,7 @@ pub fn cmd_terms(args: &[String]) -> Cmd {
     let (at, args) = scoped(&args);
     let Ok(at) = at else { return Ok(bad_in()) };
     if !args.is_empty() {
-        return Ok(fail("usage: kb terms [--in SHELF[:PATH]] [--common]", 64));
+        return Ok(fail("usage: jotjam terms [--in SHELF[:PATH]] [--common]", 64));
     }
     let lib = match library() {
         Ok(lib) => lib,
@@ -486,7 +486,7 @@ fn dict_gaps(lib: &Library, lexicon: &Lexicon, args: &[String]) -> i32 {
     let days = match args {
         [] => 30,
         [name, n] if name == "--days" && digits(n).is_some() => digits(n).unwrap_or(30),
-        _ => return fail("usage: kb dict --gaps [--days N]", 64),
+        _ => return fail("usage: jotjam dict --gaps [--days N]", 64),
     };
     let seen = read_gaps(days);
     let mut rows: Vec<(&String, &(usize, String))> = seen.iter().collect();
@@ -564,7 +564,7 @@ pub fn cmd_recent(args: &[String]) -> Cmd {
     let days = match args.as_slice() {
         [] => 7,
         [name, n] if name == "--days" && digits(n).is_some() => digits(n).unwrap_or(7),
-        _ => return Ok(fail("usage: kb recent [--in SHELF[:PATH]] [--days N]", 64)),
+        _ => return Ok(fail("usage: jotjam recent [--in SHELF[:PATH]] [--days N]", 64)),
     };
     let lib = match library() {
         Ok(lib) => lib,

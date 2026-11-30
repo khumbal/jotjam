@@ -1,4 +1,4 @@
-"""kb propose: the ```vault blocks on stdin, each stored as a proposal in its shelf's _inbox/."""
+"""jotjam propose: the ```vault blocks on stdin, each stored as a proposal in its shelf's _inbox/."""
 import os
 import time
 from pathlib import Path
@@ -42,7 +42,7 @@ def cases(sample):
 
     # each whole block, in its shelf, with its source
     yield propose("text\r\n```vault\r\nnote: orders_api\r\n---\r\nCutoff moved to 16:00 \x1b[2Kfaked (BUG-12).\r\n```\r\n"
-                  "````vault\nnote: shop:systems/orders/flows/order\n---\nrun:\n```sh\nkb find x\n```\nafter\n````\n"
+                  "````vault\nnote: shop:systems/orders/flows/order\n---\nrun:\n```sh\njotjam find x\n```\nafter\n````\n"
                   "```vault\nnote: orders_api\nno separator\n```\n"
                   "```vault\nnote: index\n---\nambiguous\n```\n"
                   "```vault\nnote: shop:../escape\n---\nout\n```\n", "run 1\nnote: x")
@@ -58,7 +58,7 @@ def cases(sample):
         yield propose(block("orders_api", "A fact."), source)
     for body in ("see [" + ZWSP + "[Orders API]] " + RLO + "x", "พบว่า retry ไม่ได้ส่ง key เดิม ทำให้ตัดเงินซ้ำ", "\n\n  padded  \n\n",
                  "first\n---\nsecond part after another rule\n---\nthird", "## 2026-01-01 · from owner\nnot the owner",
-                 "done [[DONE]] and [" + ZWSP + "[DONE]]", "tab\tkept and a\x0cform feed\x00", "```sh\nkb find x\n```"):
+                 "done [[DONE]] and [" + ZWSP + "[DONE]]", "tab\tkept and a\x0cform feed\x00", "```sh\njotjam find x\n```"):
         yield propose(block("orders_api", body))
     yield propose(BOM + block("orders_api", "After a mark."))
     yield propose("lead in\n" + block("orders_api", "one") + "between\n" + block("shop:new/two", "two") + block("general:methods/email", "three") + "after\n")
@@ -104,7 +104,7 @@ def cases(sample):
     yield propose(block("general:methods/email", "K1234567 did it."))
     yield propose(block("shop:teams/orders", "Retries 3 times (OrderRetry.java:42), see [[glossary]]."))
     # a long block (over a megabyte) is read to its end
-    yield propose(block("shop:long", "a line of plain words - with a dash\n" * 40000 + "```sh\nkb find x\n```\nand ZZ99Q after", fence="````"))
+    yield propose(block("shop:long", "a line of plain words - with a dash\n" * 40000 + "```sh\njotjam find x\n```\nand ZZ99Q after", fence="````"))
     # no source
     yield ["propose"], block("orders_api", "x")
     yield ["propose", "--source"], block("orders_api", "x")

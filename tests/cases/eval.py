@@ -1,4 +1,4 @@
-"""kb eval: questions whose answers are known, in files written here before the cases run (both programs read the
+"""jotjam eval: questions whose answers are known, in files written here before the cases run (both programs read the
 same files; the command writes nothing)."""
 import atexit
 import shutil
@@ -76,7 +76,7 @@ BUDGETS = ["0", "1", "120", "300", "800", "20000"]
 
 def written(sample):
     """The folder of the questions files, made once and removed when the run ends."""
-    folder = Path(tempfile.mkdtemp(prefix="kb-parity-eval-"))
+    folder = Path(tempfile.mkdtemp(prefix="jotjam-parity-eval-"))
     atexit.register(shutil.rmtree, folder, True)
     for name, raw in FILES.items():
         (folder / name).write_bytes(raw)

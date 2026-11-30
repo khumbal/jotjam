@@ -1,4 +1,4 @@
-"""kb dict. `--gaps` and `--eval` read gaps.tsv beside the index, which `kb find` writes: each of their cases has an
+"""jotjam dict. `--gaps` and `--eval` read gaps.tsv beside the index, which `jotjam find` writes: each of their cases has an
 index of its own (`cache`), so that no other case's search is in it."""
 import datetime
 import os
@@ -9,15 +9,15 @@ OWN = {"cache": {}}     # an index of its own, nothing beside it yet
 
 
 def gaps():
-    """A gaps.tsv as searches would have left it over the last months, and lines no kb wrote."""
-    # the kbs run with TZ=UTC; a recorded run fixes the day (KB_TODAY)
-    today = datetime.date.fromisoformat(os.environ["KB_TODAY"]) if os.environ.get("KB_TODAY") \
+    """A gaps.tsv as searches would have left it over the last months, and lines no jotjam wrote."""
+    # the kbs run with TZ=UTC; a recorded run fixes the day (JOTJAM_TODAY)
+    today = datetime.date.fromisoformat(os.environ["JOTJAM_TODAY"]) if os.environ.get("JOTJAM_TODAY") \
         else datetime.datetime.now(datetime.timezone.utc).date()
     ago = lambda days: (today - datetime.timedelta(days=days)).isoformat()
     lines = [f"{ago(0)}\t0\tzzzunknown", f"{ago(3)}\t0\tZZZunknown", f"{ago(1)}\t0\t zzzunknown. ", f"{ago(30)}\t1\temial",
              f"{ago(31)}\t2\tweb site", f"{ago(31)}\t2\tweb  site", f"{ago(90)}\t0\tสต็อกติดล", f"{ago(91)}\t0\tan old question",
              f"{ago(2)}\t1\tอีเมล์", f"{ago(2)}\t2\trefund", f"{ago(5)}\t0\thaircut price", f"{ago(4)}\t0\tordrs apii retries",
-             # what no kb wrote: no tab, one tab, no question, no date, a date that is none, tabs in the question
+             # what no jotjam wrote: no tab, one tab, no question, no date, a date that is none, tabs in the question
              "no tabs here", f"{ago(0)}\tonly-one-tab", f"{ago(0)}\t0\t", "", "\t0\tno date", "9999-99-99\t0\ta date that is none",
              f"{ago(0)}\t0\ta question\twith\ttabs", "yesterday\t0\tworded date",
              # line ends of other machines, and the marks Python's splitlines takes for one
@@ -65,11 +65,11 @@ def cases(sample):
                 ["dict", "--gaps", "--days", "7", "x"], ["dict", "--gaps", "--json"], ["dict", "--gaps", "--"],
                 ["dict", "--gaps", "--gaps"], ["dict", "--gaps", "--eval"], ["dict", "--gaps", "--days", ""])
     # the common lexicon: none, the one built in, one named the long way, one in the home folder
-    for env, more in (({"KB_LEXICON": "off"}, OWN), ({"KB_LEXICON": ""}, OWN), ({"KB_LEXICON": f"{ROOT}//tests/./lexicon.md"}, OWN),
-                      ({"KB_LEXICON": "~/cache//lexicon.md"}, {"cache": {"lexicon.md": "- cutoff = cut-off = closing time : when it closes\n"}}),
-                      ({"KB_LEXICON": "/nonexistent/lexicon.md"}, OWN)):
+    for env, more in (({"JOTJAM_LEXICON": "off"}, OWN), ({"JOTJAM_LEXICON": ""}, OWN), ({"JOTJAM_LEXICON": f"{ROOT}//tests/./lexicon.md"}, OWN),
+                      ({"JOTJAM_LEXICON": "~/cache//lexicon.md"}, {"cache": {"lexicon.md": "- cutoff = cut-off = closing time : when it closes\n"}}),
+                      ({"JOTJAM_LEXICON": "/nonexistent/lexicon.md"}, OWN)):
         yield from ((argv, "", {"env": env, **more}) for argv in (["dict"], ["dict", "cutoff"], ["dict", "web"], ["dict", "--eval"]))
     # no shelf registered: nothing of the library's own
-    none = {"KB_SHELVES": "/nonexistent/kb/shelves"}
-    yield from ((argv, "", {"env": env, **OWN}) for env in (none, {**none, "KB_LEXICON": "off"})
+    none = {"JOTJAM_SHELVES": "/nonexistent/jotjam/shelves"}
+    yield from ((argv, "", {"env": env, **OWN}) for env in (none, {**none, "JOTJAM_LEXICON": "off"})
                 for argv in (["dict"], ["dict", "cutoff"], ["dict", "--eval"], ["dict", "--gaps"]))

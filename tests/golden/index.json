@@ -1,6 +1,6 @@
 {
  "Thai words · the first build": {
-  "meta": "4 rows, sha256 39ab82abb0bcbad29f940a4ddae203702192b49e16834ac59763eda5456bd71f",
+  "meta": "4 rows, sha256 c28416736dd6bef47a69acad5327f82752ebac2943d79f1450e158cc079ff036",
   "shelf": "1 rows, sha256 4c23ca0a016f83ddf4ba888c0fcf8a6b8f529ca12ba7e1a557925e0937b2106b",
   "note": "153 rows, sha256 ac1e2386615d49aa3a416f0eeb693034afa6c50b8c029a77e3e0844a2458ebe3",
   "name": "255 rows, sha256 830d8de570fb3f162a5b478946be482b6cda23face1e1cce00d18e26a4b3ae44",
@@ -16,7 +16,7 @@
   "fts": "1048 rows, sha256 e5b8f807201ea4ff02c5133e620afef6410877a015ed58ff069962ea72273e77"
  },
  "Thai words · an edit and a new file, not committed": {
-  "meta": "4 rows, sha256 39ab82abb0bcbad29f940a4ddae203702192b49e16834ac59763eda5456bd71f",
+  "meta": "4 rows, sha256 c28416736dd6bef47a69acad5327f82752ebac2943d79f1450e158cc079ff036",
   "shelf": "1 rows, sha256 78faa8bbed8eedfc4d65759ee341ccf71d40a59be363644cd724245b7d35e6aa",
   "note": "154 rows, sha256 9f91866aab7bd189a457c1977a65ea0ee9611092e33d6287016064a2556784f9",
   "name": "258 rows, sha256 91be76721dfa804d35168e6ddb631db052ec4933f72268d9085b3312b895f39e",
@@ -32,7 +32,7 @@
   "fts": "1062 rows, sha256 0905935d81df8aa5a3702cf4352de587e3a8340a29a39498099a3594d2d8d9ee"
  },
  "Thai words · the same, committed": {
-  "meta": "4 rows, sha256 39ab82abb0bcbad29f940a4ddae203702192b49e16834ac59763eda5456bd71f",
+  "meta": "4 rows, sha256 c28416736dd6bef47a69acad5327f82752ebac2943d79f1450e158cc079ff036",
   "shelf": "1 rows, sha256 24298240e613e437f3d01a2b2e5ce7ec2e0db64fa566128f6079159e581126e5",
   "note": "154 rows, sha256 9f91866aab7bd189a457c1977a65ea0ee9611092e33d6287016064a2556784f9",
   "name": "258 rows, sha256 91be76721dfa804d35168e6ddb631db052ec4933f72268d9085b3312b895f39e",
@@ -48,7 +48,7 @@
   "fts": "1062 rows, sha256 0905935d81df8aa5a3702cf4352de587e3a8340a29a39498099a3594d2d8d9ee"
  },
  "Thai words · a delete and a move committed, a rewrite not": {
-  "meta": "4 rows, sha256 39ab82abb0bcbad29f940a4ddae203702192b49e16834ac59763eda5456bd71f",
+  "meta": "4 rows, sha256 c28416736dd6bef47a69acad5327f82752ebac2943d79f1450e158cc079ff036",
   "shelf": "1 rows, sha256 878629ee1321191415ecf31372b9cc1e11d209d89ebdd873ae88e5c6ba28fbfd",
   "note": "153 rows, sha256 95084e28df8a5047c61c8a355f34f65ac691d3bff65026c01cd9dfbb778571c5",
   "name": "257 rows, sha256 e07bac8eb808d7e586f5e240493499d7b476a4c40f5dd644b79fb5a23586268b",
@@ -64,7 +64,7 @@
   "fts": "1054 rows, sha256 feafee390882c4b7828bc39e5ba522a2654f2507624699e4c8ae1120d3d43c2c"
  },
  "Thai words · only a file's time moved, then a full check": {
-  "meta": "4 rows, sha256 39ab82abb0bcbad29f940a4ddae203702192b49e16834ac59763eda5456bd71f",
+  "meta": "4 rows, sha256 c28416736dd6bef47a69acad5327f82752ebac2943d79f1450e158cc079ff036",
   "shelf": "1 rows, sha256 4c23ca0a016f83ddf4ba888c0fcf8a6b8f529ca12ba7e1a557925e0937b2106b",
   "note": "153 rows, sha256 95084e28df8a5047c61c8a355f34f65ac691d3bff65026c01cd9dfbb778571c5",
   "name": "257 rows, sha256 e07bac8eb808d7e586f5e240493499d7b476a4c40f5dd644b79fb5a23586268b",
@@ -80,7 +80,7 @@
   "fts": "1054 rows, sha256 feafee390882c4b7828bc39e5ba522a2654f2507624699e4c8ae1120d3d43c2c"
  },
  "Thai off · the first build": {
-  "meta": "4 rows, sha256 939b4cfc50a0b478c98b264fb2e54826bad723c3041282e32e1e5e8e11f12a6e",
+  "meta": "4 rows, sha256 1bbcf04940188030d4d92219a9bf24fc2a79cc7a03be2c3881cdf62753abc3cf",
   "shelf": "1 rows, sha256 4c23ca0a016f83ddf4ba888c0fcf8a6b8f529ca12ba7e1a557925e0937b2106b",
   "note": "153 rows, sha256 ac1e2386615d49aa3a416f0eeb693034afa6c50b8c029a77e3e0844a2458ebe3",
   "name": "255 rows, sha256 830d8de570fb3f162a5b478946be482b6cda23face1e1cce00d18e26a4b3ae44",
@@ -96,7 +96,7 @@
   "fts": "960 rows, sha256 08785bd2bd72ec8e8244a01c0439175da73dbf81fbec0c0630a44a29411ec386"
  },
  "Thai off · an edit and a new file, not committed": {
-  "meta": "4 rows, sha256 939b4cfc50a0b478c98b264fb2e54826bad723c3041282e32e1e5e8e11f12a6e",
+  "meta": "4 rows, sha256 1bbcf04940188030d4d92219a9bf24fc2a79cc7a03be2c3881cdf62753abc3cf",
   "shelf": "1 rows, sha256 78faa8bbed8eedfc4d65759ee341ccf71d40a59be363644cd724245b7d35e6aa",
   "note": "154 rows, sha256 9f91866aab7bd189a457c1977a65ea0ee9611092e33d6287016064a2556784f9",
   "name": "258 rows, sha256 91be76721dfa804d35168e6ddb631db052ec4933f72268d9085b3312b895f39e",
@@ -112,7 +112,7 @@
   "fts": "973 rows, sha256 686cc3abdbd498be24ddb5f677e4ad94e41591f8ff32543aae05f0d5c3d2b268"
  },
  "Thai off · the same, committed": {
-  "meta": "4 rows, sha256 939b4cfc50a0b478c98b264fb2e54826bad723c3041282e32e1e5e8e11f12a6e",
+  "meta": "4 rows, sha256 1bbcf04940188030d4d92219a9bf24fc2a79cc7a03be2c3881cdf62753abc3cf",
   "shelf": "1 rows, sha256 24298240e613e437f3d01a2b2e5ce7ec2e0db64fa566128f6079159e581126e5",
   "note": "154 rows, sha256 9f91866aab7bd189a457c1977a65ea0ee9611092e33d6287016064a2556784f9",
   "name": "258 rows, sha256 91be76721dfa804d35168e6ddb631db052ec4933f72268d9085b3312b895f39e",
@@ -128,7 +128,7 @@
   "fts": "973 rows, sha256 686cc3abdbd498be24ddb5f677e4ad94e41591f8ff32543aae05f0d5c3d2b268"
  },
  "Thai off · a delete and a move committed, a rewrite not": {
-  "meta": "4 rows, sha256 939b4cfc50a0b478c98b264fb2e54826bad723c3041282e32e1e5e8e11f12a6e",
+  "meta": "4 rows, sha256 1bbcf04940188030d4d92219a9bf24fc2a79cc7a03be2c3881cdf62753abc3cf",
   "shelf": "1 rows, sha256 878629ee1321191415ecf31372b9cc1e11d209d89ebdd873ae88e5c6ba28fbfd",
   "note": "153 rows, sha256 95084e28df8a5047c61c8a355f34f65ac691d3bff65026c01cd9dfbb778571c5",
   "name": "257 rows, sha256 e07bac8eb808d7e586f5e240493499d7b476a4c40f5dd644b79fb5a23586268b",
@@ -144,7 +144,7 @@
   "fts": "967 rows, sha256 769a28a450c04a9209537cec7dcd3e0f8c58ee6ac31e542bfeb2fdd8cd20838e"
  },
  "Thai off · only a file's time moved, then a full check": {
-  "meta": "4 rows, sha256 939b4cfc50a0b478c98b264fb2e54826bad723c3041282e32e1e5e8e11f12a6e",
+  "meta": "4 rows, sha256 1bbcf04940188030d4d92219a9bf24fc2a79cc7a03be2c3881cdf62753abc3cf",
   "shelf": "1 rows, sha256 4c23ca0a016f83ddf4ba888c0fcf8a6b8f529ca12ba7e1a557925e0937b2106b",
   "note": "153 rows, sha256 95084e28df8a5047c61c8a355f34f65ac691d3bff65026c01cd9dfbb778571c5",
   "name": "257 rows, sha256 e07bac8eb808d7e586f5e240493499d7b476a4c40f5dd644b79fb5a23586268b",

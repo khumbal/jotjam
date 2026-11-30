@@ -95,18 +95,18 @@ fn int_of(v: &Value) -> Result<String, String> {
             let t = crate::py::strip(s).replace('_', "");
             match t.parse::<i64>() {
                 Ok(n) if !s.contains("__") => Ok(n.to_string()),
-                _ => Err(format!("kb failed: ValueError: invalid literal for int() with base 10: {}", crate::py::repr(s))),
+                _ => Err(format!("jotjam failed: ValueError: invalid literal for int() with base 10: {}", crate::py::repr(s))),
             }
         }
         other => Err(format!(
-            "kb failed: TypeError: int() argument must be a string, a bytes-like object or a real number, not '{}'",
+            "jotjam failed: TypeError: int() argument must be a string, a bytes-like object or a real number, not '{}'",
             if other.is_array() { "list" } else if other.is_object() { "dict" } else { "NoneType" }
         )),
     }
 }
 
 fn tools() -> Vec<Value> {
-    let writes = std::env::var("KB_MCP_WRITE").unwrap_or_default() != "off";
+    let writes = crate::base::env("JOTJAM_MCP_WRITE").unwrap_or_default() != "off";
     SPEC["tools"]
         .as_array()
         .unwrap()
@@ -116,13 +116,13 @@ fn tools() -> Vec<Value> {
         .collect()
 }
 
-/// A kb command run as this program, its output read: (exit code, stdout, stderr).
+/// A jotjam command run as this program, its output read: (exit code, stdout, stderr).
 fn run_captured(argv: &[String], stdin: &str) -> (i32, String, String) {
-    let Ok(exe) = std::env::current_exe() else { return (1, String::new(), "kb: cannot find itself to run a command".into()) };
+    let Ok(exe) = std::env::current_exe() else { return (1, String::new(), "jotjam: cannot find itself to run a command".into()) };
     let child = Command::new(exe).args(argv).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-    let Ok(mut child) = child else { return (1, String::new(), "kb: cannot start a command".into()) };
+    let Ok(mut child) = child else { return (1, String::new(), "jotjam: cannot start a command".into()) };
     if let Some(mut pipe) = child.stdin.take() {
-        // a command that leaves before it reads its stdin (`kb add` with no source) must not end this server: the
+        // a command that leaves before it reads its stdin (`jotjam add` with no source) must not end this server: the
         // write then fails, with no signal
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
         let _ = pipe.write_all(stdin.as_bytes());
@@ -135,11 +135,11 @@ fn run_captured(argv: &[String], stdin: &str) -> (i32, String, String) {
             String::from_utf8_lossy(&out.stdout).into_owned(),
             String::from_utf8_lossy(&out.stderr).into_owned(),
         ),
-        Err(_) => (1, String::new(), "kb: the command was lost".into()),
+        Err(_) => (1, String::new(), "jotjam: the command was lost".into()),
     }
 }
 
-/// ([texts], is_error) of one tool call: the answer first, then what kb said beside it (what the dictionary added,
+/// ([texts], is_error) of one tool call: the answer first, then what jotjam said beside it (what the dictionary added,
 /// a note that it was not found), so a JSON answer stays plain JSON.
 fn call(name: &str, a: &Map<String, Value>) -> Result<(Vec<String>, bool), String> {
     // an agent's text goes after `--`: a question that is or starts like an option (--json, --force) stays text
@@ -149,17 +149,17 @@ fn call(name: &str, a: &Map<String, Value>) -> Result<(Vec<String>, bool), Strin
         if truthy(a.get(key)) { Ok(vec![s(flag), int_of(&a[key])?]) } else { Ok(Vec::new()) }
     };
     let argv: Vec<String> = match name {
-        "kb_context" => [vec![s("context")], scope, number("budget", "--budget")?, vec![s("--"), text_of(a, "question")]].concat(),
-        "kb_find" => [vec![s("find"), s("--json")], scope, vec![s("--"), text_of(a, "query")]].concat(),
-        "kb_show" => {
+        "jotjam_context" => [vec![s("context")], scope, number("budget", "--budget")?, vec![s("--"), text_of(a, "question")]].concat(),
+        "jotjam_find" => [vec![s("find"), s("--json")], scope, vec![s("--"), text_of(a, "query")]].concat(),
+        "jotjam_show" => {
             let section = if truthy(a.get("section")) { vec![s("--section"), text_of(a, "section")] } else { Vec::new() };
             [vec![s("show")], section, vec![s("--"), text_of(a, "note")]].concat()
         }
-        "kb_related" => vec![s("related"), s("--json"), s("--"), text_of(a, "note")],
-        "kb_recent" => [vec![s("recent"), s("--json")], scope, number("days", "--days")?].concat(),
-        "kb_terms" => [vec![s("terms"), s("--json")], scope].concat(),
-        "kb_dict" => vec![s("dict"), s("--"), text_of(a, "word")],
-        "kb_add" if tools().iter().any(|t| t["name"] == "kb_add") => {
+        "jotjam_related" => vec![s("related"), s("--json"), s("--"), text_of(a, "note")],
+        "jotjam_recent" => [vec![s("recent"), s("--json")], scope, number("days", "--days")?].concat(),
+        "jotjam_terms" => [vec![s("terms"), s("--json")], scope].concat(),
+        "jotjam_dict" => vec![s("dict"), s("--"), text_of(a, "word")],
+        "jotjam_add" if tools().iter().any(|t| t["name"] == "jotjam_add") => {
             let (code, out, err) = run_captured(&[s("add"), s("--source"), text_of(a, "source"), s("--"), text_of(a, "note")], &text_of(a, "text"));
             let said = crate::py::strip(&format!("{out}{err}")).to_string();
             return Ok((vec![if said.is_empty() { s(if code == 0 { "committed" } else { "not written" }) } else { said }], code != 0));
@@ -173,11 +173,11 @@ fn call(name: &str, a: &Map<String, Value>) -> Result<(Vec<String>, bool), Strin
         return Ok(([vec![out], said].concat(), false));
     }
     if code == 2 && !err.contains("notes are named") {   // nothing answers: an answer, not a failure
-        let told = if name == "kb_context" { out } else { String::new() };   // no answer, yet whom to ask
+        let told = if name == "jotjam_context" { out } else { String::new() };   // no answer, yet whom to ask
         let empty = SPEC["empty"].get(name).and_then(Value::as_str).unwrap_or("Nothing in the library answers that.");
         return Ok(([vec![if told.is_empty() { s(empty) } else { told }], said].concat(), false));
     }
-    Ok((if said.is_empty() { vec![if out.is_empty() { format!("kb {} failed ({code})", argv[0]) } else { out }] } else { said }, true))
+    Ok((if said.is_empty() { vec![if out.is_empty() { format!("jotjam {} failed ({code})", argv[0]) } else { out }] } else { said }, true))
 }
 
 /// The answer to one JSON-RPC message (None for a notification).
@@ -196,7 +196,7 @@ fn reply(message: &Value) -> Option<Value> {
             let versions = SPEC["versions"].as_array().unwrap();
             let wanted = params.get("protocolVersion").filter(|v| versions.contains(v)).unwrap_or(&versions[0]);
             json!({"protocolVersion": wanted, "capabilities": {"tools": {"listChanged": false}},
-                   "serverInfo": {"name": "kb", "version": INDEX_VERSION}, "instructions": SPEC["guide"]})
+                   "serverInfo": {"name": "jotjam", "version": INDEX_VERSION}, "instructions": SPEC["guide"]})
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools": tools()}),
@@ -204,7 +204,7 @@ fn reply(message: &Value) -> Option<Value> {
             let name = params.get("name").map(py_str).unwrap_or_else(|| "None".into());
             let (texts, error) = match params.get("arguments") {
                 Some(args) if truthy(Some(args)) && !args.is_object() => (
-                    vec![format!("kb failed: AttributeError: '{}' object has no attribute 'get'", match args {
+                    vec![format!("jotjam failed: AttributeError: '{}' object has no attribute 'get'", match args {
                         Value::Array(_) => "list",
                         Value::String(_) => "str",
                         Value::Bool(_) => "bool",
@@ -228,7 +228,7 @@ fn reply(message: &Value) -> Option<Value> {
 /// Serve the library to an agent as MCP tools over stdin/stdout (one JSON-RPC message a line), until stdin ends.
 pub fn cmd_mcp(args: &[String]) -> i32 {
     if !args.is_empty() {
-        return fail("usage: kb mcp", 64);
+        return fail("usage: jotjam mcp", 64);
     }
     let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
     for line in stdin.lock().lines() {

@@ -1,4 +1,4 @@
-"""kb reject: the owner's no to one proposal, in a terminal, with the nonce typed back (no terminal: inbox.py)."""
+"""jotjam reject: the owner's no to one proposal, in a terminal, with the nonce typed back (no terminal: inbox.py)."""
 from cases import _writing
 
 ISOLATED = True

@@ -1,4 +1,4 @@
-"""kb inbox: the proposals that wait. And the owner's commands (accept, reject, new, init) with no terminal: none
+"""jotjam inbox: the proposals that wait. And the owner's commands (accept, reject, new, init) with no terminal: none
 of them writes (their cases in a terminal are in their own files)."""
 from cases import _writing
 

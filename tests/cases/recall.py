@@ -1,4 +1,4 @@
-"""kb recall: what a text names, for a person, and as a prompt hook (the event on stdin, a record of each session
+"""jotjam recall: what a text names, for a person, and as a prompt hook (the event on stdin, a record of each session
 beside the index). Most cases are several commands in turn on one copy of the library: a copy and its index cost
 more than a command."""
 import json
@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 ISOLATED = True     # the hook keeps a record beside the index: each case has its own
-ENV = {"KB_HOOK_SYNC": "60"}    # the hook's three seconds for git can run out on a busy machine: here they never do
+ENV = {"JOTJAM_HOOK_SYNC": "60"}    # the hook's three seconds for git can run out on a busy machine: here they never do
 
 BUDGETS = ["0", "1", "60", "120", "300", "4000"]
 # beyond sample.finds: what a prompt names — an identifier, an error code, a ticket, an MR, an alias, a glossary
@@ -142,12 +142,12 @@ def batches(commands, n=10):
 
 def cases(sample):
     hook, ready = ["recall", "--hook"], ["recall", "zzzunknown"]
-    # the index read as it is, and a kb left running behind (`kb index --quick`): the index is in step before (the
-    # first command) and the hook is the last command, so whenever the kb behind does its work the hook reads the same
-    yield [ready, hook], ["", event("BUG-231 and X410R")], {"KB_HOOK_SYNC": "0"}
-    yield hook, event("BUG-231"), {"KB_HOOK_SYNC": "0", "KB_CACHE": "off"}     # an index in memory, read empty
+    # the index read as it is, and a jotjam left running behind (`jotjam index --quick`): the index is in step before (the
+    # first command) and the hook is the last command, so whenever the jotjam behind does its work the hook reads the same
+    yield [ready, hook], ["", event("BUG-231 and X410R")], {"JOTJAM_HOOK_SYNC": "0"}
+    yield hook, event("BUG-231"), {"JOTJAM_HOOK_SYNC": "0", "JOTJAM_CACHE": "off"}     # an index in memory, read empty
     for late in ("0.0", "-1", "nan", "x", "", " 2 ", "1e3", "inf"):
-        yield [ready, hook], ["", event("the PSP dashboard and BUG-250")], {"KB_HOOK_SYNC": late}
+        yield [ready, hook], ["", event("the PSP dashboard and BUG-250")], {"JOTJAM_HOOK_SYNC": late}
     # for a person
     prompts = sample.finds + NAMED + TOLD
     yield from batches(["recall", q] for q in prompts)
@@ -185,7 +185,7 @@ def cases(sample):
     yield [hook] * 4, [event("BUG-231"), event("the order cutoff"), event("BUG-231 and X410R and the cutoff"), event("X410R")]
     yield [hook] * 3, [event("X410R and EC0003"), event("the PSP dashboard and BUG-250"), event("PSP")]
     yield [hook] * 3, [event("BUG-231", ""), event("BUG-231", ""), event("BUG-231", None)]       # no session: no record
-    yield [hook] * 2, [event("BUG-231")] * 2, {"KB_CACHE": "off"}                               # nowhere to keep one
+    yield [hook] * 2, [event("BUG-231")] * 2, {"JOTJAM_CACHE": "off"}                               # nowhere to keep one
     yield [hook] * 2, [event("BUG-231", "../../etc/x y"), event("BUG-231", "../../etc/x y")]
     yield [hook] * 2, [event("BUG-231", "ก-ข_1" + "x" * 200), event("BUG-231", "ก-ข_1" + "x" * 120)]
     yield from batches((hook, event("BUG-231", s)) for s in (7, 0, 1.5, True, False, ["a", 1], {"a": None}, "S 1", "a/b", "é", "😀"))

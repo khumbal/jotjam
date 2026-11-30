@@ -1,4 +1,4 @@
-"""kb related."""
+"""jotjam related."""
 
 
 def cases(sample):

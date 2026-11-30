@@ -1,4 +1,4 @@
-//! Thai cut into words (the analyzer `kb+nlpo3`): nlpO3's maximal-matching cutter with PyThaiNLP's word list and
+//! Thai cut into words (the analyzer `jotjam+nlpo3`): nlpO3's maximal-matching cutter with PyThaiNLP's word list and
 //! the library's own Thai names and glossary words. Used only while indexing: a search cuts a Thai run by the
 //! words the index already holds. The data is in `library/thai/` (see its README for where it is from).
 
@@ -8,7 +8,7 @@ use nlpo3::tokenizer::newmm::NewmmTokenizer;
 use nlpo3::tokenizer::tokenizer_trait::Tokenizer;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-pub const NAME: &str = "kb+nlpo3";
+pub const NAME: &str = "jotjam+nlpo3";
 pub const VERSION: &str = "1";
 
 const WORDS: &str = include_str!("../library/thai/words_th.txt");

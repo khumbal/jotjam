@@ -22,10 +22,23 @@ pub fn is_shelf_name(s: &str) -> bool {
         && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
+/// A setting from the environment: `JOTJAM_X`, else `KB_X`, the name it had while the program was called kb.
+pub fn env(name: &str) -> Result<String, std::env::VarError> {
+    match std::env::var(name) {
+        Err(std::env::VarError::NotPresent) => std::env::var(format!("KB_{}", name.strip_prefix("JOTJAM_").unwrap_or(name))),
+        said => said,
+    }
+}
+
+/// Where the shelves are listed: $JOTJAM_SHELVES, else ~/.config/jotjam/shelves — or ~/.config/kb/shelves, where a
+/// library registered under the program's old name still is, while there is no new one.
 pub fn registry() -> PathBuf {
-    match std::env::var_os("KB_SHELVES") {
+    match std::env::var_os("JOTJAM_SHELVES").or_else(|| std::env::var_os("KB_SHELVES")) {
         Some(p) if !p.is_empty() => PathBuf::from(p),
-        _ => home().join(".config").join("kb").join("shelves"),
+        _ => {
+            let (new, old) = (home().join(".config").join("jotjam").join("shelves"), home().join(".config").join("kb").join("shelves"));
+            if !new.exists() && old.is_file() { old } else { new }
+        }
     }
 }
 
@@ -52,7 +65,7 @@ pub fn shelves() -> Vec<(String, PathBuf)> {
             continue;
         }
         let Some((name, path)) = line.split_once('=') else { continue };
-        // a line with no path names the folder kb runs in, as Python's Path("") does
+        // a line with no path names the folder jotjam runs in, as Python's Path("") does
         let path = py::strip(path);
         let (name, path) = (py::strip(name), expand_user(if path.is_empty() { "." } else { path }));
         if is_shelf_name(name) && path.is_dir() {

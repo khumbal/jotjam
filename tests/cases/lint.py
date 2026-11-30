@@ -1,4 +1,4 @@
-"""kb lint. The sample library lints almost clean, so these cases bring their own notes (NOTES): one at least for
+"""jotjam lint. The sample library lints almost clean, so these cases bring their own notes (NOTES): one at least for
 every problem `problems`, `frontmatter_problems`, `secrets_in` and `dictionary_problems` can report, and beside
 each the near miss that is no problem."""
 

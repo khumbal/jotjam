@@ -1,6 +1,7 @@
-//! kb — the knowledge library's program, in Rust. It keeps the same index as the Python kb, so the two work side
-#![allow(dead_code)] // while the port goes on: what a command not ported yet will read
-//! by side while the port goes on: a command ported runs here, any other is handed to the Python kb.
+//! jotjam — the librarian of a knowledge library: plain markdown notes on shelves (git repos), one index, and the
+//! commands an agent or a person reads and writes them with. It was ported from a Python program called kb, whose
+//! answers it still gives (the comments say "the Python kb" where that decided something).
+#![allow(dead_code)]
 
 mod analyze;
 mod base;
@@ -34,7 +35,7 @@ fn usage() -> &'static str {
 fn cmd_index(args: &[String]) -> i32 {
     let mode = args.first().map(String::as_str);
     if args.len() > 1 || !matches!(mode, None | Some("--rebuild") | Some("--quick")) {
-        return fail("usage: kb index [--rebuild | --quick]", 64);
+        return fail("usage: jotjam index [--rebuild | --quick]", 64);
     }
     if mode == Some("--rebuild") {
         index::remove(&index::index_path());
@@ -58,7 +59,7 @@ fn cmd_index(args: &[String]) -> i32 {
 const COMMANDS: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "new", "init", "propose", "inbox", "accept", "reject"];
 fn main() {
     unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);   // `kb find … | head`: the reader has what it wanted
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);   // `jotjam find … | head`: the reader has what it wanted
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(command) = args.first().map(String::as_str) else {
@@ -91,8 +92,8 @@ fn main() {
         "inbox" => Ok(write::cmd_inbox(rest)),
         "accept" => Ok(write::cmd_accept(rest)),
         "reject" => Ok(write::cmd_reject(rest)),
-        "--ported" => {
-            println!("{}", COMMANDS.join("\n"));
+        "--version" | "-V" => {
+            println!("jotjam {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
         _ => {
@@ -107,7 +108,7 @@ fn main() {
             0
         }
         Err(Usage(odd)) => fail(
-            &format!("{odd} is not an option of kb {command} here; text that starts with -- goes after a lone `--` (kb {command} … -- {odd})"),
+            &format!("{odd} is not an option of jotjam {command} here; text that starts with -- goes after a lone `--` (jotjam {command} … -- {odd})"),
             64,
         ),
     };

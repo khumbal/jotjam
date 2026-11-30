@@ -10,8 +10,8 @@ import threading
 from pathlib import Path
 
 # the same name on every commit, whatever the machine's git knows of its user
-ENV = {"GIT_AUTHOR_NAME": "parity", "GIT_AUTHOR_EMAIL": "parity@kb", "GIT_COMMITTER_NAME": "parity",
-       "GIT_COMMITTER_EMAIL": "parity@kb"}
+ENV = {"GIT_AUTHOR_NAME": "parity", "GIT_AUTHOR_EMAIL": "parity@jotjam", "GIT_COMMITTER_NAME": "parity",
+       "GIT_COMMITTER_EMAIL": "parity@jotjam"}
 LOCK = threading.Lock()
 MADE = {}
 
@@ -43,7 +43,7 @@ def templates():
     """The extra shelves, made once: a case's copy of them costs no git command."""
     with LOCK:
         if "at" not in MADE:
-            at = tempfile.mkdtemp(prefix="kb-parity-shelves-")
+            at = tempfile.mkdtemp(prefix="jotjam-parity-shelves-")
             atexit.register(shutil.rmtree, at, True)
             # a commit hook that says no: nothing may be left of a write
             repo(f"{at}/hooked", {"index.md": "---\ntitle: hooked shelf\ntags: [moc]\n---\n\n- [[hooked note]]\n",
@@ -93,7 +93,7 @@ def shelves(home):
 
 
 def proposal(home, shelf, pid, text, ignore=True):
-    """A proposal file as `kb propose` leaves one (or as a hand wrote it)."""
+    """A proposal file as `jotjam propose` leaves one (or as a hand wrote it)."""
     inbox = Path(home, "outer/sub" if shelf == "sub" else shelf, "_inbox")
     inbox.mkdir(exist_ok=True)
     if ignore:
@@ -120,7 +120,7 @@ def answer(shown):
 
 
 def proposals(home):
-    """Proposals waiting in shop's inbox, as an agent's `kb propose` and a careless hand leave them."""
+    """Proposals waiting in shop's inbox, as an agent's `jotjam propose` and a careless hand leave them."""
     def wait(n, text):
         return proposal(home, "shop", f"{P}-{n}", text)
     wait(1, "---\nnote: shop:systems/orders/services/orders-api.md\nsource: run 1\nproposed: 20261123-010000\n---\n\nNew fact.\n")

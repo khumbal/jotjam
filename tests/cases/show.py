@@ -1,4 +1,4 @@
-"""kb show."""
+"""jotjam show."""
 
 
 def cases(sample):
@@ -14,7 +14,7 @@ def cases(sample):
                           "-1", "1 2", "1;2", "1,,2"))
     yield from (["show", "--json", "--section", s, r] for r in some[:3] for s in ("0", "2,3", "9"))
     # §n in the name, read as Python's int() reads it. Left out: a part that is no number (`§x`, `§1,`, `§2§3`),
-    # where the Python kb stops with a ValueError and the Rust kb says how to ask
+    # where the Python kb stops with a ValueError and jotjam says how to ask
     yield from (["show", f"{r}§{part}"] for r in some
                 for part in ("0", "2", "2,3", "", " 2", "2 ", "+2", "-2", "1_0", "9", "๓", "-0", "99999999999999999999", "1, 2"))
     yield from (["show", "--json", "orders api§2"], ["show", "orders api§1", "--section", "2"], ["show", "§2"], ["show", "§"],
@@ -24,6 +24,6 @@ def cases(sample):
                 ["show", "--section", "1"], ["show", "--", "--json"], ["show", "--section", "1", "--", "--section"],
                 ["show", "orders", "api"], ["show", " ORDERS   API "], ["show", "orders api", "--json", "--json"])
     # what is stale is the owner's to say
-    yield from ((["show", r, *more], "", {"env": {"KB_STALE_DAYS": days}})
+    yield from ((["show", r, *more], "", {"env": {"JOTJAM_STALE_DAYS": days}})
                 for r in ("cutoff", "old cutoff rule", "scratchpad", "shop:glossary") for more in ([], ["--json"])
                 for days in ("0", "1", "30", "100000", "abc", ""))

@@ -1,4 +1,4 @@
-"""kb accept: the owner's yes to one proposal, in a terminal, with the nonce typed back (no terminal: inbox.py)."""
+"""jotjam accept: the owner's yes to one proposal, in a terminal, with the nonce typed back (no terminal: inbox.py)."""
 import os
 from pathlib import Path
 

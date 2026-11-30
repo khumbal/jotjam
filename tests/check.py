@@ -1,24 +1,24 @@
-r"""Does kb still answer as it did? Runs every command's cases on a sample library and compares what kb prints
+r"""Does jotjam still answer as it did? Runs every command's cases on a sample library and compares what jotjam prints
 (stdout, stderr), how it exits and what it leaves on the shelves with what was recorded in `tests/golden/`.
 
-    python3 tests/check.py [command …] [--kb path/to/kb] [--show N] [-k text]
+    python3 tests/check.py [command …] [--jotjam path/to/jotjam] [--show N] [-k text]
     python3 tests/check.py --record [command …]     write the record again, once a changed answer is the right one:
                                                     the diff of tests/golden/ is then what the change did
     … --golden DIR --full                           keep the record somewhere else, every text whole (to compare
                                                     two builds by hand)
 
 The record began as what the Python kb, the reference then, answered to the same cases. Every case runs as on one
-fixed day (KB_TODAY) with the lexicon as it was when recorded (tests/lexicon.md), so neither the calendar nor a new
+fixed day (JOTJAM_TODAY) with the lexicon as it was when recorded (tests/lexicon.md), so neither the calendar nor a new
 line of `library/lexicon.md` changes an answer. With no command, every command with cases. A command's cases are in
 `tests/cases/<command>.py`:
 
     def cases(sample):          # sample.refs, sample.names, sample.finds, sample.scopes, sample.notes
-        yield ["show", "orders api"]                    # the words after `kb`
+        yield ["show", "orders api"]                    # the words after `jotjam`
         yield ["add", "shop:x", "--source", "run 1"], "the text on stdin\n"
         yield [["find", "zzz"], ["dict", "--gaps"]]     # several commands, one after another on the same index:
                                                         # every exit code and all they print is compared
         yield [["recall", "x"], ["recall", "--hook"]], ["", "{…}"]      # … each with its own stdin
-        yield ["dict", "--gaps"], "", {"env": {"KB_STALE_DAYS": "30"},          # more environment for this case
+        yield ["dict", "--gaps"], "", {"env": {"JOTJAM_STALE_DAYS": "30"},          # more environment for this case
                                        "cache": {"gaps.tsv": "2026-01-01\t0\tzzz\n"}}    # files beside its index:
                                                         # a case with `cache` (even {}) runs as ISOLATED says
         yield ["tree", "--format", "html"], "", {}, "pages/*.html"      # and the files it writes in the cache, by a
@@ -30,7 +30,7 @@ line of `library/lexicon.md` changes an answer. With no command, every command w
     def left(home):     # with ISOLATED: what else a case left that is compared (a file beside the index)
     TTY = True          # each case runs in a terminal (a command only the owner may run); what the terminal shows
                         # is compared, stdout and stderr together
-    ENV = {"KB_STALE_DAYS": "30"}                       # more environment for every case
+    ENV = {"JOTJAM_STALE_DAYS": "30"}                       # more environment for every case
     MASK = r"\d+\.\ds"                                  # what in the output is no part of the answer (a time taken)
     NOTES = {"shop": {"bad/open.md": "---\ntitle: open\n"}, "general": {"bad/bytes.md": b"\xff"}}
                         # more notes for these cases only (text, or bytes for a file that is not UTF-8), committed on
@@ -68,10 +68,10 @@ def take(name, default=None):
     return default
 
 
-RUST = take("--kb", os.environ.get("KB_BIN") or str(ROOT / "target" / "release" / "kb"))
+RUST = take("--jotjam", os.environ.get("JOTJAM_BIN") or str(ROOT / "target" / "release" / "jotjam"))
 SHOW = int(take("--show", "3"))
 ONLY = take("-k")
-# --record: what kb answers to every case is written to tests/golden/; otherwise it is compared with what is there.
+# --record: what jotjam answers to every case is written to tests/golden/; otherwise it is compared with what is there.
 # --golden DIR keeps the record somewhere else, and --full keeps every text whole (to compare two kbs by hand).
 GOLDEN = "record" if "--record" in ARGV else "check"
 FOLDER = Path(take("--golden", str(ROOT / "tests" / "golden")))
@@ -80,7 +80,7 @@ ARGV[:] = [a for a in ARGV if a not in ("--record", "--check", "--full")]
 DAY = "2026-11-30"
 if os.environ.get("PYTHONHASHSEED") != "0":         # the cases come in one order and one choice, whatever a set's order
     os.execve(sys.executable, [sys.executable, *sys.argv], {**os.environ, "PYTHONHASHSEED": "0"})
-os.environ["KB_TODAY"] = DAY                        # a case that writes dates of its own reads the day here
+os.environ["JOTJAM_TODAY"] = DAY                        # a case that writes dates of its own reads the day here
 
 # a small library of an invented shop, with what the commands read: routes, glossaries by scope, cases, links,
 # replacements, Thai and English, a second shelf
@@ -118,12 +118,12 @@ SHOP = {
     "projects/p1/rules/points.md": "---\ntitle: points per order\ntags: [rule]\nas_of: 2026-11-12\n---\n\nOne point per 100 baht. The BOM does not change points.\n",
     "projects/p2/glossary.md": "- BOM = byte order mark : ไบต์นำหน้าไฟล์\n",
     "projects/p2/notes/export.md": "---\ntitle: csv export\nas_of: 2026-11-15\n---\n\nThe export writes a BOM so Excel reads Thai. UTF-8 always.\n",
-    # for `kb map`, `kb atlas`, `kb tree`: a title that tries to break a mermaid block or a page, Thai, a space and
+    # for `jotjam map`, `jotjam atlas`, `jotjam tree`: a title that tries to break a mermaid block or a page, Thai, a space and
     # brackets in a path (a page's name, a file's URI), a path longer than a file's name may be
     "คู่มือ/คืนเงิน ลูกค้า (ฉบับ 2).md": "---\ntitle: วิธี \"คืนเงิน\" [ด่วน] (ฉบับ 2) </script><b>z & [[Boom]] {a}: #1; `x`\ntags: [runbook]\n"
                                     "as_of: 2026-11-18\n---\n\nขั้นตอนคืนเงินแบบด่วน ดู [[refund runbook]] และ [[orders api]]\n",
     "/".join(["ระบบงานที่ยาวมาก"] * 8) + "/note.md": "---\ntitle: deep\nas_of: 2026-11-02\n---\n\nA note deep in folders. See [[orders api]].\n",
-    # for `kb context`: sections longer than their share of a budget (cut), "where to read" sections, a note's own
+    # for `jotjam context`: sections longer than their share of a budget (cut), "where to read" sections, a note's own
     # labels, a code its header lists, a route longer and with more values than a context shows
     "cases/settlement-rejected.md": "---\ntitle: settlement file rejected\naliases: [BUG-250]\ntags: [case]\nas_of: 2026-11-25\ncodes: [EC0003]\n"
                                     "sources: [Settle.java:10-20, BUG-250]\nowner: [payments team, finance ops, the bank desk]\n"
@@ -209,7 +209,7 @@ def write_shelf(root, notes, message="sample"):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
     for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", message]):
-        subprocess.run(["git", "-C", str(root), "-c", "user.name=parity", "-c", "user.email=parity@kb", *args],
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=parity", "-c", "user.email=parity@jotjam", *args],
                        check=True, capture_output=True)
 
 
@@ -272,11 +272,11 @@ def state(shelves):
     return out
 
 
-PLACE = re.compile(r"[^\s\"'=:]*kb-parity-(\w+?)-[A-Za-z0-9_]{8}")     # a folder a case made for itself
+PLACE = re.compile(r"[^\s\"'=:]*jotjam-parity-(\w+?)-[A-Za-z0-9_]{8}")     # a folder a case made for itself
 
 
 def golden(results, commands, missing, fix, tmp):
-    """Record what kb answered, or compare it with what was recorded: a file a command, a line a case
+    """Record what jotjam answered, or compare it with what was recorded: a file a command, a line a case
     (its commands and stdin, then exit code, stdout, stderr and what it left; a long text as its length and hash)."""
     import hashlib
     import json
@@ -317,13 +317,13 @@ def golden(results, commands, missing, fix, tmp):
         new = [k for k in now if k not in then]
         gone = [] if ONLY else [k for k in then if k not in now]
         for k in differ[:SHOW]:
-            print(f"--- kb {k}")
+            print(f"--- jotjam {k}")
             for what, x, y, whole in zip(("exit", "stdout", "stderr", "files"), then[k], now[k], full[k]):
                 if x != y:
                     print(f"  {what}: recorded {str(x)[:700]!r}\n  {what}: now      {str(whole if str(x).startswith('<') else y)[:700]!r}")
         for what, keys in (("not recorded (run with --record once the answer is checked)", new), ("recorded, and no case now", gone)):
             for k in keys[:SHOW]:
-                print(f"--- kb {k}\n  {what}")
+                print(f"--- jotjam {k}\n  {what}")
         failed += len(differ) + len(new) + len(gone)
         print(f"{'DIFFER' if differ or new or gone else 'same  '} {command:8} {len(now) - len(differ) - len(new)}/{len(now)} cases"
               + (f", {len(new)} not recorded" if new else "") + (f", {len(gone)} gone" if gone else ""))
@@ -343,14 +343,14 @@ def main():
             shutil.copytree(os.path.join(tmp, shelf), os.path.join(start, shelf), symlinks=True)
         registry = os.path.join(tmp, "registry")
         Path(registry).write_text(f"shop = {shop}\ngeneral = {general}\n", "utf-8")
-        base = {**os.environ, "KB_SHELVES": registry, "KB_THAI": "off", "TZ": "UTC", "KB_TODAY": DAY,
-                "KB_LEXICON": str(ROOT / "tests" / "lexicon.md"), "GIT_CONFIG_GLOBAL": "/dev/null"}
-        for var in ("CLAUDECODE", "BRIDGE_HOP", "KB_STALE_DAYS", "KB_CACHE", "KB_FRESH"):
+        base = {**os.environ, "JOTJAM_SHELVES": registry, "JOTJAM_THAI": "off", "TZ": "UTC", "JOTJAM_TODAY": DAY,
+                "JOTJAM_LEXICON": str(ROOT / "tests" / "lexicon.md"), "GIT_CONFIG_GLOBAL": "/dev/null"}
+        for var in ("CLAUDECODE", "BRIDGE_HOP", "JOTJAM_STALE_DAYS", "JOTJAM_CACHE", "JOTJAM_FRESH"):
             base.pop(var, None)
         programs = (([RUST], "rs", "0"),)
 
         def env(name, seed="0"):
-            return {**base, "KB_CACHE": os.path.join(tmp, name)}
+            return {**base, "JOTJAM_CACHE": os.path.join(tmp, name)}
         for program, name, _ in programs:
             code, _, err = run(program, ["index"], env(name))
             if code:
@@ -396,8 +396,8 @@ def main():
                 e = {**env(name, seed), **more}
                 if getattr(module, "ISOLATED", False) or "cache" in own:
                     home = isolated(name, k, command)
-                    e.update(KB_SHELVES=os.path.join(home, "registry"), KB_CACHE=os.path.join(home, "cache"), HOME=home)
-                    e.update(more)      # a case's own environment wins (KB_CACHE=off)
+                    e.update(JOTJAM_SHELVES=os.path.join(home, "registry"), JOTJAM_CACHE=os.path.join(home, "cache"), HOME=home)
+                    e.update(more)      # a case's own environment wins (JOTJAM_CACHE=off)
                     setup = getattr(module, "setup", None)
                     if setup:
                         setup(home, argv) if len(inspect.signature(setup).parameters) > 1 else setup(home)
@@ -407,13 +407,13 @@ def main():
                     here = [[a.replace("<home>", home) for a in step] for step in steps(argv)]
                     result = run(program, here if len(here) > 1 or argv and isinstance(argv[0], list) else here[0], e, stdin, tty,
                                  getattr(module, "respond", None))
-                    registry = Path(home, "registry").read_text("utf-8")     # as the case left it: `kb init` adds a shelf
+                    registry = Path(home, "registry").read_text("utf-8")     # as the case left it: `jotjam init` adds a shelf
                     shelves = [line.partition("=")[2].strip() for line in registry.splitlines() if "=" in line]
                     got.append(tuple(x.replace(home, "<home>") if isinstance(x, str) else x for x in result)
                                + (repr(([registry] + state([s for s in shelves if os.path.isdir(s)]),
                                         getattr(module, "left", lambda home: None)(home))).replace(home, "<home>"),))
                 elif written:
-                    cache = e["KB_CACHE"] = os.path.join(tmp, "own", str(k), name)
+                    cache = e["JOTJAM_CACHE"] = os.path.join(tmp, "own", str(k), name)
                     result = run(program, argv, e, stdin, tty)
                     files = [(str(path.relative_to(cache)), path.read_bytes().decode("utf-8", "replace"))
                              for path in sorted(Path(cache).glob(written))]
@@ -427,11 +427,11 @@ def main():
             return command, (argv, stdin, own), *got
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             results = list(pool.map(one, enumerate(todo)))
-        # the caches' own paths, the line a kb says when another holds the index (the cases run together), and
-        # how long `kb index` says it took
+        # the caches' own paths, the line a jotjam says when another holds the index (the cases run together), and
+        # how long `jotjam index` says it took
         fix = lambda out: tuple(re.sub(r" · \d+\.\ds · ", " · <time> · ",
                                        x.replace(os.path.join(tmp, "rs"), "<cache>")
-                                       .replace("kb: another kb is updating the index: reading it as it is\n", ""))
+                                       .replace("jotjam: another jotjam is updating the index: reading it as it is\n", ""))
                                 if isinstance(x, str) else x for x in out)
         sys.exit(golden(results, commands, missing, fix, tmp))
 

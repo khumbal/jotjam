@@ -1,6 +1,6 @@
-"""kb tree."""
+"""jotjam tree."""
 
-OFF = {"KB_CACHE": "off"}       # no cache: the page itself is printed
+OFF = {"JOTJAM_CACHE": "off"}       # no cache: the page itself is printed
 PAGES = "pages/*"               # the page a case writes beside the index
 # beyond sample.scopes: a folder with one note, with Thai in its name, deep; a scope written oddly
 SCOPES = ["shop:", "shop:/runbooks/", "shop:cases", "shop:systems/orders/services", "general:methods", "shop:คู่มือ",
@@ -24,9 +24,9 @@ def cases(sample):
                 for where in wheres[:4] for d in DEPTHS)
     yield from (["tree", "--depth", d, *how] for d in BAD_DEPTHS + GOOD_DEPTHS for how in HOW)
     yield from (["tree", "--in", "shop", *how, "--depth", d] for d in BAD_DEPTHS + GOOD_DEPTHS for how in HOW[:2])
-    # what is stale turns with KB_STALE_DAYS
+    # what is stale turns with JOTJAM_STALE_DAYS
     for days in ("30", "100000", "0", "x", ""):
-        yield from ((["tree", *where, *how], "", {"KB_STALE_DAYS": days, **OFF})
+        yield from ((["tree", *where, *how], "", {"JOTJAM_STALE_DAYS": days, **OFF})
                     for where in ([], ["--in", "shop:projects"]) for how in ([], ["--json"], ["--format", "html"]))
     yield from (["tree", "extra"], ["tree", "--format", "pdf"], ["tree", "--format"], ["tree", "--format", ""],
                 ["tree", "--format", "HTML"], ["tree", "--in"], ["tree", "--in", ""], ["tree", "--jsno"], ["tree", "--help"],

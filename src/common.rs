@@ -18,7 +18,7 @@ static OUR_TAGS: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub fn fail(message: &str, code: i32) -> i32 {
-    eprintln!("kb: {message}");
+    eprintln!("jotjam: {message}");
     code
 }
 
@@ -111,12 +111,13 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 fn local_today() -> (i64, i64, i64) {
-    // a test fixes the day (KB_TODAY=2026-11-30), so what it recorded once reads the same on any other
-    if let Some(day) = std::env::var("KB_TODAY").ok().filter(|d| date_days(d).is_some()) {
+    // a test fixes the day (JOTJAM_TODAY=2026-11-30), so what it recorded once reads the same on any other
+    if let Some(day) = crate::base::env("JOTJAM_TODAY").ok().filter(|d| date_days(d).is_some()) {
         return (day[..4].parse().unwrap_or(1970), day[5..7].parse().unwrap_or(1), day[8..].parse().unwrap_or(1));
     }
     unsafe {
-        let now = libc::time(std::ptr::null_mut());
+        // the exact clock: time() reads a coarse one, which just after a second begins may still say the one before
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&now, &mut tm);
         (tm.tm_year as i64 + 1900, tm.tm_mon as i64 + 1, tm.tm_mday as i64)
@@ -150,7 +151,7 @@ pub fn age_days(as_of: &str) -> Option<i64> {
 }
 
 pub fn stale_days() -> i64 {
-    std::env::var("KB_STALE_DAYS").ok().filter(|v| !v.is_empty()).and_then(|v| py::int(&v)).unwrap_or(365)
+    crate::base::env("JOTJAM_STALE_DAYS").ok().filter(|v| !v.is_empty()).and_then(|v| py::int(&v)).unwrap_or(365)
 }
 
 // --- a command's words
@@ -240,7 +241,7 @@ pub fn gaps_file() -> Option<std::path::PathBuf> {
 }
 
 /// A search that found fewer than three notes is noted beside the index (the question only, on this machine), so
-/// `kb dict --gaps` can show what the library lacks words for.
+/// `jotjam dict --gaps` can show what the library lacks words for.
 pub fn log_gap(query: &str, hits: usize) {
     let Some(f) = gaps_file() else { return };
     if hits >= 3 || py::strip(query).is_empty() {

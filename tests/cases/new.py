@@ -1,4 +1,4 @@
-"""kb new: a note with the frontmatter skeleton, made by the owner in a terminal (no terminal: inbox.py)."""
+"""jotjam new: a note with the frontmatter skeleton, made by the owner in a terminal (no terminal: inbox.py)."""
 import os
 
 from cases import _writing

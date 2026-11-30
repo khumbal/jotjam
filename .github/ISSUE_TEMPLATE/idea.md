@@ -1,6 +1,6 @@
 ---
 name: An idea
-about: something kb could do, or do better
+about: something jotjam could do, or do better
 ---
 
 **What I am trying to do**

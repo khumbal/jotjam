@@ -1,4 +1,4 @@
-"""kb recent. What it lists depends on the day it is run: the sample's sections are dated 2026-10-03 to 2026-11-29
+"""jotjam recent. What it lists depends on the day it is run: the sample's sections are dated 2026-10-03 to 2026-11-29
 (and one in 2031), so the long spans are what still lists them years on."""
 
 

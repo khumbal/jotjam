@@ -14,8 +14,10 @@ use std::sync::LazyLock;
 /// Python's `\w`.
 const W: &str = r"\p{L}\p{N}_";
 
+/// A pattern that may go back as often as a long text asks for: at fancy_regex's own limit (a million steps, a
+/// few hundred kilobytes of text with no match) a search fails, and `find_iter` then gives that failure for ever.
 fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).unwrap()
+    fancy_regex::RegexBuilder::new(pattern).backtrack_limit(usize::MAX).build().unwrap()
 }
 
 fn full(pattern: &str) -> Regex {
@@ -112,7 +114,7 @@ pub fn label_meaning(code: &str, text: &str) -> Option<String> {
          |(?<![A-Za-z0-9_-]){code}`?[ \\t]*\\((?![\\d\\s])((?=[^()\\n]*(?: \\S|[^\\x00-\\x7f]))[^()\\n]{{3,200}})\\)\
          |(?<![A-Za-z0-9_-])`{code}`[ \\t]*=[ \\t]*([^,;·\\n]{{3,200}})"
     );
-    let found = Regex::new(&pattern).ok()?.captures(text).ok()??;
+    let found = fancy_regex::RegexBuilder::new(&pattern).backtrack_limit(usize::MAX).build().ok()?.captures(text).ok()??;
     let said = (1..=3).filter_map(|k| found.get(k)).map(|m| m.as_str()).find(|g| !g.is_empty())?;
     Some(py::first_chars(&py::squeeze(said), 200).to_string())
 }

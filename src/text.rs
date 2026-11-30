@@ -191,8 +191,14 @@ pub fn phrase(text: &str) -> String {
 
 // --- code fences
 
-static CODE_FENCE: LazyLock<fancy_regex::Regex> =
-    LazyLock::new(|| fancy_regex::Regex::new(r"(?sm)^(`{3,}|~{3,}).*?^\1[ \t]*$").unwrap());
+/// A pattern with a look-around or a backreference, free to go back as often as a long note asks for: at
+/// fancy_regex's own limit (a million steps) a search fails — `replace_all` then stops the program, and `find_iter`
+/// gives the failure for ever.
+fn fancy(pattern: &str) -> fancy_regex::Regex {
+    fancy_regex::RegexBuilder::new(pattern).backtrack_limit(usize::MAX).build().unwrap()
+}
+
+static CODE_FENCE: LazyLock<fancy_regex::Regex> = LazyLock::new(|| fancy(r"(?sm)^(`{3,}|~{3,}).*?^\1[ \t]*$"));
 
 /// The text less its fenced code, as `CODE_FENCE.sub("", text)`.
 pub fn without_fences(text: &str) -> std::borrow::Cow<'_, str> {
@@ -436,10 +442,9 @@ pub fn mine_pairs(body: &str, cutter: Option<&crate::thai::ThaiWords>) -> Vec<(S
 // --- ticket and merge-request ids
 
 static REF: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
-    fancy_regex::Regex::new(&format!(
+    fancy(&format!(
         r"(?<![{W}/])(?:[A-Z][A-Z0-9]{{1,9}}-\d{{1,7}}|[{W}.\-]*![0-9]{{1,7}}|MR-?\d{{1,7}}|PR-?\d{{1,7}})(?![{W}\-])"
     ))
-    .unwrap()
 });
 
 /// Ticket and merge-request ids a note mentions (BUG-12, PAY-1043, orders-api!34, MR-7), sorted, each once.

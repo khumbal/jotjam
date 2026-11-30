@@ -84,7 +84,9 @@ def code_meaning(lib, code, scope, shelf):
             return n.title, n.ref, scope_of(n.shelf, "glossary.md")    # the shelf, as its glossary holds
     if not hasattr(lib, "listed_codes"):
         lib.listed_codes = {}
-        for n in lib.all(None):
+        # only the notes whose header lists codes are read: a library of a million notes has a few hundred of them
+        for n in lib.ordered(lib.notes(i for (i,) in lib.db.execute(
+                "select id from note where meta like '%\"codes\"%'"))):
             for c in as_list(n.meta.get("codes")):
                 lib.listed_codes.setdefault(phrase(str(c)), []).append(n)
     n = next((n for n in lib.listed_codes.get(word, []) if n.shelf in (shelf, "general")), None)

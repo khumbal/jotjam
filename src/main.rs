@@ -6,6 +6,7 @@ mod analyze;
 mod base;
 mod codes;
 mod common;
+mod context;
 mod graph;
 mod index;
 mod lexicon;
@@ -53,7 +54,10 @@ fn cmd_index(args: &[String]) -> i32 {
 }
 
 /// The commands ported so far, by name.
-const PORTED: [&str; 4] = ["index", "find", "related", "mcp"];
+const PORTED: &[&str] = &["index", "find", "related", "mcp", "context"];
+/// Every command kb has: one not ported yet runs in the Python kb.
+const COMMANDS: &[&str] = &["shelves", "init", "find", "context", "show", "links", "related", "recent", "dict", "terms", "recall",
+    "eval", "map", "atlas", "tree", "lint", "index", "mcp", "add", "new", "propose", "inbox", "accept", "reject"];
 
 /// A command not ported yet runs in the Python kb: `$KB_PYTHON` (a `bin/kb`), else the one beside this program's
 /// build (`<repo>/bin/kb` from `<repo>/target/release/kb`).
@@ -84,12 +88,12 @@ fn main() {
         "find" => read::cmd_find(rest),
         "related" => read::cmd_related(rest),
         "mcp" => Ok(mcp::cmd_mcp(rest)),
+        "context" => context::cmd_context(rest),
         "--ported" => {
             println!("{}", PORTED.join("\n"));
             Ok(0)
         }
-        "shelves" | "init" | "context" | "show" | "links" | "recent" | "dict" | "terms" | "recall" | "eval" | "map" | "atlas"
-        | "tree" | "lint" | "add" | "new" | "propose" | "inbox" | "accept" | "reject" => Ok(python_kb(&args)),
+        other if COMMANDS.contains(&other) => Ok(python_kb(&args)),
         _ => {
             println!("{}", usage());
             Ok(64)

@@ -206,9 +206,10 @@ pub fn emit_json(value: &Value) {
     println!("{}", serde_json::to_string(value).unwrap_or_default());
 }
 
-/// `round(x, 3)`.
+/// `round(x, 3)`: the nearest three-place decimal to the number as it is held (a tie in the written number is
+/// rarely one in the held one), as Python rounds.
 pub fn round3(x: f64) -> f64 {
-    (x * 1000.0).round() / 1000.0
+    format!("{x:.3}").parse().unwrap_or(x)
 }
 
 /// A note for a program: its ref, title, date, age and staleness, then what the command adds.
@@ -248,6 +249,7 @@ pub fn log_gap(query: &str, hits: usize) {
         }
     }
     if let Ok(mut out) = std::fs::OpenOptions::new().append(true).create(true).open(&f) {
-        let _ = writeln!(out, "{}\t{}\t{}", today(), hits, py::squeeze(&clean(query)));
+        // the line whole, in one write: several kbs append to this file at once
+        let _ = out.write_all(format!("{}\t{}\t{}\n", today(), hits, py::squeeze(&clean(query))).as_bytes());
     }
 }

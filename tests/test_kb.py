@@ -2016,8 +2016,12 @@ class KbTest(unittest.TestCase):
             # a kb is left running behind to bring the index in step, by git alone
             self.assertEqual(behind.call_args[0][0][-2:], ["index", "--quick"])
         self.assertIsNone(kb.SYNC_BY)
-        self.assertEqual(self.run_kb("index", "--quick")[0], 0)
-        self.assertIn("cases/maker.md", ask("s3", "makerRefId", KB_HOOK_SYNC="0")[1])
+        code, out = self.run_kb("index", "--quick")
+        self.assertEqual(code, 0, self.err)
+        found = self.run_kb("find", "makerRefId")[1]
+        self.assertIn("cases/maker.md", found, f"index --quick said {out!r} {self.err!r}")
+        said = ask("s3", "makerRefId", KB_HOOK_SYNC="0")[1]
+        self.assertIn("cases/maker.md", said, self.err)
         # with time, the hook checks the shelves itself
         note(self.work, "cases/third.md", "---\ntitle: third\nas_of: 2026-11-03\n---\n\nthirdRefId is odd.\n")
         self.assertIn("cases/third.md", ask("s4", "thirdRefId")[1])

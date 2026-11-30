@@ -2992,7 +2992,8 @@ def render_context(data, fmt):
     out = [f'<library_context question="{attr(data["question"])}" notes="{len(data["notes"])}" '
            f'budget_tokens="{data["budget_tokens"]}">', f"<guidance>{data['guidance']}</guidance>"]
     if cover:
-        out.append(f'<coverage{" weak=\"yes\"" if data["coverage"]["weak"] else ""}>{neutral(clean(cover))}</coverage>')
+        weak = ' weak="yes"' if data["coverage"]["weak"] else ""
+        out.append(f"<coverage{weak}>{neutral(clean(cover))}</coverage>")
     out += [f'<ask from="{attr(a["from"])}">{neutral(clean(a["route"]))}</ask>' for a in ask]
     if not data["notes"]:
         return "\n".join(out + ["</library_context>"])

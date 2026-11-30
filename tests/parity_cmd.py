@@ -14,6 +14,9 @@ With no command, every command the Rust kb says it has ported (`kb --ported`). A
         yield ["dict", "--gaps"], "", {"env": {"KB_STALE_DAYS": "30"},          # more environment for this case
                                        "cache": {"gaps.tsv": "2026-01-01\t0\tzzz\n"}}    # files beside its index:
                                                         # a case with `cache` (even {}) runs as ISOLATED says
+        yield ["tree", "--format", "html"], "", {}, "pages/*.html"      # and the files it writes in the cache, by a
+                                                        # pattern: it runs on a cache of its own (the cases run
+                                                        # together), and those files' names and texts are compared too
     ISOLATED = True     # each case runs on its own copy of the shelves (a command that writes); what it left on
                         # the shelves (files, commits) is compared too
     TTY = True          # each case runs in a terminal (a command only the owner may run); what the terminal shows
@@ -91,6 +94,11 @@ SHOP = {
     "projects/p1/rules/points.md": "---\ntitle: points per order\ntags: [rule]\nas_of: 2026-11-12\n---\n\nOne point per 100 baht. The BOM does not change points.\n",
     "projects/p2/glossary.md": "- BOM = byte order mark : ไบต์นำหน้าไฟล์\n",
     "projects/p2/notes/export.md": "---\ntitle: csv export\nas_of: 2026-11-15\n---\n\nThe export writes a BOM so Excel reads Thai. UTF-8 always.\n",
+    # for `kb map`, `kb atlas`, `kb tree`: a title that tries to break a mermaid block or a page, Thai, a space and
+    # brackets in a path (a page's name, a file's URI), a path longer than a file's name may be
+    "คู่มือ/คืนเงิน ลูกค้า (ฉบับ 2).md": "---\ntitle: วิธี \"คืนเงิน\" [ด่วน] (ฉบับ 2) </script><b>z & [[Boom]] {a}: #1; `x`\ntags: [runbook]\n"
+                                    "as_of: 2026-11-18\n---\n\nขั้นตอนคืนเงินแบบด่วน ดู [[refund runbook]] และ [[orders api]]\n",
+    "/".join(["ระบบงานที่ยาวมาก"] * 8) + "/note.md": "---\ntitle: deep\nas_of: 2026-11-02\n---\n\nA note deep in folders. See [[orders api]].\n",
     # for `kb context`: sections longer than their share of a budget (cut), "where to read" sections, a note's own
     # labels, a code its header lists, a route longer and with more values than a context shows
     "cases/settlement-rejected.md": "---\ntitle: settlement file rejected\naliases: [BUG-250]\ntags: [case]\nas_of: 2026-11-25\ncodes: [EC0003]\n"
@@ -279,9 +287,12 @@ def main():
                     if module.NOTES.get(shelf):
                         write_shelf(os.path.join(starts[c], shelf), module.NOTES[shelf], "notes of the cases")
             for case in module.cases(sample):
-                argv, stdin, own = (*case, {})[:3] if isinstance(case, tuple) else (case, "", {})
+                argv, stdin, own, written = (*case, *("", {}, None)[len(case) - 1:]) if isinstance(case, tuple) \
+                    else (case, "", {}, None)
+                if set(own) - {"env", "cache"}:     # a plain dict is the case's environment
+                    own = {"env": own}
                 if not ONLY or ONLY in " ".join(x for step in steps(argv) for x in step) + stdin:
-                    todo.append((c, argv, stdin, own, module))
+                    todo.append((c, argv, stdin, own, module, written))
 
         def isolated(name, k, command):
             """A copy of the shelves for one program and one case (with the notes of the command's cases, when they
@@ -293,7 +304,7 @@ def main():
             return home
 
         def one(item):
-            k, (command, argv, stdin, own, module) = item
+            k, (command, argv, stdin, own, module, written) = item
             more, tty = {**getattr(module, "ENV", {}), **own.get("env", {})}, getattr(module, "TTY", False)
             got = []
             for program, name, seed in ((python, "py", "1"), (python, "py2", "2"), ([RUST], "rs", "0")):
@@ -308,6 +319,12 @@ def main():
                     result = run(program, argv, e, stdin, tty)
                     got.append(tuple(x.replace(home, "<home>") if isinstance(x, str) else x for x in result)
                                + (repr(state([os.path.join(home, "shop"), os.path.join(home, "general")])).replace(home, "<home>"),))
+                elif written:
+                    cache = e["KB_CACHE"] = os.path.join(tmp, "own", str(k), name)
+                    result = run(program, argv, e, stdin, tty)
+                    files = [(str(path.relative_to(cache)), path.read_bytes().decode("utf-8", "replace"))
+                             for path in sorted(Path(cache).glob(written))]
+                    got.append(tuple(x.replace(cache, "<cache>") if isinstance(x, str) else x for x in (*result, repr(files))))
                 else:
                     got.append(run(program, argv, e, stdin, tty) + ("",))
             mask = getattr(module, "MASK", None)
@@ -338,9 +355,12 @@ def main():
                 shown += 1
                 print("--- kb " + " ; kb ".join(" ".join(repr(x) if " " in x or not x else x for x in step)
                                                 for step in steps(argv)))
-                for what, x, y in (("exit", a[0], b[0]), ("stdout", a[1], b[1]), ("stderr", a[2], b[2]), ("shelves", a[3], b[3])):
+                for what, x, y in (("exit", a[0], b[0]), ("stdout", a[1], b[1]), ("stderr", a[2], b[2]), ("files", a[3], b[3])):
                     if x != y:
-                        print(f"  {what}: python {str(x)[:700]!r}\n  {what}: rust   {str(y)[:700]!r}")
+                        x, y = str(x), str(y)       # a long answer (a page): from a little before where the two part
+                        part = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
+                        k = max(0, part - 200) if part > 500 else 0
+                        print(f"  {what}: python {'…' * (k > 0)}{x[k:k + 700]!r}\n  {what}: rust   {'…' * (k > 0)}{y[k:k + 700]!r}")
         for command in missing:
             print(f"no cases yet for {command} (tests/parity_cases/{command}.py)")
         for command in commands:

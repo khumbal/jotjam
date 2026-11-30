@@ -11,8 +11,8 @@ mod evaluate;
 mod graph;
 mod index;
 mod lexicon;
-mod mcp;
 mod lint;
+mod mcp;
 mod note;
 mod pages;
 mod py;
@@ -21,6 +21,7 @@ mod recall;
 mod search;
 mod text;
 mod thai;
+mod write;
 
 use common::{fail, Usage};
 use std::os::unix::process::CommandExt;
@@ -58,7 +59,7 @@ fn cmd_index(args: &[String]) -> i32 {
 }
 
 /// The commands ported so far, by name.
-const PORTED: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval"];
+const PORTED: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "new", "init", "propose", "inbox", "accept", "reject"];
 /// Every command kb has: one not ported yet runs in the Python kb.
 const COMMANDS: &[&str] = &["shelves", "init", "find", "context", "show", "links", "related", "recent", "dict", "terms", "recall",
     "eval", "map", "atlas", "tree", "lint", "index", "mcp", "add", "new", "propose", "inbox", "accept", "reject"];
@@ -105,6 +106,13 @@ fn main() {
         "tree" => pages::cmd_tree(rest),
         "recall" => recall::cmd_recall(rest),
         "eval" => evaluate::cmd_eval(rest),
+        "add" => write::cmd_add(rest),
+        "new" => write::cmd_new(rest),
+        "init" => Ok(write::cmd_init(rest)),
+        "propose" => Ok(write::cmd_propose(rest)),
+        "inbox" => Ok(write::cmd_inbox(rest)),
+        "accept" => Ok(write::cmd_accept(rest)),
+        "reject" => Ok(write::cmd_reject(rest)),
         "--ported" => {
             println!("{}", PORTED.join("\n"));
             Ok(0)

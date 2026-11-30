@@ -29,11 +29,18 @@ With no command, every command the Rust kb says it has ported (`kb --ported`). A
     NOTES = {"shop": {"bad/open.md": "---\ntitle: open\n"}, "general": {"bad/bytes.md": b"\xff"}}
                         # more notes for these cases only (text, or bytes for a file that is not UTF-8), committed on
                         # the shelves each of them gets its copy of: it takes ISOLATED
+    def setup(home, argv):      # … or with the case's words too: to put more on
+        ...             # the shelves than the sample has (a proposal waiting, a hook that fails) and more shelves in
+                        # `<home>/registry` (one with an upstream): that registry and every shelf it names are what
+                        # is compared after. `<home>` in a case's words is the copy's folder
+    def respond(shown): # TTY: called with what the terminal has shown since its last answer; what it returns
+        ...             # (bytes) is typed, so a case can read the nonce it is asked for and type it back
 
 A case the Python kb itself answers in two ways (its answer depends on the order of a set) is counted apart: there
 is nothing to be the same as.
 """
 import concurrent.futures
+import inspect
 import os
 import re
 import shutil
@@ -210,19 +217,20 @@ def steps(argv):
     return argv if argv and isinstance(argv[0], list) else [argv]
 
 
-def run(program, argv, env, stdin="", tty=False):
+def run(program, argv, env, stdin="", tty=False, respond=None):
     if argv and isinstance(argv[0], list):      # (each one's exit code, what they printed one after another, and said)
         each = stdin if isinstance(stdin, list) else [stdin] * len(argv)
-        done = [run(program, a, env, s, tty) for a, s in zip(argv, each)]
+        done = [run(program, a, env, s, tty, respond) for a, s in zip(argv, each)]
         return (tuple(d[0] for d in done), *("\n---\n".join(d[k] for d in done) for k in (1, 2)))
     if tty:
-        return run_tty(program, argv, env, stdin)
+        return run_tty(program, argv, env, stdin, respond)
     done = subprocess.run([*program, *argv], env=env, input=stdin, capture_output=True, text=True, errors="replace")
     return done.returncode, done.stdout, done.stderr
 
 
-def run_tty(program, argv, env, stdin):
-    """The same in a terminal of its own: (exit code, what the terminal showed, "")."""
+def run_tty(program, argv, env, stdin, respond=None):
+    """The same in a terminal of its own: (exit code, what the terminal showed, ""). `respond` types an answer to
+    what was shown since the last one."""
     import pty
     import select
     pid, fd = pty.fork()
@@ -230,7 +238,7 @@ def run_tty(program, argv, env, stdin):
         os.execvpe(program[0], [*program, *argv], env)
     if stdin:
         os.write(fd, stdin.encode())
-    out = b""
+    out, answered = b"", 0
     while True:
         ready, _, _ = select.select([fd], [], [], 20)
         if not ready:
@@ -242,6 +250,10 @@ def run_tty(program, argv, env, stdin):
         if not data:
             break
         out += data
+        answer = respond(out[answered:].decode("utf-8", "replace")) if respond else None
+        if answer is not None:
+            answered = len(out)
+            os.write(fd, answer)
     _, status = os.waitpid(pid, 0)
     os.close(fd)
     return os.waitstatus_to_exitcode(status), out.decode("utf-8", "replace").replace("\r\n", "\n"), ""
@@ -254,7 +266,7 @@ def state(shelves):
         for path in sorted(Path(root).rglob("*")):
             if ".git" not in path.parts and path.is_file():
                 out.append((str(path.relative_to(root)), path.read_bytes().decode("utf-8", "replace")))
-        for args in (["log", "--format=%s%n%b"], ["status", "--porcelain"]):
+        for args in (["log", "--format=%s%n%b"], ["status", "--porcelain", "--branch"]):
             out.append((" ".join(args), subprocess.run(["git", "-C", root, *args], capture_output=True, text=True).stdout))
     return out
 
@@ -389,13 +401,19 @@ def main():
                     home = isolated(name, k, command)
                     e.update(KB_SHELVES=os.path.join(home, "registry"), KB_CACHE=os.path.join(home, "cache"), HOME=home)
                     e.update(more)      # a case's own environment wins (KB_CACHE=off)
-                    getattr(module, "setup", lambda home: None)(home)
+                    setup = getattr(module, "setup", None)
+                    if setup:
+                        setup(home, argv) if len(inspect.signature(setup).parameters) > 1 else setup(home)
                     for file, text in own.get("cache", {}).items():
                         Path(home, "cache").mkdir(exist_ok=True)
                         Path(home, "cache", file).write_text(text, "utf-8")
-                    result = run(program, argv, e, stdin, tty)
+                    here = [[a.replace("<home>", home) for a in step] for step in steps(argv)]
+                    result = run(program, here if len(here) > 1 or argv and isinstance(argv[0], list) else here[0], e, stdin, tty,
+                                 getattr(module, "respond", None))
+                    registry = Path(home, "registry").read_text("utf-8")     # as the case left it: `kb init` adds a shelf
+                    shelves = [line.partition("=")[2].strip() for line in registry.splitlines() if "=" in line]
                     got.append(tuple(x.replace(home, "<home>") if isinstance(x, str) else x for x in result)
-                               + (repr((state([os.path.join(home, "shop"), os.path.join(home, "general")]),
+                               + (repr(([registry] + state([s for s in shelves if os.path.isdir(s)]),
                                         getattr(module, "left", lambda home: None)(home))).replace(home, "<home>"),))
                 elif written:
                     cache = e["KB_CACHE"] = os.path.join(tmp, "own", str(k), name)

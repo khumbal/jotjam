@@ -16,6 +16,12 @@ With no command, every command the Rust kb says it has ported (`kb --ported`). A
                         # is compared, stdout and stderr together
     ENV = {"KB_STALE_DAYS": "30"}                       # more environment for every case
     MASK = r"\d+\.\ds"                                  # what in the output is no part of the answer (a time taken)
+    def setup(home, argv):      # ISOLATED: called on each copy before its case (these words) runs, to put more on
+        ...             # the shelves than the sample has (a proposal waiting, a hook that fails) and more shelves in
+                        # `<home>/registry` (one with an upstream): that registry and every shelf it names are what
+                        # is compared after. `<home>` in a case's words is the copy's folder
+    def respond(shown): # TTY: called with what the terminal has shown since its last answer; what it returns
+        ...             # (bytes) is typed, so a case can read the nonce it is asked for and type it back
 
 A case the Python kb itself answers in two ways (its answer depends on the order of a set) is counted apart: there
 is nothing to be the same as.
@@ -135,15 +141,16 @@ def write_shelf(root, notes):
     parity.git(root, "commit", "-qm", "sample")
 
 
-def run(program, argv, env, stdin="", tty=False):
+def run(program, argv, env, stdin="", tty=False, respond=None):
     if tty:
-        return run_tty(program, argv, env, stdin)
+        return run_tty(program, argv, env, stdin, respond)
     done = subprocess.run([*program, *argv], env=env, input=stdin, capture_output=True, text=True, errors="replace")
     return done.returncode, done.stdout, done.stderr
 
 
-def run_tty(program, argv, env, stdin):
-    """The same in a terminal of its own: (exit code, what the terminal showed, "")."""
+def run_tty(program, argv, env, stdin, respond=None):
+    """The same in a terminal of its own: (exit code, what the terminal showed, ""). `respond` types an answer to
+    what was shown since the last one."""
     import pty
     import select
     pid, fd = pty.fork()
@@ -151,7 +158,7 @@ def run_tty(program, argv, env, stdin):
         os.execvpe(program[0], [*program, *argv], env)
     if stdin:
         os.write(fd, stdin.encode())
-    out = b""
+    out, answered = b"", 0
     while True:
         ready, _, _ = select.select([fd], [], [], 20)
         if not ready:
@@ -163,6 +170,10 @@ def run_tty(program, argv, env, stdin):
         if not data:
             break
         out += data
+        answer = respond(out[answered:].decode("utf-8", "replace")) if respond else None
+        if answer is not None:
+            answered = len(out)
+            os.write(fd, answer)
     _, status = os.waitpid(pid, 0)
     os.close(fd)
     return os.waitstatus_to_exitcode(status), out.decode("utf-8", "replace").replace("\r\n", "\n"), ""
@@ -175,7 +186,7 @@ def state(shelves):
         for path in sorted(Path(root).rglob("*")):
             if ".git" not in path.parts and path.is_file():
                 out.append((str(path.relative_to(root)), path.read_bytes().decode("utf-8", "replace")))
-        for args in (["log", "--format=%s%n%b"], ["status", "--porcelain"]):
+        for args in (["log", "--format=%s%n%b"], ["status", "--porcelain", "--branch"]):
             out.append((" ".join(args), subprocess.run(["git", "-C", root, *args], capture_output=True, text=True).stdout))
     return out
 
@@ -235,10 +246,14 @@ def main():
                 e = {**env(name, seed), **more}
                 if getattr(module, "ISOLATED", False):
                     home = isolated(name, k)
+                    if hasattr(module, "setup"):
+                        module.setup(home, argv)
                     e.update(KB_SHELVES=os.path.join(home, "registry"), KB_CACHE=os.path.join(home, "cache"), HOME=home)
-                    result = run(program, argv, e, stdin, tty)
+                    result = run(program, [a.replace("<home>", home) for a in argv], e, stdin, tty, getattr(module, "respond", None))
+                    registry = Path(home, "registry").read_text("utf-8")     # as the case left it: `kb init` adds a shelf
+                    shelves = [line.partition("=")[2].strip() for line in registry.splitlines() if "=" in line]
                     got.append(tuple(x.replace(home, "<home>") if isinstance(x, str) else x for x in result)
-                               + (repr(state([os.path.join(home, "shop"), os.path.join(home, "general")])).replace(home, "<home>"),))
+                               + (repr([registry] + state([s for s in shelves if os.path.isdir(s)])).replace(home, "<home>"),))
                 else:
                     got.append(run(program, argv, e, stdin, tty) + ("",))
             mask = getattr(module, "MASK", None)

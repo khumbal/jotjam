@@ -122,7 +122,12 @@ fn run_captured(argv: &[String], stdin: &str) -> (i32, String, String) {
     let child = Command::new(exe).args(argv).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let Ok(mut child) = child else { return (1, String::new(), "kb: cannot start a command".into()) };
     if let Some(mut pipe) = child.stdin.take() {
+        // a command that leaves before it reads its stdin (`kb add` with no source) must not end this server: the
+        // write then fails, with no signal
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
         let _ = pipe.write_all(stdin.as_bytes());
+        drop(pipe);
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     }
     match child.wait_with_output() {
         Ok(out) => (

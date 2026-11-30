@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 const W: &str = r"\p{L}\p{N}_";
 
 fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).unwrap()
+    crate::text::fancy(pattern)   // no limit on backtracking, as Python has none
 }
 
 fn full(pattern: &str) -> Regex {
@@ -112,7 +112,7 @@ pub fn label_meaning(code: &str, text: &str) -> Option<String> {
          |(?<![A-Za-z0-9_-]){code}`?[ \\t]*\\((?![\\d\\s])((?=[^()\\n]*(?: \\S|[^\\x00-\\x7f]))[^()\\n]{{3,200}})\\)\
          |(?<![A-Za-z0-9_-])`{code}`[ \\t]*=[ \\t]*([^,;·\\n]{{3,200}})"
     );
-    let found = Regex::new(&pattern).ok()?.captures(text).ok()??;
+    let found = fancy_regex::RegexBuilder::new(&pattern).backtrack_limit(usize::MAX).build().ok()?.captures(text).ok()??;
     let said = (1..=3).filter_map(|k| found.get(k)).map(|m| m.as_str()).find(|g| !g.is_empty())?;
     Some(py::first_chars(&py::squeeze(said), 200).to_string())
 }

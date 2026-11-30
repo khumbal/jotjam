@@ -41,7 +41,7 @@ finds, cites and grows the shelves registered in ~/.config/kb/shelves (or $KB_SH
                                     additionalContext, each note once a session, never a failed prompt
     kb mcp                          serve the library to an agent as MCP tools over stdio (kb_context, kb_find,
                                     kb_show, kb_related, kb_recent, kb_terms, kb_dict, kb_add)
-    kb index [--rebuild]            bring the search index in step now, checking every file (it keeps itself in
+    kb index [--rebuild | --quick]  bring the search index in step now, checking every file (it keeps itself in
                                     step on every call; --rebuild builds it again from nothing)
     kb lint [--in SHELF[:PATH]]     what would mislead a reader: unreadable frontmatter, ambiguous links, dead
                                     superseded_by, clashing names, bad or future dates, secrets, hidden characters
@@ -1866,17 +1866,18 @@ def cmd_shelves(_args):
 
 
 def cmd_index(args):
-    """Bring the index in step now, checking every file (`--rebuild`: build it again from nothing)."""
-    if args not in ([], ["--rebuild"]):
-        return fail("usage: kb index [--rebuild]")
-    if args:
+    """Bring the index in step now, checking every file (`--rebuild`: build it again from nothing; `--quick`: by
+    git alone, as every command does — what a hook that ran out of time leaves running behind it)."""
+    if args not in ([], ["--rebuild"], ["--quick"]):
+        return fail("usage: kb index [--rebuild | --quick]")
+    if args == ["--rebuild"]:
         old = Library(sync=False)
         old.db.close()
         old.remove()
     start = time.time()
     global LIBRARY
     lib = LIBRARY = Library(sync=False)
-    lib.sync(force=True)
+    lib.sync(force=args != ["--quick"])
     total = sum(lib.count(name) for name in shelves())
     print(f"{total} notes on {len(shelves())} shelves · analyzer {lib.analyzer} · {time.time() - start:.1f}s · "
           f"{lib.path}")
@@ -3126,16 +3127,17 @@ def label_meaning(code, text):
 def code_meaning(lib, code, scope, shelf):
     """(definition, source ref, where it holds) the library gives `code` where `scope` reads, else None: a
     glossary line that holds there (`- X410R : …`, `- A24 = REFRESHORDERSTATUS : …`), a family line
-    (`- QC-<n> : …`), or a note named by it or listing it in `codes:` on the same shelf or the general one (its
+    (`- QC-<n> : …`), the same in the common lexicon (the codes of any work: UTF-8, SHA-256, E2E), or a note named by it or listing it in `codes:` on the same shelf or the general one (its
     title says what it is; such a note speaks for its whole shelf)."""
     word = phrase(code)
     words_ = [word] + ([f"{word.split('-', 1)[0]}-{FAMILY}"] if "-" in word else [])
     for w in words_:
         for text, where, i in lib.db.execute(
                 "select define.text, syn.scope, define.id from syn join define on define.grp = syn.grp "
-                "where syn.word = ? and syn.kind = 'glossary' and define.text != ''", (w,)):
+                "where syn.word = ? and syn.kind in ('glossary', 'lexicon') and define.text != '' "
+                "order by define.id = 0", (w,)):    # a shelf's own meaning before the common lexicon's
             if scope_holds(where or "", scope):
-                return text, lib.note(i).ref, where or ""
+                return text, lib.note(i).ref if i else "common lexicon", where or ""
     for (i,) in lib.db.execute("select id from name where name = ?", (word,)):
         n = lib.note(i)
         if n.shelf in (shelf, "general"):
@@ -3323,7 +3325,7 @@ def cmd_recall(args):
             seen = set(json.loads(record.read_text("utf-8"))) if record else set()
         except (OSError, ValueError):
             seen = set()
-        data, named = recall(library(), str(event.get("prompt") or ""), where, budget, seen)
+        data, named = recall(library_for_hook(), str(event.get("prompt") or ""), where, budget, seen)
         if data is None:
             return 0
         text = (f"The knowledge library recalls this because the prompt names {named_line(named)}. It is what the "
@@ -4076,8 +4078,56 @@ def cmd_inbox(_args):
     return 0
 
 
+SYNC_BY = None            # a hook's sync must be done by this (time.monotonic()); None: as long as it takes
+
+
+class SyncLate(Exception):
+    """The shelves could not be checked within a hook's time: the index is read as it is."""
+
+
 def git(root, *args):
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    if SYNC_BY is None:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    left = SYNC_BY - time.monotonic()
+    if left <= 0:
+        raise SyncLate
+    try:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=left)
+    except subprocess.TimeoutExpired:
+        raise SyncLate from None
+
+
+def hook_sync_s():
+    """Seconds a prompt hook may spend bringing the index in step (KB_HOOK_SYNC, 3): a big shelf's `git status`
+    on a cold disk takes far longer than a prompt should wait."""
+    try:
+        return max(0.0, float(os.environ.get("KB_HOOK_SYNC", "3")))
+    except ValueError:
+        return 3.0
+
+
+def library_for_hook():
+    """The index for a prompt hook: in step when that takes under hook_sync_s(), else as it is — and a kb left
+    running behind (`kb index --quick`) brings it in step for the next prompt."""
+    global SYNC_BY, LIBRARY
+    if LIBRARY is not None:
+        return LIBRARY
+    SYNC_BY = time.monotonic() + hook_sync_s()
+    try:
+        LIBRARY = lib = Library(sync=False)
+        try:
+            lib.sync()
+        except SyncLate:
+            print("kb recall: the shelves were not checked in time: the index is read as it is", file=sys.stderr)
+            try:
+                subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "index", "--quick"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+            except OSError:
+                pass
+    finally:
+        SYNC_BY = None
+    return LIBRARY
 
 
 def own_repo(shelf):

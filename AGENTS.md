@@ -54,7 +54,8 @@
     that says what it corrects; an outdated note gets a section pointing to what replaces it.
   - `--source` says who and which run, and the text cites where each claim comes from.
   - `kb add` refuses text that looks like it holds a secret (a key, a token, `password: …`), and text using a code
-    nothing in the library defines (`X410R`, `A24`, `QC-162`): add its glossary line first (`- X410R : what it
+    nothing in the library defines (`X410R`, `A24`, `QC-162`; the codes of any work, `UTF-8`, `SHA-256`, `E2E`,
+    are in the common lexicon already): add its glossary line first (`- X410R : what it
     does`, `- QC-<n> : what such a key is`), or let the text set a label of its own (`- R12: …`) —
     `library/librarian.md` § Writing.
   - Two words for one thing (a Thai and an English term, a system's nickname): add a line to the narrowest

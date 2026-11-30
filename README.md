@@ -159,7 +159,7 @@ kb eval org-a/_eval/questions.txt          # measure the finding on questions wh
 kb terms --in org-a:projects/p1            # the vocabulary that holds in a project: its own, its team's, the org's
 kb links "order cutoff"                    # links out and backlinks
 kb lint                                    # what would mislead a reader; --in org-a for one shelf (exit 1 if any)
-kb index [--rebuild]                       # check every file now / build the index again from nothing
+kb index [--rebuild]                       # check every file now / build the index again from nothing (--quick: by git alone)
 echo "Retries 3 times (OrderRetry.java:42)" | kb add orders-api --source "claude run 0042"   # agents write so
 kb new org-a:systems/orders/services "orders api"     # a new note with the frontmatter skeleton
 some-agent-run | kb propose --source "run 20261123-0042"   # ```vault blocks → <shelf>/_inbox/ for review
@@ -272,6 +272,10 @@ of what follows, with nothing to copy into settings:
 | skill `kb` (`skills/kb/SKILL.md`) | when to read the library, how to take a weak or missing answer, how to write back |
 | subagent `librarian` (`agents/librarian.md`) | reads many notes and returns a short cited answer, so they stay out of the main context; read only |
 | `bin/kb` | on the Bash tool's `PATH` as `kb` |
+
+The hook never holds a prompt up: it spends at most `KB_HOOK_SYNC` seconds (3) bringing the index in step with
+the shelves; past that it reads the index as it is and leaves `kb index --quick` running behind for the next
+prompt.
 
 The shelves are still the ones in `~/.config/kb/shelves` (or `$KB_SHELVES`) of the machine the agent runs on.
 `claude plugin validate .` checks the manifest. Another harness (anything that reads `AGENTS.md` and speaks MCP)

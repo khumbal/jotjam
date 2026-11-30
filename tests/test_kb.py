@@ -1971,6 +1971,57 @@ class KbTest(unittest.TestCase):
             for command in re.findall(r"`kb ([a-z]+)", text):
                 self.assertIn(command, kb.COMMANDS, f"{rel}: kb {command}")
 
+    def test_the_common_lexicon_says_what_the_codes_of_any_work_are(self):
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        text = "Exports are UTF-8, hashed with SHA-256, run E2E on EC2; fixes CVE-2024-3094.\n"
+        # without the lexicon nothing says what they are
+        code, _ = self.run_kb("add", "work:systems/orders/services/orders-api", "--source", "run 1", stdin=text)
+        self.assertEqual(code, 1)
+        self.assertIn("says no meaning of UTF-8, SHA-256, E2E, EC2, CVE-2024-3094", self.err)
+        on = {"KB_LEXICON": ""}
+        code, out = self.run_kb("add", "work:systems/orders/services/orders-api", "--source", "run 1", stdin=text,
+                                env=on)
+        self.assertEqual(code, 0, self.err)
+        # a code of this work alone is still asked for; a shelf's own meaning comes before the lexicon's
+        code, _ = self.run_kb("add", "work:systems/orders/services/orders-api", "--source", "run 2",
+                              stdin="Fails with X410R.\n", env=on)
+        self.assertEqual(code, 1)
+        self.assertIn("says no meaning of X410R", self.err)
+        self.run_kb("add", "work:glossary", "--source", "run 3", stdin="- E2E : the nightly suite of orders\n", env=on)
+        lib = kb.Library()
+        try:
+            self.assertEqual(kb.code_meaning(lib, "E2E", "work", "work")[0], "the nightly suite of orders")
+            self.assertEqual(kb.code_meaning(lib, "EC2", "work", "work")[1], "common lexicon")
+        finally:
+            lib.db.close()
+
+    def test_a_prompt_hook_reads_the_index_as_it_is_when_the_shelves_take_too_long(self):
+        note(self.work, "cases/doc-id.md", "---\ntitle: doc id\nas_of: 2026-11-01\n---\n\ncustomerDocId is empty.\n")
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        self.run_kb("find", "customerDocId")                      # the index is built
+        note(self.work, "cases/maker.md", "---\ntitle: maker\nas_of: 2026-11-02\n---\n\nmakerRefId is wrong.\n")
+        ask = lambda session, prompt, **env: self.run_kb("recall", "--hook", env=env, stdin=json.dumps(
+            {"session_id": session, "prompt": prompt}))
+        with unittest.mock.patch.object(kb.subprocess, "Popen") as behind:
+            # no time to check the shelves: what the index has is recalled, the new note is not, the prompt goes on
+            code, out = ask("s1", "customerDocId", KB_HOOK_SYNC="0")
+            self.assertEqual(code, 0)
+            self.assertIn("cases/doc-id.md", out)
+            self.assertIn("not checked in time", self.err)
+            self.assertEqual(ask("s2", "makerRefId", KB_HOOK_SYNC="0"), (0, ""))
+            # a kb is left running behind to bring the index in step, by git alone
+            self.assertEqual(behind.call_args[0][0][-2:], ["index", "--quick"])
+        self.assertIsNone(kb.SYNC_BY)
+        self.assertEqual(self.run_kb("index", "--quick")[0], 0)
+        self.assertIn("cases/maker.md", ask("s3", "makerRefId", KB_HOOK_SYNC="0")[1])
+        # with time, the hook checks the shelves itself
+        note(self.work, "cases/third.md", "---\ntitle: third\nas_of: 2026-11-03\n---\n\nthirdRefId is odd.\n")
+        self.assertIn("cases/third.md", ask("s4", "thirdRefId")[1])
+
     def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,
                                      env={"CLAUDECODE": "1"})[0], 1)

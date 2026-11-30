@@ -80,7 +80,7 @@ that also means something else in daily speech (โปรด, ตาราง, �
 - schedule = ตารางเวลา = กำหนดการ = สเกดูล
 - cloud = คลาวด์
 - container = คอนเทนเนอร์
-- kubernetes = k8s = คูเบอร์เนทีส = คูเบอเนทีส
+- kubernetes = k8s = คูเบอร์เนทีส = คูเบอเนทีส : the container orchestrator
 - infrastructure = infra = อินฟรา = โครงสร้างพื้นฐาน
 - load balancer = lb = โหลดบาลานซ์ = โหลดบาลานเซอร์
 - firewall = ไฟร์วอลล์ = ไฟร์วอล
@@ -222,3 +222,46 @@ that also means something else in daily speech (โปรด, ตาราง, �
 - tax = ภาษี
 - vat = value added tax = ภาษีมูลค่าเพิ่ม
 - contract = คอนแทรกต์ = สัญญาจ้าง
+
+## Codes of any work
+
+What a standard's or a tool's code is, so a note may use it without a glossary line of its own (`kb add` asks the
+meaning of every code a note uses). `<n>` stands for the number: one line says what every such code is.
+
+- UTF-<n> : a Unicode text encoding (UTF-8, UTF-16)
+- UTF8 = UTF-8 : the Unicode text encoding most files and APIs use
+- SHA-<n> : a secure hash algorithm of that many bits (SHA-1, SHA-256, SHA-512)
+- SHA1 = SHA-1 : the 160-bit secure hash, no longer safe for signatures
+- SHA256 = SHA-256 : the 256-bit secure hash
+- SHA512 = SHA-512 : the 512-bit secure hash
+- MD5 : a 128-bit hash, for checksums only, never for security
+- AES-<n> : the AES cipher with a key of that many bits (AES-128, AES-256)
+- AES256 = AES-256 : the AES cipher with a 256-bit key
+- RSA-<n> : an RSA key of that many bits (RSA-2048)
+- BASE64 : binary data written as 64 printable characters
+- ISO-<n> : an ISO standard by its number (ISO-8601 dates, ISO-27001 security)
+- ISO8601 = ISO-8601 : dates and times written as 2026-11-30T09:00:00Z
+- ISO27001 = ISO-27001 : the information security management standard
+- RFC-<n> : an IETF specification by its number
+- CVE-<n> : a publicly listed security vulnerability, by year and number
+- CWE-<n> : a class of software weakness, by number
+- HTTP2 : version 2 of HTTP
+- HTTP3 : version 3 of HTTP, over QUIC
+- IPV4 : Internet Protocol version 4 (addresses like 10.0.0.1)
+- IPV6 : Internet Protocol version 6
+- OAUTH2 : the OAuth 2.0 authorisation framework
+- X509 = X-509 : the standard format of TLS certificates
+- E2E : end to end (a test or a flow through every part)
+- B2B : business to business
+- B2C : business to consumer
+- P2P : peer to peer
+- I18N : internationalisation
+- L10N : localisation
+- A11Y : accessibility
+- EC2 : Amazon's virtual machines (Elastic Compute Cloud)
+- P50 : the median of a measure (half of requests are faster)
+- P95 : the value 95% of requests are under
+- P99 : the value 99% of requests are under
+- MP3 : an audio file format
+- MP4 : a video file format
+- H264 = H-264 : a video compression standard

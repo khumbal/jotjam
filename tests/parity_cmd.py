@@ -311,7 +311,7 @@ def golden(results, commands, missing, fix, tmp):
             file.write_text("".join(json.dumps([k, *v], ensure_ascii=False) + "\n" for k, v in sorted(now.items())), "utf-8")
             print(f"recorded {command:8} {len(now)} cases")
             continue
-        then = {row[0]: row[1:] for row in map(json.loads, file.read_text("utf-8").splitlines())} if file.exists() else {}
+        then = {row[0]: row[1:] for row in map(json.loads, filter(None, file.read_text("utf-8").split("\n")))} if file.exists() else {}
         differ = [k for k in now if k in then and now[k] != then[k]]
         new = [k for k in now if k not in then]
         gone = [] if ONLY else [k for k in then if k not in now]

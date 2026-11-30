@@ -111,6 +111,10 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 fn local_today() -> (i64, i64, i64) {
+    // a test fixes the day (KB_TODAY=2026-11-30), so what it recorded once reads the same on any other
+    if let Some(day) = std::env::var("KB_TODAY").ok().filter(|d| date_days(d).is_some()) {
+        return (day[..4].parse().unwrap_or(1970), day[5..7].parse().unwrap_or(1), day[8..].parse().unwrap_or(1));
+    }
     unsafe {
         let now = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();

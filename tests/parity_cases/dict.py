@@ -1,6 +1,7 @@
 """kb dict. `--gaps` and `--eval` read gaps.tsv beside the index, which `kb find` writes: each of their cases has an
 index of its own (`cache`), so that no other case's search is in it."""
 import datetime
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -9,7 +10,9 @@ OWN = {"cache": {}}     # an index of its own, nothing beside it yet
 
 def gaps():
     """A gaps.tsv as searches would have left it over the last months, and lines no kb wrote."""
-    today = datetime.datetime.now(datetime.timezone.utc).date()     # the kbs run with TZ=UTC
+    # the kbs run with TZ=UTC; a recorded run fixes the day (KB_TODAY)
+    today = datetime.date.fromisoformat(os.environ["KB_TODAY"]) if os.environ.get("KB_TODAY") \
+        else datetime.datetime.now(datetime.timezone.utc).date()
     ago = lambda days: (today - datetime.timedelta(days=days)).isoformat()
     lines = [f"{ago(0)}\t0\tzzzunknown", f"{ago(3)}\t0\tZZZunknown", f"{ago(1)}\t0\t zzzunknown. ", f"{ago(30)}\t1\temial",
              f"{ago(31)}\t2\tweb site", f"{ago(31)}\t2\tweb  site", f"{ago(90)}\t0\tสต็อกติดล", f"{ago(91)}\t0\tan old question",

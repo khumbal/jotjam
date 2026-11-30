@@ -60,6 +60,15 @@ def take(name, default=None):
 RUST = take("--rust", str(ROOT / "target" / "release" / "kb"))
 SHOW = int(take("--show", "3"))
 ONLY = take("-k")
+# --record: what the Rust kb answers to every case is written to tests/golden/ (once the Python kb has agreed with
+# it); --check: the Rust kb alone is compared with what was recorded, so no Python kb is needed. Both run as on DAY.
+GOLDEN = next((flag[2:] for flag in ("--record", "--check") if flag in ARGV), None)
+ARGV[:] = [a for a in ARGV if a not in ("--record", "--check")]
+DAY = "2026-11-30"
+if GOLDEN:
+    if os.environ.get("PYTHONHASHSEED") != "0":     # the cases come in one order and one choice, whatever a set's order
+        os.execve(sys.executable, [sys.executable, *sys.argv], {**os.environ, "PYTHONHASHSEED": "0"})
+    os.environ["KB_TODAY"] = DAY                    # a case that writes dates of its own reads the day here
 
 # a small library of an invented shop, with what the commands read: routes, glossaries by scope, cases, links,
 # replacements, Thai and English, a second shelf
@@ -247,6 +256,64 @@ def state(shelves):
     return out
 
 
+PLACE = re.compile(r"[^\s\"'=:]*kb-parity-(\w+?)-[A-Za-z0-9_]{8}")     # a folder a case made for itself
+
+
+def golden(results, commands, missing, fix, tmp):
+    """Record what the Rust kb answered, or compare it with what was recorded: a file a command, a line a case
+    (its commands and stdin, then exit code, stdout, stderr and what it left; a long text as its length and hash)."""
+    import hashlib
+    import json
+    folder, failed = ROOT / "tests" / "golden", 0
+
+    def plain(x):
+        x = PLACE.sub(lambda m: f"<{m.group(1)}>", x.replace(tmp, "<tmp>")) if isinstance(x, str) else x
+        return list(x) if isinstance(x, tuple) else x
+
+    def short(x):
+        if isinstance(x, str) and len(x.encode()) > 1500:
+            return f"<{len(x.encode())} bytes, sha256 {hashlib.sha256(x.encode()).hexdigest()}>"
+        return x
+    for command in commands:
+        if command in missing:
+            print(f"no cases yet for {command} (tests/parity_cases/{command}.py)")
+            failed += 1
+            continue
+        now, full = {}, {}
+        for c, argv, got in results:
+            if c == command:
+                key = json.dumps([plain(json.loads(json.dumps(argv)))][0], ensure_ascii=False)
+                key = PLACE.sub(lambda m: f"<{m.group(1)}>", key.replace(tmp, "<tmp>"))
+                while key in now:       # the same command twice: each in its turn
+                    key += " (again)"
+                full[key] = [plain(x) for x in fix(got)]
+                now[key] = [short(x) for x in full[key]]
+        file = folder / f"{command}.jsonl"
+        if GOLDEN == "record":
+            folder.mkdir(exist_ok=True)
+            if ONLY:
+                sys.exit("--record takes every case of a command: no -k")
+            file.write_text("".join(json.dumps([k, *v], ensure_ascii=False) + "\n" for k, v in sorted(now.items())), "utf-8")
+            print(f"recorded {command:8} {len(now)} cases")
+            continue
+        then = {row[0]: row[1:] for row in map(json.loads, file.read_text("utf-8").splitlines())} if file.exists() else {}
+        differ = [k for k in now if k in then and now[k] != then[k]]
+        new = [k for k in now if k not in then]
+        gone = [] if ONLY else [k for k in then if k not in now]
+        for k in differ[:SHOW]:
+            print(f"--- kb {k}")
+            for what, x, y, whole in zip(("exit", "stdout", "stderr", "files"), then[k], now[k], full[k]):
+                if x != y:
+                    print(f"  {what}: recorded {str(x)[:700]!r}\n  {what}: now      {str(whole if str(x).startswith('<') else y)[:700]!r}")
+        for what, keys in (("not recorded (run with --record once the answer is checked)", new), ("recorded, and no case now", gone)):
+            for k in keys[:SHOW]:
+                print(f"--- kb {k}\n  {what}")
+        failed += len(differ) + len(new) + len(gone)
+        print(f"{'DIFFER' if differ or new or gone else 'same  '} {command:8} {len(now) - len(differ) - len(new)}/{len(now)} cases"
+              + (f", {len(new)} not recorded" if new else "") + (f", {len(gone)} gone" if gone else ""))
+    return 1 if failed else 0
+
+
 def main():
     ported = subprocess.run([RUST, "--ported"], capture_output=True, text=True).stdout.split()
     commands = ARGV or ported
@@ -266,14 +333,17 @@ def main():
         for var in ("CLAUDECODE", "BRIDGE_HOP", "KB_STALE_DAYS", "KB_CACHE", "KB_FRESH"):
             base.pop(var, None)
         python = [sys.executable, str(ROOT / "bin" / "kb")]
+        programs = (([RUST], "rs", "0"),) if GOLDEN else ((python, "py", "1"), (python, "py2", "2"), ([RUST], "rs", "0"))
+        if GOLDEN:
+            base["KB_TODAY"] = DAY
 
         def env(name, seed="0"):
             return {**base, "KB_CACHE": os.path.join(tmp, name), "PYTHONHASHSEED": seed}
-        for program, name in ((python, "py"), (python, "py2"), ([RUST], "rs")):
+        for program, name, _ in programs:
             code, _, err = run(program, ["index"], env(name))
             if code:
                 sys.exit(f"{program} index failed: {err}")
-        notes = [(shelf, rel) for shelf, rel in sqlite3.connect(os.path.join(tmp, "py", "index.sqlite")).execute(
+        notes = [(shelf, rel) for shelf, rel in sqlite3.connect(os.path.join(tmp, programs[0][1], "index.sqlite")).execute(
             "select shelf, rel from note order by 1, 2")]
         sample, todo, missing, starts = Sample(notes), [], [], {}
         for c in commands:
@@ -310,7 +380,7 @@ def main():
             k, (command, argv, stdin, own, module, written) = item
             more, tty = {**getattr(module, "ENV", {}), **own.get("env", {})}, getattr(module, "TTY", False)
             got = []
-            for program, name, seed in ((python, "py", "1"), (python, "py2", "2"), ([RUST], "rs", "0")):
+            for program, name, seed in programs:
                 e = {**env(name, seed), **more}
                 if getattr(module, "ISOLATED", False) or "cache" in own:
                     home = isolated(name, k, command)
@@ -340,14 +410,16 @@ def main():
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             results = list(pool.map(one, enumerate(todo)))
         bad, unsure, shown = {}, {}, 0
+        # the caches' own paths, the line a kb says when another holds the index (the cases run together), and
+        # how long `kb index` says it took
+        fix = lambda out: tuple(re.sub(r" · \d+\.\ds · ", " · <time> · ",
+                                       x.replace(os.path.join(tmp, "py2"), "<cache>").replace(os.path.join(tmp, "py"), "<cache>")
+                                       .replace(os.path.join(tmp, "rs"), "<cache>")
+                                       .replace("kb: another kb is updating the index: reading it as it is\n", ""))
+                                if isinstance(x, str) else x for x in out)
+        if GOLDEN:
+            sys.exit(golden(results, commands, missing, lambda out: fix(out), tmp))
         for command, argv, a, a2, b in results:
-            # the caches' own paths, the line a kb says when another holds the index (the cases run together), and
-            # how long `kb index` says it took
-            fix = lambda out: tuple(re.sub(r" · \d+\.\ds · ", " · <time> · ",
-                                           x.replace(os.path.join(tmp, "py2"), "<cache>").replace(os.path.join(tmp, "py"), "<cache>")
-                                           .replace(os.path.join(tmp, "rs"), "<cache>")
-                                           .replace("kb: another kb is updating the index: reading it as it is\n", ""))
-                                    if isinstance(x, str) else x for x in out)
             a, a2, b = fix(a), fix(a2), fix(b)
             if a != a2:
                 unsure[command] = unsure.get(command, 0) + 1

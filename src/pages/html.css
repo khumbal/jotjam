@@ -1,0 +1,63 @@
+
+:root { --bg:#f6f6f4; --card:#fff; --ink:#1c1c1a; --mute:#6b6b66; --line:#e2e2dd; --accent:#2b59c3; --warn:#b42318;
+        --sunk:#f1f1ee; }
+@media (prefers-color-scheme: dark) { :root { --bg:#111214; --card:#1a1b1e; --ink:#ececf1; --mute:#9a9aa3;
+        --line:#2c2d31; --accent:#7aa2ff; --warn:#ff7b72; --sunk:#141518; } }
+* { box-sizing:border-box; }
+body { margin:0; padding:16px; background:var(--bg); color:var(--ink);
+       font:14px/1.5 -apple-system, "Sukhumvit Set", "Noto Sans Thai", system-ui, sans-serif; }
+h1 { font-size:18px; margin:0 0 4px; } .mute { color:var(--mute); }
+a { color:var(--accent); text-underline-offset:3px; }     /* an underscore stays visible under the line */
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-width:0; }
+.trail { font-size:15px; margin:0 0 12px; overflow-wrap:anywhere; } .trail:empty { display:none; }
+.map { display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,320px) minmax(0,1fr); align-items:center;
+       position:relative; }
+.side { display:grid; gap:12px; min-width:0; } .left .card { margin-right:48px; } .right .card { margin-left:48px; }
+.center { border:2px solid var(--accent); text-align:center; overflow-wrap:anywhere; z-index:1; }
+.center h2 { font-size:17px; margin:2px 0; } .sub { font-size:12px; color:var(--mute); overflow-wrap:anywhere; }
+.branch h3 { font-size:13px; margin:0 0 4px; }
+.item { padding:3px 0; overflow-wrap:anywhere; } .item .sub { display:block; }
+.lines { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
+.lines path { fill:none; stroke:var(--mute); stroke-width:1.2; }
+@media (max-width:899px) { .map { grid-template-columns:minmax(0,1fr); gap:12px; } .center { order:-1; }
+  .left .card, .right .card { margin:0; } .lines { display:none; } }
+.route { text-align:left; margin-top:4px; } .route summary { cursor:pointer; text-align:center; }
+.piece { white-space:nowrap; } .group { margin-top:6px; } .group .item { padding-left:12px; }
+.scroll { overflow-x:auto; max-width:100%; }
+/* a list, not a table: no box, so short rows on a wide screen leave no empty card */
+.card.tree { background:none; border:0; padding:4px 0; }
+/* what a folder holds sits a step in from its name */
+.tree details > :not(summary) { margin-left:16px; }
+.tree summary { cursor:pointer; padding:3px 0; overflow-wrap:anywhere; }
+.tree .leaf { padding:2px 0 2px 14px; overflow-wrap:anywhere; }     /* in line with a folder's name */
+/* a date is one piece the line may break before, never inside, so it never drags the title's last word along; the
+   space before it (in the markup) goes when it wraps, so a wrapped date starts where the title does */
+.tree .leaf .sub { display:inline-block; white-space:nowrap; }
+.tree summary::marker { color:var(--mute); }
+/* separate borders: a sticky cell carries its own, so nothing scrolled under it shows at its edge */
+table { border-collapse:separate; border-spacing:0; font-size:13px; }
+th, td { border:solid var(--line); border-width:0 1px 1px 0; padding:6px 10px; text-align:right; vertical-align:top; }
+tr > :first-child { border-left-width:1px; } thead th { border-top-width:1px; }
+/* on a wide screen the table spans the card, the room left going to an empty last column, so a count stays by its
+   folder and an opened list has the width */
+.fill { display:none; }
+th:first-child, td:first-child { text-align:left; position:sticky; left:0; z-index:1; background:var(--card);
+  min-width:min(160px, 40vw); max-width:min(420px, 40vw); overflow-wrap:break-word; }
+@media (max-width:899px) { th:first-child, td:first-child { box-shadow:4px 0 4px -3px rgba(0, 0, 0, .25); } }
+@media (min-width:900px) { table { width:100%; }
+  .fill { display:table-cell; width:100%; border:0; background:none; padding:0; }
+  /* a folder on one line, as wide as it is (Chrome breaks at a <wbr> even under nowrap) */
+  td:first-child, th { white-space:nowrap; } th:first-child, td:first-child { max-width:none; }
+  td:first-child wbr { display:none; } }
+thead th { background:var(--card); font-weight:600; }
+td.hit { cursor:pointer; } td.hit small { display:block; font-size:11px; }
+td.hit[aria-expanded="true"] { outline:2px solid var(--ink); outline-offset:-2px; }
+tr.open td, tr.fold td { position:static; max-width:none; background:var(--sunk); text-align:left; white-space:normal;
+  box-shadow:none; }
+.fold button { font:inherit; color:var(--accent); background:none; border:0; padding:0; cursor:pointer; }
+td .list { position:sticky; left:0; max-width:calc(100vw - 64px); }     /* in view however the table scrolls */
+.open .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:2px 16px;
+  margin-top:4px; overflow-wrap:anywhere; max-height:50vh; overflow-y:auto; }
+.key { margin:6px 0 10px; font-size:13px; } .key div { margin:2px 0; } .key summary { cursor:pointer; }
+.swatch { display:inline-block; width:12px; height:12px; border-radius:3px; vertical-align:-1px; margin:0 2px 0 8px; }
+@media (max-width:599px) { th, td { padding:4px 6px; } table { font-size:12px; } }

@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 static SPEC: LazyLock<Value> = LazyLock::new(|| serde_json::from_str(include_str!("mcp_tools.json")).unwrap());
 
 /// `json.dumps(value, ensure_ascii=False)`: `, ` between items and `: ` after a key.
-fn dumps(value: &Value, out: &mut String) {
+pub fn dumps(value: &Value, out: &mut String) {
     match value {
         Value::Array(items) => {
             out.push('[');

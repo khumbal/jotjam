@@ -1097,7 +1097,7 @@ pub fn omitted_line(note: &ContextNote) -> String {
 }
 
 /// `--budget`'s tokens: digits only. A number past what the program counts in is the most it counts.
-fn budget_of(text: &str) -> Option<i64> {
+pub fn budget_of(text: &str) -> Option<i64> {
     if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }

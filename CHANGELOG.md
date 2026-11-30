@@ -3,7 +3,7 @@
 What changed for someone who uses `jotjam`, newest first. Versions follow [semantic versioning](https://semver.org/):
 until 1.0, a minor version may change a command's output or the index (which rebuilds itself).
 
-## Unreleased
+## 0.1.0 — 2026-11-30
 
 The first version meant for others to use.
 

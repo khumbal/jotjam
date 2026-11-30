@@ -1,6 +1,7 @@
 # jotjam — a knowledge library your AI agents can read, cite and grow
 
 [![test](https://github.com/khumbal/jotjam/actions/workflows/test.yml/badge.svg)](https://github.com/khumbal/jotjam/actions/workflows/test.yml)
+[![release](https://img.shields.io/github/v/release/khumbal/jotjam)](https://github.com/khumbal/jotjam/releases)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **English** · [ภาษาไทย](README.th.md)
@@ -82,6 +83,9 @@ subject, a skill that says when to read and write, and a read-only `librarian` s
 /plugin marketplace add khumbal/jotjam
 /plugin install jotjam@jotjam
 ```
+
+The plugin fetches the program for your machine from the project's releases the first time it needs it (its
+checksum checked); one already installed, or on `PATH`, is used instead.
 
 **Any machine** (Linux, macOS) — one binary in `~/.local/bin`:
 

@@ -18,6 +18,8 @@ Every command brings it in step first, reading only what changed:
 - a file whose text did not change (same hash) is not worked out again; one changed within two seconds of being
   indexed is checked again (git's racy-clean rule). Many files at once (a first build) are worked out in several
   processes (`KB_PARALLEL`, 2000 files). One `kb` updates the index at a time; another reads it as it is meanwhile.
+  While another program holds the whole index, a `kb` waits for it (`KB_INDEX_WAIT` seconds, 30) and then says it
+  is busy (exit 75); a locked index is never removed.
 
 On a test shelf of 200,000 notes (4 cores): a first build in 90 s (107 s with PyThaiNLP), 540 MB of index; then
 `find`, `context`, `links`, `dict`, `recent` in 0.1–0.15 s and `related` in 0.15–0.2 s, start-up included. A word in

@@ -226,7 +226,7 @@ impl Library {
     /// The index, opened; built again from nothing when it is another kb's version or cannot be read.
     pub fn open() -> Res<Library> {
         let path = index_path();
-        let db = match Self::connect(&path) {
+        let db = match Self::connect_when_free(&path) {
             Ok(db) => {
                 let version: Option<String> =
                     sql(db.query_row("select value from meta where key = 'version'", [], |r| r.get(0)).optional())?;
@@ -261,6 +261,20 @@ impl Library {
             listed: Default::default(),
             cutter: None,
         })
+    }
+
+    /// The index, waited for while another program holds it (KB_INDEX_WAIT seconds, 30; each try also waits
+    /// sqlite's own 2 s): a lock is no broken index. Past that, the lock's own error is the answer.
+    fn connect_when_free(path: &str) -> rusqlite::Result<Connection> {
+        let deadline = Instant::now() + std::time::Duration::from_secs(env_int("KB_INDEX_WAIT", 30).max(0) as u64);
+        loop {
+            match Self::connect(path) {
+                Err(e) if (e.to_string().contains("locked") || e.to_string().contains("busy")) && Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                done => return done,
+            }
+        }
     }
 
     fn connect(path: &str) -> rusqlite::Result<Connection> {

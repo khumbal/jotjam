@@ -160,7 +160,7 @@ kb terms --in org-a:projects/p1            # the vocabulary that holds in a proj
 kb links "order cutoff"                    # links out and backlinks
 kb lint                                    # what would mislead a reader; --in org-a for one shelf (exit 1 if any)
 kb index [--rebuild]                       # check every file now / build the index again from nothing (--quick: by git alone)
-echo "Retries 3 times (OrderRetry.java:42)" | kb add orders-api --source "claude run 0042"   # agents write so
+echo "Retries (OrderRetry#retry, origin/main 1a2b3c4)" | kb add orders-api --source "claude run 0042"  # agents write so
 kb new org-a:systems/orders/services "orders api"     # a new note with the frontmatter skeleton
 some-agent-run | kb propose --source "run 20261123-0042"   # ```vault blocks → <shelf>/_inbox/ for review
 kb inbox                                   # proposals waiting, as shelf:id

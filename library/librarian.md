@@ -14,22 +14,33 @@ These hold for the owner and for every agent that reads or writes knowledge.
 - Every frontmatter key is optional and an unknown key is kept. The common ones: `title`, `aliases`, `tags`,
   `as_of`, `sources`, `superseded_by`, and the route: `owner`, `fix_in`, `ask` (`library/catalog.md`). Say a route
   at the highest note it holds for (a system, a project, a folder's index), and in a case only what is its own.
-- Every `fix_in` path is one you opened in the repo; name the branch you read in `sources`.
+- Every `fix_in` path is one you opened in the repo; name the branch and the commit you read in `sources`.
 - `aliases` are other names of the same thing, and the dictionary treats them as meaning the same as the title.
   An error code, a message id, a field name or a popup's text that leads to a note but is no name of it goes in
   `codes`: searches and recall find the note by it, and many notes may share it without joining their meanings.
-- Cite the source of a claim (a file and line, a ticket, an MR, a meeting with its date) in `sources` or in the text.
+- Cite the source of a claim (code by `Class#method` at `origin/<branch>` and the commit read, a spec or BRD by its
+  heading, slide or screen id, a ticket, an MR, a meeting with its date) in `sources` or in the text. A line number
+  goes only beside its symbol and that commit: it is proof as of then, not the way to find the place.
 - Knowledge grows by a dated section (`## 2026-11-23 · from …`); a note reads as of its newest one when that is
   later than `as_of`. Nothing is rewritten or deleted. An agent marks an outdated note with a section that links to
   what replaces it; the owner may also set `superseded_by: "[[new note]]"` (quoted, as YAML needs; a link in
   frontmatter counts like one in the text).
 - A note holds what stays true. A state that moves (a merge request's review state, a ticket's status, "waiting
   for X") is not knowledge: name the merge request or ticket and let the reader read its state live. A terminal
-  fact with its proof (merged as `<sha>`, reverted by `<sha>`) is knowledge.
+  fact with its proof (merged as `<sha>`, reverted by `<sha>`) is knowledge. So is a rule as a BRD version states
+  it, the reason something is so, and how to tell causes apart. What moves with the code (a default, a constant's
+  value, the conditions as the code has them, the code's own error text) is a map, not a copy: name where it is
+  read and what to look for there, as lines directly under a heading `Where to read` / `อ่านที่ไหน` (or a symptom's
+  `Where to fix` / `แก้ที่ไหน`), and let the reader read it live; `kb context` hands a note's newest one right after
+  the note's best answer.
 - A section's date says when its claims were checked against their source, not when they were copied. Text
   distilled from a record without checking it against the system of record (git, the tracker) says so.
-- A claim about code names the branch as the remote has it (`origin/<branch>`) and the commit read, never a local
-  checkout that may lag behind.
+- A claim about code names the symbol, the branch as the remote has it (`origin/<branch>`) and the commit read,
+  never a local checkout that may lag behind. `kb add` warns of a code line cite with no symbol beside it, or of
+  code cites in a text that names no commit.
+- An open point ("unclear", "not recorded", "nobody checked") names what was searched and what was not (the spec's
+  screen flow, the code at `origin/<branch>`), so a reader goes on from there. A rule read from one document says
+  so, and says whether the spec and the code were compared with it.
 - Read a source to its end before distilling it: a later section, a re-land after a revert, or a follow-up commit
   overtakes the earlier lines.
 - A shelf is measured by questions whose answers come from the sources, kept outside every shelf: kept on one,

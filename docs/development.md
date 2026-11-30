@@ -77,3 +77,11 @@ Every test runs the `jotjam` binary cargo builds (or `$JOTJAM_BIN`) from outside
 - `tests/check_index.rs` does the same for the index's tables (`-- --dump DIR` writes the rows).
 - Both run as on one fixed day (`JOTJAM_TODAY`) with the lexicon as it was recorded (`tests/lexicon.md`), so a new
   line in `library/lexicon.md` changes no record.
+
+## Releasing
+
+1. Move the `## Unreleased` notes of `CHANGELOG.md` under `## <version> — <date>` and set `version` in `Cargo.toml`
+   (`cargo build` updates `Cargo.lock`); merge that to `main` with CI green.
+2. On GitHub, publish a release with a new tag `v<version>` on `main`. `.github/workflows/release.yml` then builds
+   the program for Linux (x86_64, arm64) and macOS (Apple silicon, Intel), adds each with its `.sha256` to the
+   release, and puts that version's notes from `CHANGELOG.md` on it. `install.sh` and the plugin take the latest.

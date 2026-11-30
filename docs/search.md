@@ -16,7 +16,10 @@ Every command brings it in step first, reading only what changed:
   `git config core.fsmonitor true`.
 - any other shelf: every file's mtime, size and inode.
 - a file whose text did not change (same hash) is not worked out again; one changed within two seconds of being
-  indexed is checked again (git's racy-clean rule). Many files at once (a first build) are worked out on every core. One `kb` updates the index at a time; another reads it as it is meanwhile.
+  indexed is checked again (git's racy-clean rule). Many files at once (a first build) are worked out on every
+  core. One `kb` updates the index at a time; another reads it as it is meanwhile. While another program holds
+  the whole index, a `kb` waits for it (`KB_INDEX_WAIT` seconds, 30) and then says it is busy (exit 75); a locked
+  index is never removed.
 
 On a test shelf of 200,000 notes (577 MB of markdown, 4 cores): a first build in 34 s; back in step after a change
 in 26 ms; `kb find` for a rare word in 15 ms, start-up included. A word in over a fifth of the library is looked

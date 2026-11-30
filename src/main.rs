@@ -22,6 +22,7 @@ mod search;
 mod text;
 mod thai;
 mod write;
+#[cfg(test)] mod unit_tests;
 
 use common::{fail, Usage};
 use std::time::Instant;

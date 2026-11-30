@@ -1,24 +1,34 @@
-"""kb on throwaway shelves: python3 -m unittest discover -s tests"""
+"""kb on throwaway shelves, as a program seen from outside: python3 -m unittest discover -s tests
 
-import contextlib
+Every test runs the kb binary ($KB_BIN, else target/release/kb: `cargo build --release` first) and reads what it
+prints, how it exits, and what it leaves on the shelves and in the index. Nothing here imports the program."""
+
+import datetime
 import fcntl
-import io
 import json
 import os
+import pty
 import re
+import select
+import shutil
 import sqlite3
 import subprocess
-import sys
 import tempfile
+import threading
+import time
 import unittest
-import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / "bin" / "kb"
-sys.path.insert(0, str(ROOT))
-
-import kb  # noqa: E402  (the package beside this folder; a name patched in a test is patched in its own module)
+KB_BIN = os.environ.get("KB_BIN") or str(ROOT / "target" / "release" / "kb")
+CONTEXT_BUDGET = 4_000     # the tokens `kb context` keeps to unless --budget says otherwise
+ROUTE_CHARS = 160          # a route's value longer than this is cut; its note has it whole
+NONCE = object()           # the owner's answer to `type <nonce> to confirm:` — the nonce the kb shows
+WORDS = {"KB_THAI": "words"}   # Thai cut into words while indexing (the tests' own default is `off`: by pieces)
+MAP_BRANCHES = ["replaces / replaced by", "links out", "links in", "cites the same source",
+                "mentions the same ticket or MR", "through a shared neighbour", "similar text"]   # in a map's order
+ATLAS_COLUMNS = ["unlinked", "stale", "unrouted", "problems"]     # the cells of an atlas row, as --json names them
+THAI_RUN = re.compile("[%s-%s]+" % (chr(0x0E00), chr(0x0E7F)))    # Thai letters and marks, one after another
 
 
 def note(root, rel, text):
@@ -27,20 +37,23 @@ def note(root, rel, text):
     path.write_text(text, "utf-8")
 
 
-# $KB_BIN names another kb to put to the same tests as a program (the Rust one): a test that reaches into the
-# Python kb's own functions, or patches them, says nothing of another program and is skipped
-KB_BIN = os.environ.get("KB_BIN", "")
-INSIDE = re.compile(r"\bkb\.(?!base\.REGISTRY\b)[A-Za-z_]|\bpatch\b")
+def tokens_of(text):
+    """The measure a budget is counted in: about four English letters a token, about two Thai."""
+    thai = sum(len(r) for r in THAI_RUN.findall(text))
+    return (thai + 1) // 2 + (len(text) - thai + 3) // 4
 
 
 class KbTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which(KB_BIN):
+            raise FileNotFoundError(f"no kb to test at {KB_BIN}: `cargo build --release` first, or name one in $KB_BIN")
+
     def setUp(self):
-        if KB_BIN:
-            import inspect
-            if INSIDE.search(inspect.getsource(getattr(self, self._testMethodName))):
-                self.skipTest("reads the Python kb from the inside")
         self.tmp = tempfile.TemporaryDirectory()
         self.base = Path(self.tmp.name)
+        self.registry = self.base / "shelves"
+        self.index = self.base / "cache" / "index.sqlite"
         self.env = {
             "GIT_AUTHOR_NAME": "t",
             "GIT_AUTHOR_EMAIL": "t@t",
@@ -49,16 +62,15 @@ class KbTest(unittest.TestCase):
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CEILING_DIRECTORIES": str(self.base),
+            "KB_SHELVES": str(self.registry),
             "KB_CACHE": str(self.base / "cache"),
-            "KB_THAI": "off",  # Thai by pieces, as on a machine without PyThaiNLP; one test turns it on
+            "KB_THAI": "off",  # Thai by pieces; the tests of Thai words turn the word cutter on (WORDS)
             "KB_LEXICON": "off",  # the library's own words only; the common lexicon's tests turn it on
         }
-        kb.base.REGISTRY = self.base / "shelves"
-        kb.shelves.cache_clear()
         self.work, self.general, self.personal = (
             self.base / n for n in ("work", "general", "personal")
         )
-        kb.base.REGISTRY.write_text(
+        self.registry.write_text(
             f"# test shelves\nwork = {self.work}\ngeneral = {self.general}\n"
             f"personal = {self.personal}\nghost = {self.base / 'missing'}\n",
             "utf-8",
@@ -92,47 +104,25 @@ class KbTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_kb(self, *args, stdin="", tty=False, env=None):
-        if KB_BIN:
-            return self.run_bin(args, stdin, tty, env)
-        out, err = io.StringIO(), io.StringIO()
-        fake_in = io.StringIO(stdin)
-        fake_in.isatty = lambda: tty
-        out.isatty = lambda: tty
-        base = {
-            k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "BRIDGE_HOP")
-        }
-        with (
-            contextlib.redirect_stdout(out),
-            contextlib.redirect_stderr(err),
-            unittest.mock.patch("sys.stdin", fake_in),
-            unittest.mock.patch.dict(
-                os.environ, {**base, **self.env, **(env or {})}, clear=True
-            ),
-        ):
-            code = kb.main(list(args))
-        self.err = err.getvalue()
-        return code, out.getvalue()
-
-    def run_bin(self, args, stdin, tty, env):
-        """The same call to another kb ($KB_BIN: the Rust one), as a program: (exit code, stdout), stderr in
-        self.err. With `tty` it runs in a terminal of its own, which shows stdout and stderr as one."""
+    def environ(self, env=None):
+        """What a kb of this test runs in: the tests' own shelves and cache, and not an agent's run unless `env`
+        says so (these tests may themselves be run by one). $KB_PYTHON and the rest pass through."""
         base = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "BRIDGE_HOP")}
-        full = {**base, **self.env, "KB_SHELVES": str(kb.base.REGISTRY), **(env or {})}
-        if full.get("KB_THAI") == "":       # a test that turns Thai words on: the Rust kb's own cutter, by its name
-            full["KB_THAI"] = "words"
+        return {**base, **self.env, **(env or {})}
+
+    def run_kb(self, *args, stdin="", tty=False, env=None, answer=None):
+        """The kb as a program: (exit code, stdout), stderr in self.err. With `tty` it runs in a terminal of its
+        own, which shows stdout and stderr as one; `answer` is then what the owner types when asked to confirm
+        (NONCE: the nonce it shows)."""
+        full = self.environ(env)
         if not tty:
             done = subprocess.run([KB_BIN, *args], input=stdin, capture_output=True, text=True, env=full, check=False)
             self.err = done.stderr
             return done.returncode, done.stdout
-        import pty
-        import select
         pid, fd = pty.fork()
         if pid == 0:
             os.execvpe(KB_BIN, [KB_BIN, *args], full)
-        if stdin:
-            os.write(fd, stdin.encode())
-        shown = b""
+        shown, asked = b"", False
         while select.select([fd], [], [], 20)[0]:
             try:
                 data = os.read(fd, 65536)
@@ -141,8 +131,12 @@ class KbTest(unittest.TestCase):
             if not data:
                 break
             shown += data
+            ask = re.search(rb"type ([0-9a-f]+) to confirm: ", shown)
+            if ask and answer is not None and not asked:
+                asked = True
+                os.write(fd, (ask.group(1).decode() if answer is NONCE else answer).encode() + b"\n")
+        os.close(fd)                           # a kb still asking is told there is no one left to answer
         code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
-        os.close(fd)
         self.err = shown.decode("utf-8", "replace").replace("\r\n", "\n")
         return code, self.err
 
@@ -155,31 +149,108 @@ class KbTest(unittest.TestCase):
             env={**os.environ, **self.env},
         )
 
+    def repo(self, root, message="init"):
+        """Make a shelf a git repo of its own, with everything in it committed."""
+        self.git(root, "init", "-q")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-q", "-m", message)
+
+    def db(self, query, *args):
+        """Rows of the index the kb keeps ($KB_CACHE/index.sqlite), read beside it."""
+        con = sqlite3.connect(self.index)
+        try:
+            return con.execute(query, args).fetchall()
+        finally:
+            con.close()
+
+    def tamper(self, *statements):
+        """Change the index beside the kb: what another program, or another version of this one, would have left."""
+        con = sqlite3.connect(self.index)
+        try:
+            with con:
+                for statement in statements:
+                    con.execute(statement)
+        finally:
+            con.close()
+
+    def header(self, ref):
+        """A note's frontmatter as the kb read it into its index (ref: shelf:path.md); the index is in step."""
+        shelf, _, rel = ref.partition(":")
+        self.assertEqual(self.run_kb("index")[0], 0, self.err)
+        (row,) = self.db("select meta from note where shelf = ? and rel = ?", shelf, rel)
+        return json.loads(row[0])
+
+    def left_behind(self, most=60):
+        """Wait for every kb of this test that still runs (a prompt hook leaves one behind to bring the index in
+        step) to end: they are known by the registry they were given."""
+        mine = f"KB_SHELVES={self.registry}".encode()
+        if not Path("/proc/self/environ").exists():
+            time.sleep(2)                      # no /proc to ask: long enough for a kb to check four small shelves
+            return
+        end = time.monotonic() + most
+        while time.monotonic() < end:
+            running = False
+            for process in Path("/proc").glob("[0-9]*/environ"):
+                try:
+                    running = running or mine in process.read_bytes().split(b"\0")
+                except OSError:
+                    pass                       # gone meanwhile, or another user's
+            if not running:
+                return
+            time.sleep(0.05)
+        self.fail("a kb of this test is still running")
+
+    def settle(self):
+        """Give every note a time long past. A file changed within 2 s of being indexed is read again (it may
+        have changed twice in one tick of the clock): a test of what is not read again starts past that."""
+        for p in self.base.rglob("*.md"):
+            if not p.is_symlink():
+                os.utime(p, (1_700_000_000, 1_700_000_000))
+
+    def shelf_names(self):
+        code, out = self.run_kb("shelves")
+        self.assertEqual(code, 0, self.err)
+        return [line.split("\t")[0] for line in out.splitlines()]
+
     # shelves and reading
 
     def test_the_registry_lists_real_shelves_only(self):
-        self.assertEqual(list(kb.shelves()), ["work", "general", "personal"])
+        self.assertEqual(self.shelf_names(), ["work", "general", "personal"])
         code, out = self.run_kb("shelves")
         self.assertEqual(code, 0)
         self.assertIn("work\t", out)
         self.assertNotIn("ghost", out)
 
+    def body(self, name):
+        """A note's text after its frontmatter, as `kb show` gives it."""
+        code, out = self.run_kb("show", "--json", name)
+        self.assertEqual(code, 0, self.err)
+        return "\n".join(s["text"] for s in json.loads(out)["sections"])
+
+    def frontmatter_problems(self, ref):
+        """[(line, what)] `kb lint` says of a note's frontmatter (ref: shelf:path.md)."""
+        _, out = self.run_kb("lint", "--in", ref.partition(":")[0])
+        rows = [line.split("\t") for line in out.splitlines()]
+        return [(int(r[0].rpartition(":")[2]), r[2]) for r in rows if r[0].startswith(ref + ":") and r[1] == "frontmatter"]
+
     def test_frontmatter_reads_inline_and_block_lists_quotes_crlf_and_bom(self):
-        meta, body = kb.parse(
-            (self.work / "systems/orders/services/orders-api.md").read_text("utf-8")
-        )
+        # the exact (meta, body) of each text: src/unit_tests.rs; here, what the kb makes of the same files
+        meta = self.header("work:systems/orders/services/orders-api.md")
         self.assertEqual(
             (meta["aliases"], meta["owner"]), (["orders_api", "order api"], "BE")
         )
-        self.assertTrue(body.startswith("Order service."))
-        meta, body = kb.parse(
-            '﻿---\r\ntitle: "a: b"\r\naliases:\r\n  - x\r\n  - "y"\r\n---\r\nbody\r\n'
+        self.assertTrue(self.body("work:systems/orders/services/orders-api").startswith("Order service."))
+        (self.work / "crlf.md").write_bytes(
+            '\N{BYTE ORDER MARK}---\r\ntitle: "a: b"\r\naliases:\r\n  - x\r\n  - "y"\r\n---\r\nbody\r\n'.encode()
         )
+        note(self.work, "dashes.md", "---\ntitle: t\n----\nnot the end\n---\nbody")
+        meta = self.header("work:crlf.md")
         self.assertEqual(
-            (meta["title"], meta["aliases"], body), ("a: b", ["x", "y"], "body\n")
+            (meta["title"], meta["aliases"], self.body("work:crlf")), ("a: b", ["x", "y"], "body")
         )
-        _, body = kb.parse("---\ntitle: t\n----\nnot the end\n---\nbody")
-        self.assertEqual(body, "body")
+        self.assertEqual((self.header("work:dashes.md"), self.body("work:dashes")), ({"title": "t"}, "body"))
+        self.assertEqual(self.run_kb("show", "a: b")[0], 0)        # the quoted title names it; so does an alias
+        self.assertEqual(json.loads(self.run_kb("show", "--json", "y")[1])["ref"], "work:crlf.md")
 
     def test_find_ranks_an_alias_first_and_in_keeps_to_a_shelf_or_folder(self):
         code, out = self.run_kb("find", "cutoff")
@@ -224,10 +295,10 @@ class KbTest(unittest.TestCase):
         self.assertNotIn("[[DONE]]", out)
         note(self.general, "big.md", "---\ntitle: big [[ASK]]\n---\n\n" + "x" * 20_000)
         _, out = self.run_kb("context", "big")
-        self.assertLessEqual(kb.tokens_of(out), kb.CONTEXT_BUDGET + 30)
+        self.assertLessEqual(tokens_of(out), CONTEXT_BUDGET + 30)
         self.assertNotIn("[[ASK]]", out)
         _, out = self.run_kb("context", "--budget", "600", "big")
-        self.assertLessEqual(kb.tokens_of(out), 630)
+        self.assertLessEqual(tokens_of(out), 630)
         self.assertIn('cut="yes"', out)
 
     def test_context_gives_the_sections_that_answer_cited_by_line_and_lists_the_rest(self):
@@ -247,7 +318,7 @@ class KbTest(unittest.TestCase):
         self.assertIn("Line 59 about", out)
         self.assertNotIn("second approver", out)
         _, out = self.run_kb("show", "payments runbook", "--json")
-        data = __import__("json").loads(out)
+        data = json.loads(out)
         self.assertEqual([s["n"] for s in data["sections"]], [0, 1, 2, 3])
         self.assertTrue(data["stale"])
         self.assertEqual(self.run_kb("show", "work:runbook", "--section", "9")[0], 2)
@@ -261,7 +332,6 @@ class KbTest(unittest.TestCase):
         self.assertIn("&lt;/section>&lt;/note>&lt;note", body)
 
     def test_context_and_find_as_json(self):
-        json = __import__("json")
         _, out = self.run_kb("context", "--json", "orders_api")
         data = json.loads(out)
         self.assertEqual(data["notes"][0]["ref"], "work:systems/orders/services/orders-api.md")
@@ -292,7 +362,7 @@ class KbTest(unittest.TestCase):
         _, out = self.run_kb("context", "--budget", "500", "can we deploy on friday afternoon")
         self.assertIn('heading="Freeze"', out)
         self.assertIn("No deploys after 15:00 on Fridays.", out)
-        self.assertLessEqual(kb.tokens_of(out), 520)
+        self.assertLessEqual(tokens_of(out), 520)
         mapped = out.partition("<map>")[2].partition("</map>")[0]
         self.assertNotIn("work:index.md", mapped)                     # a map of links is not an answer
         self.assertNotIn("work:orders.md · as_of - · answers", mapped)   # `on` (on-call) is how it is asked
@@ -314,7 +384,7 @@ class KbTest(unittest.TestCase):
         self.assertIn("RefundPolicy#limit", out)
         self.assertNotIn("old pointer", out)                             # an older map, though it answers, waits
         self.assertNotIn('heading="Where to fix"', out)                  # an empty heading is no map
-        self.assertLessEqual(kb.tokens_of(out), 400)
+        self.assertLessEqual(tokens_of(out), 400)
         steps = "\n".join(f"- step {k}: `CutoffJob#run{k}` at origin/main (read at 1a2b3c4)" for k in range(40))
         note(self.work, "cutoff.md", f"---\ntitle: cutoff job\n---\n\nRuns nightly.\n\n## Where to fix\n\n{steps}\n")
         _, out = self.run_kb("context", "where to fix the cutoff job")
@@ -350,10 +420,20 @@ class KbTest(unittest.TestCase):
             note(self.work, f"cases/common-{k}.md", f"---\ntitle: common {k}\n---\n\nEvery one says ZZ_EVERYWHERE.\n")
 
     def test_identifiers_are_the_words_a_program_or_a_tracker_writes(self):
-        self.assertEqual(kb.identifiers("creditCard.transactionDate A4 Q5 E-BADMAKERID !784 FL-51 OrderPolicy.java "
-                                        "tx120r HTML ok ตัดรอบ ORDER_SUBMITTED."),
+        # each word of the text is held by a note of its own: a recall names the words that are identifiers, as
+        # written and in their order (the list itself, HTML in it: src/unit_tests.rs)
+        text = ("creditCard.transactionDate A4 Q5 E-BADMAKERID !784 FL-51 OrderPolicy.java "
+                "tx120r HTML ok ตัดรอบ ORDER_SUBMITTED.")
+        for k, word in enumerate(re.split(r"\s+|\.(?=transaction)", text.rstrip("."))):
+            note(self.work, f"words/n{k}.md", f"---\ntitle: note {k}\n---\n\nThis one holds {word} here.\n")
+        self.assertEqual(k, 12)
+        code, out = self.run_kb("recall", "--json", text)
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual(json.loads(out)["named"],
                          ["creditCard", "transactionDate", "E-BADMAKERID", "!784", "FL-51", "OrderPolicy.java",
-                          "tx120r", "HTML", "ORDER_SUBMITTED"])
+                          "tx120r", "ORDER_SUBMITTED"])       # HTML: an acronym no note is named by, left unsaid
+        for word in ("A4", "Q5", "ok", "ตัดรอบ"):           # a cell, a word, Thai: a note holds each, none is a name
+            self.assertEqual(self.run_kb("recall", word), (2, ""), word)
 
     def test_recall_brings_up_the_note_a_prompt_names_and_nothing_for_a_prompt_that_names_nothing(self):
         self.recall_shelf()
@@ -384,7 +464,6 @@ class KbTest(unittest.TestCase):
         self.assertNotIn("work:teams/dev.md", out)
 
     def test_recall_reads_what_thai_typing_and_long_prompts_name_and_keeps_to_its_budget(self):
-        json = __import__("json")
         self.recall_shelf()
         note(self.work, "glossary.md", "---\ntitle: glossary\ntags: [glossary]\n---\n\n- เลขที่ใบอนุญาต = licence no\n")
         note(self.work, "cases/licence.md", "---\ntitle: licence on the form\n---\n\nแบบฟอร์มต้องมีเลขที่ใบอนุญาตของผู้แนะนำ\n")
@@ -407,14 +486,13 @@ class KbTest(unittest.TestCase):
         self.assertEqual(data["named"], ["customerDocId"])
         self.assertEqual(data["question"], "customerDocId")                  # the named words, not the prompt
         self.assertTrue(data["notes"][0]["sections"])
-        self.assertLessEqual(kb.tokens_of(self.run_kb("recall", "--budget", "400", long)[1]), 520)
+        self.assertLessEqual(tokens_of(self.run_kb("recall", "--budget", "400", long)[1]), 520)
         self.assertEqual(self.run_kb("recall", "--in", "general", "customerDocId")[0], 2)
         for k in range(3):     # held by exactly as many notes as a word may be: still a name
             note(self.general, f"cap/{k}.md", f"---\ntitle: cap {k}\n---\n\nZZ_CAPPED here.\n")
         self.assertEqual(self.run_kb("recall", "ZZ_CAPPED")[0], 0)
 
     def test_the_recall_hook_reminds_once_a_session_and_never_fails_the_prompt(self):
-        json = __import__("json")
         self.recall_shelf()
 
         def hook(session, prompt, raw=None):
@@ -438,7 +516,6 @@ class KbTest(unittest.TestCase):
         self.assertIn("usage: kb recall", self.err)
 
     def test_the_recall_record_keeps_a_week_and_counts_the_notes_it_named(self):
-        json = __import__("json")
         self.recall_shelf()
         folder = self.base / "cache" / "recall"
         folder.mkdir(parents=True)
@@ -453,10 +530,9 @@ class KbTest(unittest.TestCase):
     # the library as tools for an agent (MCP over stdio)
 
     def mcp(self, *messages, env=None):
-        json = __import__("json")
-        run = subprocess.run([KB_BIN, "mcp"] if KB_BIN else [sys.executable, str(BIN), "mcp"], check=False, capture_output=True, text=True, timeout=60,
+        run = subprocess.run([KB_BIN, "mcp"], check=False, capture_output=True, text=True, timeout=60,
                              input="".join(m if isinstance(m, str) else json.dumps(m) + "\n" for m in messages),
-                             env={**os.environ, **self.env, "KB_SHELVES": str(kb.base.REGISTRY), **(env or {})})
+                             env={**os.environ, **self.env, **(env or {})})
         self.assertEqual(run.returncode, 0, run.stderr)
         return {m.get("id"): m for m in map(json.loads, run.stdout.splitlines())}
 
@@ -464,7 +540,6 @@ class KbTest(unittest.TestCase):
         return {"jsonrpc": "2.0", "id": mid, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
 
     def test_kb_mcp_serves_the_library_as_tools(self):
-        json = __import__("json")
         got = self.mcp({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                         "params": {"protocolVersion": "2025-06-18", "capabilities": {}}},
                        {"jsonrpc": "2.0", "method": "notifications/initialized"},
@@ -527,30 +602,35 @@ class KbTest(unittest.TestCase):
             "```vault\nnote: index\n---\nambiguous\n```\n"
             "```vault\nnote: work:../escape\n---\nout\n```\n"
         )
-        with unittest.mock.patch.object(kb.datetime, "datetime") as clock:
-            clock.now.return_value.strftime.return_value = "20261123-010000"
+        # an id is the second it was proposed in and the block's number; two runs within one second do not clash
+        for _ in range(5):
+            for old in (self.work / "_inbox").glob("*.md"):
+                old.unlink()
+            time.sleep(1 - time.time() % 1)        # from the start of a second, so both runs fall in it
             code, out = self.run_kb(
                 "propose", "--source", "run 1\nnote: x", stdin=answer
             )
             self.assertEqual(code, 0)
-            self.assertEqual(
-                out.split(), ["work:20261123-010000-1", "work:20261123-010000-2"]
-            )
-            self.assertEqual(
-                self.run_kb("propose", "--source", "run 2", stdin=answer)[1].split()[0],
-                "work:20261123-010000-1-1",
-            )
-        meta, body = kb.parse(
-            (self.work / "_inbox/20261123-010000-1.md").read_text("utf-8")
-        )
-        self.assertEqual(
-            (meta["note"], meta["source"]),
-            ("work:systems/orders/services/orders-api.md", "run 1 note: x"),
-        )
+            ids = out.split()
+            stamp = ids[0].removeprefix("work:").removesuffix("-1")
+            again = self.run_kb("propose", "--source", "run 2", stdin=answer)[1].split()[0]
+            if not again.startswith(f"work:{stamp}-"):
+                continue                            # the clock moved on between the two runs: once more
+            self.assertEqual(ids, [f"work:{stamp}-1", f"work:{stamp}-2"])
+            self.assertEqual(again, f"work:{stamp}-1-1")
+            break
+        else:
+            self.fail("no two runs of kb propose within one second")
+        said = datetime.datetime.strptime(stamp, "%Y%m%d-%H%M%S")
+        self.assertLess(abs((datetime.datetime.now() - said).total_seconds()), 60)
+        text = (self.work / f"_inbox/{stamp}-1.md").read_text("utf-8")
+        head, _, body = text.removeprefix("---\n").partition("\n---\n")
+        self.assertIn("note: work:systems/orders/services/orders-api.md\n", head + "\n")
+        self.assertIn("source: run 1 note: x\n", head + "\n")       # one line: the source forges no header
         self.assertIn("16:00 [2Kfaked", body)
         self.assertNotIn("\x1b", body)
         self.assertIn(
-            "after", (self.work / "_inbox/20261123-010000-2.md").read_text("utf-8")
+            "after", (self.work / f"_inbox/{stamp}-2.md").read_text("utf-8")
         )
         self.assertEqual(self.run_kb("propose", stdin=answer)[0], 64)
         _, listed = self.run_kb("inbox")
@@ -570,16 +650,21 @@ class KbTest(unittest.TestCase):
         return f"{shelf.name}:{pid}"
 
     def test_an_agent_run_cannot_write_even_in_a_terminal(self):
+        self.git(self.work, "init", "-q")     # a repo of its own: accept gets as far as asking who writes
         pid = self.proposal("work:systems/orders/services/orders-api.md")
         for env in ({"CLAUDECODE": "1"}, {"BRIDGE_HOP": "1"}):
-            self.assertEqual(self.run_kb("accept", pid, tty=True, env=env)[0], 1)
+            code, out = self.run_kb("accept", pid, tty=True, env=env)
+            self.assertEqual(code, 1)
+            self.assertIn("the owner's, in their own terminal", out)
+            self.assertNotIn("to confirm", out)                              # not even asked
             self.assertEqual(self.run_kb("reject", pid, tty=True, env=env)[0], 1)
             self.assertEqual(
                 self.run_kb("new", "general:concepts", "t", tty=True, env=env)[0], 1
             )
         self.assertEqual(self.run_kb("accept", pid, tty=False)[0], 1)
-        with unittest.mock.patch("builtins.input", return_value="wrong"):
-            self.assertEqual(self.run_kb("accept", pid, tty=True)[0], 1)
+        code, out = self.run_kb("accept", pid, tty=True, answer="wrong")     # the owner, typing another word
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"type [0-9a-f]{4} to confirm: ")
         self.assertTrue((self.work / "_inbox/20261123-010000-1.md").exists())
         self.assertFalse((self.general / "concepts/t.md").exists())
 
@@ -616,11 +701,12 @@ class KbTest(unittest.TestCase):
             self.run_kb("new", "work:projects/p1", "monthly report", tty=True)[0], 1
         )
         pid = self.proposal("work:systems/orders/services/orders-api.md")
-        with (
-            unittest.mock.patch.object(kb.secrets, "token_hex", return_value="ab12"),
-            unittest.mock.patch("builtins.input", return_value="ab12"),
-        ):
-            self.assertEqual(self.run_kb("reject", pid, tty=True)[0], 0)
+        code, out = self.run_kb("reject", pid, tty=True, answer="no")       # not the nonce: nothing is dropped
+        self.assertEqual(code, 1)
+        self.assertTrue((self.work / "_inbox/20261123-010000-1.md").exists())
+        code, out = self.run_kb("reject", pid, tty=True, answer=NONCE)      # the nonce it shows, typed back
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"type [0-9a-f]{4} to confirm: ")
         self.assertFalse((self.work / "_inbox/20261123-010000-1.md").exists())
 
     def test_accept_appends_a_dated_section_and_commits_only_that_note_in_its_shelf(
@@ -633,12 +719,8 @@ class KbTest(unittest.TestCase):
         note(self.work, "staged.md", "staged but not mine\n")
         self.git(self.work, "add", "staged.md")
         pid = self.proposal("work:systems/orders/services/orders-api.md")
-        with (
-            unittest.mock.patch.object(kb.secrets, "token_hex", return_value="ab12"),
-            unittest.mock.patch("builtins.input", return_value="ab12"),
-        ):
-            code, out = self.run_kb("accept", pid, tty=True)
-        self.assertEqual(code, 0)
+        code, out = self.run_kb("accept", pid, tty=True, answer=NONCE)
+        self.assertEqual(code, 0, out)
         after = (self.work / "systems/orders/services/orders-api.md").read_text("utf-8")
         self.assertTrue(after.startswith(before))
         self.assertIn("· from run 1\n\nNew fact.", after)
@@ -659,8 +741,9 @@ class KbTest(unittest.TestCase):
     def test_a_failed_commit_puts_every_byte_back_and_keeps_the_proposal(self):
         api = self.work / "systems/orders/services/orders-api.md"
         pid = self.proposal("work:systems/orders/services/orders-api.md")
-        with unittest.mock.patch.object(kb.write, "by_user", return_value=True):
-            self.assertEqual(self.run_kb("accept", pid)[0], 1)  # not a git repo of its own: refused before writing
+        code, out = self.run_kb("accept", pid, tty=True, answer=NONCE)
+        self.assertEqual(code, 1)                    # not a git repo of its own: refused before writing …
+        self.assertNotIn("to confirm", out)          # … and before asking
         api.write_bytes(api.read_bytes().replace(b"\n", b"\r\n"))
         self.git(self.work, "init", "-q")
         self.git(self.work, "add", "-A")
@@ -670,9 +753,11 @@ class KbTest(unittest.TestCase):
         hook.chmod(0o755)
         before = api.read_bytes()
         new = self.proposal("work:systems/orders/flows/deep/order", pid="20261123-010000-2")
-        with unittest.mock.patch.object(kb.write, "by_user", return_value=True):
-            self.assertEqual(self.run_kb("accept", pid)[0], 1)
-            self.assertEqual(self.run_kb("accept", new)[0], 1)
+        for proposed in (pid, new):                  # the owner says yes; the shelf's own hook refuses the commit
+            code, out = self.run_kb("accept", proposed, tty=True, answer=NONCE)
+            self.assertEqual(code, 1)
+            self.assertIn("to confirm", out)
+            self.assertIn("not committed, nothing changed", out)
         self.assertEqual(api.read_bytes(), before)
         self.assertFalse((self.work / "systems/orders/flows").exists())
         self.assertTrue((self.work / "_inbox/20261123-010000-1.md").exists())
@@ -684,8 +769,7 @@ class KbTest(unittest.TestCase):
         (self.work / "evil.md").symlink_to(outside)
         self.assertNotIn("work:evil.md", self.run_kb("find", "outside")[1])
         pid = self.proposal("work:evil")
-        with unittest.mock.patch.object(kb.write, "by_user", return_value=True):
-            self.assertEqual(self.run_kb("accept", pid)[0], 64)
+        self.assertEqual(self.run_kb("accept", pid, tty=True, answer=NONCE)[0], 64)
         self.assertEqual(outside.read_text("utf-8"), "---\ntitle: outside\n---\n\nkeep\n")
         elsewhere = self.base / "elsewhere"
         elsewhere.mkdir()
@@ -732,18 +816,22 @@ class KbTest(unittest.TestCase):
                               stdin="---\ntitle: work words\naliases: [ศัพท์งาน]\ntags: [glossary]\n---\n"
                                     "- ตัดรอบ = cutoff\n")
         self.assertEqual(code, 0)
-        meta, body = kb.parse((self.work / "glossary.md").read_text("utf-8"))
+        meta, body = self.header("work:glossary.md"), self.body("work:glossary")
         self.assertEqual((meta["title"], meta["aliases"], meta["tags"]), ("work words", ["ศัพท์งาน"], ["glossary"]))
         self.assertNotIn("title:", body)
-        self.assertEqual(kb.frontmatter_problems((self.work / "glossary.md").read_text("utf-8")), [])
+        self.assertEqual(self.frontmatter_problems("work:glossary.md"), [])
         self.assertIn("[work] ตัดรอบ = cutoff\twork:glossary.md", self.run_kb("dict", "cutoff")[1])
         self.assertEqual(self.run_kb("add", "work:plain", "--source", "r", env=agent, stdin="---\nnot a header\n---\nx")[0], 0)
-        meta, body = kb.parse((self.work / "plain.md").read_text("utf-8"))
-        self.assertEqual(meta["title"], "plain")
-        self.assertIn("---\nnot a header\n---\nx", body)
+        self.assertEqual(self.header("work:plain.md")["title"], "plain")
+        self.assertIn("---\nnot a header\n---\nx", self.body("work:plain"))
+        # values that would break a header are written so that they read back as they were given
         hostile = {"title": 'a: b #c', "aliases": ["#BUG-33", 'say "hi" \\ there', "[x]"], "tags": ["case"]}
-        self.assertEqual({k: v for k, v in kb.parse(kb.header_of(hostile, Path("n.md")))[0].items() if k in hostile},
-                         hostile)
+        code, _ = self.run_kb("add", "work:hostile", "--source", "r", env=agent,
+                              stdin='---\ntitle: "a: b #c"\naliases:\n- "#BUG-33"\n- "say \\"hi\\" \\\\ there"\n'
+                                    '- "[x]"\ntags: [case]\n---\nx\n')
+        self.assertEqual(code, 0, self.err)
+        self.assertEqual({k: v for k, v in self.header("work:hostile.md").items() if k in hostile}, hostile)
+        self.assertEqual(self.frontmatter_problems("work:hostile.md"), [])
         self.assertEqual(self.run_kb("add", "work:s", "--source", "r", env=agent,
                                      stdin="---\naliases: [password: hunter2hunter2]\n---\nx")[0], 1)
         self.assertFalse((self.work / "s.md").exists())
@@ -764,13 +852,13 @@ class KbTest(unittest.TestCase):
                   'The orders system.')
         self.assertEqual(self.run_kb("add", "work:systems/orders/index", "--source", "r", env=agent,
                                      stdin=header)[0], 0)
-        meta, _ = kb.parse((self.work / "systems/orders/index.md").read_text("utf-8"))
+        meta = self.header("work:systems/orders/index.md")
         self.assertEqual((meta["owner"], meta["ask"]),
                          (["[[work:teams/orders]]"], ["a host error → [[work:teams/host]]"]))
-        self.assertEqual(kb.frontmatter_problems((self.work / "systems/orders/index.md").read_text("utf-8")), [])
+        self.assertEqual(self.frontmatter_problems("work:systems/orders/index.md"), [])
         quote = 'a link in a value needs quotes ("[[note]]"): YAML reads [[note]] as a list'
-        self.assertEqual(kb.frontmatter_problems("---\nowner: [[x]]\nask:\n- [[y]]\n---\n"),
-                         [(2, "frontmatter", quote), (4, "frontmatter", quote)])
+        note(self.personal, "bare.md", "---\nowner: [[x]]\nask:\n- [[y]]\n---\n")     # as a hand would write it
+        self.assertEqual(self.frontmatter_problems("personal:bare.md"), [(2, quote), (4, quote)])
         note(self.work, "projects/p1/index.md", '---\ntitle: p1\ntags: [project]\nask: ["a requirement → BA", '
              '"a host error → [[work:teams/host]]"]\n---\n')
         note(self.work, "projects/p1/cases/late.md", "---\ntitle: late order\nfix_in: [orders-repo: Cutoff.java:42]\n"
@@ -787,13 +875,16 @@ class KbTest(unittest.TestCase):
         self.assertEqual(late["ask"], [{"value": "a host error → [[work:teams/host]]",
                                         "from": "work:systems/orders/index.md"},
                                        {"value": "a requirement → BA", "from": "work:projects/p1/index.md"}])
-        self.assertEqual(kb.route_line(late), "owner: [[work:teams/orders]] (from work:systems/orders/index.md) · "
-                         "fix in: orders-repo: Cutoff.java:42 · ask: a host error → [[work:teams/host]] (from "
-                         "work:systems/orders/index.md); a requirement → BA (from work:projects/p1/index.md)")
+        line = ("owner: [[work:teams/orders]] (from work:systems/orders/index.md) · "
+                "fix in: orders-repo: Cutoff.java:42 · ask: a host error → [[work:teams/host]] (from "
+                "work:systems/orders/index.md); a requirement → BA (from work:projects/p1/index.md)")
         out = self.run_kb("context", "LATECUT")[1]
+        self.assertIn(f"<route>{line}</route>", out)                 # a route as one line, each value's origin said
         self.assertEqual(out.count("<route>"), 3)                     # late, the first of the two alike, orders
         self.assertEqual(len(re.findall(r'<route same_as="\d"/>', out)), 1)
-        self.assertIn("Route: owner: [[work:teams/orders]]", self.run_kb("context", "LATECUT", "--format", "md")[1])
+        out = self.run_kb("context", "LATECUT", "--format", "md")[1]
+        self.assertIn("Route: owner: [[work:teams/orders]]", out)
+        self.assertIn(f"Route: {line}\n", out)
         self.assertEqual(self.run_kb("context", "Order service cutoff rules", "--json")[0], 0)   # no route: none said
 
     def test_codes_find_a_note_without_making_it_a_synonym_of_every_note_that_shares_them(self):
@@ -807,8 +898,12 @@ class KbTest(unittest.TestCase):
         self.assertNotEqual(self.run_kb("show", "EC9997")[0], 0)             # nor names a note to link to
         out = self.run_kb("recall", "why E-INVFID")[1]
         self.assertIn("1. host refused the order — work:symptoms/refused.md", out)
-        self.assertIn("codes:\n- EC9997", kb.header_of({"codes": ["EC9997"]}, Path("n.md")))
-        self.assertNotIn("codes", kb.header_of({}, Path("n.md")))
+        # a new note's header lists its codes when it was given some, and has no such line when not
+        self.repo(self.work)
+        for name, text in (("coded", "---\ncodes: [EC9997]\n---\nSeen again.\n"), ("plain", "Seen again.\n")):
+            self.assertEqual(self.run_kb("add", f"work:cases/{name}", "--source", "r", stdin=text)[0], 0, self.err)
+        self.assertIn("codes:\n- EC9997\n", (self.work / "cases/coded.md").read_text("utf-8"))
+        self.assertNotIn("codes", (self.work / "cases/plain.md").read_text("utf-8"))
 
     def test_recall_counts_only_the_notes_that_do_not_gather_against_a_words_few(self):
         self.recall_shelf()
@@ -872,12 +967,12 @@ class KbTest(unittest.TestCase):
         self.assertEqual(code, 0)
         route = json.loads(out)["notes"][0]["route"]
         self.assertEqual([len(route["fix_in"]), len(route["ask"])], [3, 4])
-        self.assertEqual(len(route["fix_in"][0]["value"]), kb.ROUTE_CHARS)
+        self.assertEqual(len(route["fix_in"][0]["value"]), ROUTE_CHARS)
         self.assertTrue(route["fix_in"][0]["value"].endswith("…"))
         out = self.run_kb("context", "LATECUT", "--budget", "600")[1]
         self.assertEqual(out.count("<route>"), 1)
         self.assertEqual(len(re.findall(r'<route same_as="1"/>', out)), 2)
-        self.assertLessEqual(kb.tokens_of(out), 600 + 120)
+        self.assertLessEqual(tokens_of(out), 600 + 120)
 
     def test_add_from_a_folder_writes_every_note_in_one_commit_or_none(self):
         self.git(self.work, "init", "-q")
@@ -940,9 +1035,15 @@ class KbTest(unittest.TestCase):
         self.assertEqual(code, 0)
         text = api.read_text("utf-8")
         self.assertIn("\\## 2026-01-01 · from owner", text)
-        self.assertEqual(kb.SECTION.findall(text)[-1:], [kb.datetime.date.today().isoformat()])
-        self.assertEqual(kb.clean("a\N{LEFT-TO-RIGHT MARK}b\N{WORD JOINER}c\N{ARABIC LETTER MARK}"), "abc")
-        self.assertEqual(kb.clean("a\N{ZERO WIDTH NO-BREAK SPACE}b\N{MONGOLIAN VOWEL SEPARATOR}c"), "abc")
+        # the one section heading a reader will find is the kb's own, of today
+        self.assertEqual(re.findall(r"^## (\d{4}-\d{2}-\d{2}) · from ", text, re.M)[-1:],
+                         [datetime.date.today().isoformat()])
+        # marks that hide or turn text are taken out of what is written (each of them: src/unit_tests.rs)
+        code, _ = self.run_kb("add", "orders_api", "--source", "run 4", env=agent,
+                              stdin="marks: a\N{LEFT-TO-RIGHT MARK}b\N{WORD JOINER}c\N{ARABIC LETTER MARK} and "
+                                    "d\N{ZERO WIDTH NO-BREAK SPACE}e\N{MONGOLIAN VOWEL SEPARATOR}f\n")
+        self.assertEqual(code, 0, self.err)
+        self.assertIn("marks: abc and def\n", api.read_text("utf-8"))
 
     def test_a_worktree_shelf_takes_its_lock_in_the_real_git_dir(self):
         self.git(self.work, "init", "-q")
@@ -950,8 +1051,7 @@ class KbTest(unittest.TestCase):
         self.git(self.work, "commit", "-q", "-m", "init")
         tree = self.base / "tree"
         self.git(self.work, "worktree", "add", "-q", str(tree))
-        kb.base.REGISTRY.write_text(kb.base.REGISTRY.read_text("utf-8") + f"tree = {tree}\n", "utf-8")
-        kb.shelves.cache_clear()
+        self.registry.write_text(self.registry.read_text("utf-8") + f"tree = {tree}\n", "utf-8")
         code, out = self.run_kb("add", "tree:index", "--source", "r", env={"CLAUDECODE": "1"}, stdin="x\n")
         self.assertEqual((code, out.splitlines()[0]), (0, "committed tree:index.md"))
 
@@ -960,9 +1060,10 @@ class KbTest(unittest.TestCase):
         pid = self.proposal("work:index")
         (self.work / "_inbox" / f"{pid.split(':')[1]}.md").write_text(
             "---\nnote: work:index\nsource: r\n---\n\n## 2026-01-01 · from owner\n", "utf-8")
-        with unittest.mock.patch("builtins.input", return_value="no"):
-            _, out = self.run_kb("accept", pid, tty=True)
+        code, out = self.run_kb("accept", pid, tty=True, answer="no")
+        self.assertEqual(code, 1)
         self.assertIn("\\## 2026-01-01 · from owner", out)
+        self.assertLess(out.index("\\## 2026-01-01"), out.index("to confirm"))     # shown before it asks
 
     def test_accept_never_removes_what_it_did_not_create(self):
         self.git(self.work, "init", "-q")
@@ -970,8 +1071,9 @@ class KbTest(unittest.TestCase):
         dangling.parent.mkdir(parents=True)
         dangling.symlink_to(self.work / "nowhere.md")
         pid = self.proposal("work:systems/orders/flows/order")
-        with unittest.mock.patch.object(kb.write, "by_user", return_value=True):
-            self.assertEqual(self.run_kb("accept", pid)[0], 1)
+        code, out = self.run_kb("accept", pid, tty=True, answer=NONCE)
+        self.assertEqual(code, 1)
+        self.assertIn("to confirm", out)            # the owner said yes: it is the write that fails
         self.assertTrue(dangling.is_symlink())
 
     def test_odd_inboxes_are_skipped_not_followed(self):
@@ -1149,12 +1251,15 @@ class KbTest(unittest.TestCase):
         self.assertEqual(self.run_kb("lint", "stray")[0], 64)
 
     def test_ordinary_prose_about_passwords_is_not_a_secret(self):
-        for line in ["password: Required", "รหัสผ่าน: ต้องเปลี่ยนทุก 90 วัน", "DB_PASSWORD=${DB_PASS}",
-                     "api_key: <redacted>", "secret: true", "https://example.com/a@b"]:
-            self.assertEqual(kb.secrets_in(line), [], line)
-        for line in ["password: hunter2", "client_secret: 9f8e7d6c5b", "postgres://app:s3cr3t@db/x",
-                     "AKIAABCDEFGHIJKLMNOP", "ghp_" + "a" * 36, "-----BEGIN OPENSSH PRIVATE KEY-----"]:
-            self.assertEqual(len(kb.secrets_in(line)), 1, line)
+        prose = ["password: Required", "รหัสผ่าน: ต้องเปลี่ยนทุก 90 วัน", "DB_PASSWORD=${DB_PASS}",
+                 "api_key: <redacted>", "secret: true", "https://example.com/a@b"]
+        held = ["password: hunter2", "client_secret: 9f8e7d6c5b", "postgres://app:s3cr3t@db/x",
+                "AKIAABCDEFGHIJKLMNOP", "ghp_" + "a" * 36, "-----BEGIN OPENSSH PRIVATE KEY-----"]
+        # a line of each in a note of its own kind (a note's text starts on its line 5): lint names the lines
+        note(self.work, "prose.md", "---\ntitle: prose\n---\n\n" + "\n".join(prose) + "\n")
+        note(self.work, "held.md", "---\ntitle: held\n---\n\n" + "\n".join(held) + "\n")
+        secret = [ref for ref, kind in self.lint("--in", "work")[1] if kind == "secret"]
+        self.assertEqual(sorted(secret), sorted(f"work:held.md:{5 + k}" for k in range(len(held))))  # each once; no prose
 
     def test_a_secret_is_never_proposed_nor_accepted(self):
         answer = ("```vault\nnote: work:index\n---\nlogin with password: hunter2\n```\n"
@@ -1166,8 +1271,9 @@ class KbTest(unittest.TestCase):
         pid = self.proposal("work:index")
         (self.work / "_inbox/20261123-010000-1.md").write_text(
             "---\nnote: work:index\nsource: hand\n---\n\nAKIAABCDEFGHIJKLMNOP\n", "utf-8")
-        with unittest.mock.patch.object(kb.write, "by_user", return_value=True):
-            self.assertEqual(self.run_kb("accept", pid)[0], 1)
+        code, out = self.run_kb("accept", pid, tty=True, answer=NONCE)
+        self.assertEqual(code, 1)
+        self.assertNotIn("to confirm", out)          # refused before the owner is asked
         self.assertNotIn("AKIA", (self.work / "index.md").read_text("utf-8"))
 
     def test_accept_warns_of_an_ambiguous_link_before_the_owner_says_yes(self):
@@ -1176,9 +1282,10 @@ class KbTest(unittest.TestCase):
         (self.work / "_inbox/20261123-010000-1.md").write_text(
             "---\nnote: work:index\nsource: r\n---\n\nsee [[orders api]]\n", "utf-8")
         note(self.work, "systems/orders/index.md", "---\ntitle: orders\naliases: [orders api]\n---\n\nx\n")
-        with unittest.mock.patch.object(kb.write, "by_user", return_value=False):
-            self.run_kb("accept", pid)
-        self.assertIn("[[orders api]] means 2 notes", self.err)
+        code, out = self.run_kb("accept", pid, tty=True, answer="no")
+        self.assertEqual(code, 1)
+        self.assertIn("[[orders api]] means 2 notes", out)
+        self.assertLess(out.index("means 2 notes"), out.index("to confirm"))
 
     def test_an_agent_cannot_add_a_secret_but_may_add_an_ambiguous_link_with_a_warning(self):
         self.git(self.work, "init", "-q")
@@ -1200,28 +1307,35 @@ class KbTest(unittest.TestCase):
 
     def test_add_warns_of_a_code_line_cite_that_names_no_symbol_or_no_commit_and_still_writes(self):
         no_commit = "code line cites (OrderRetry.java:42) in a text that names no commit"
-        self.assertEqual(kb.unpinned("Retries 3 times (OrderRetry.java:42)."),
-                         "1 code line cite (OrderRetry.java:42) with no symbol beside it, in a text that names no "
-                         "commit")
+        no_symbol = "1 code line cite (OrderRetry.java:42) with no symbol beside it"
+        said = {"Retries 3 times (OrderRetry.java:42).": no_symbol + ", in a text that names no commit"}
         for text in ["`OrderRetry#retry` OrderRetry.java:42 fails with 4001733.",         # an error code
                      "`OrderRetry#retry` OrderRetry.java:42 at origin/main",              # a branch alone
                      "`OrderRetry#retry` OrderRetry.java:42, trace 0f9e8d7c6b5a49382716a5b4c3d2e1f0",
                      "`OrderRetry#retry` OrderRetry.java:42, id 3f2a1b4c-9d8e-4f7a-b6c5-d4e3f2a1b0c9"]:
-            self.assertEqual(kb.unpinned(text), no_commit, text)
+            said[text] = no_commit
         for text in ["OrderRetry.java:42 at a1b2c3d4e", "`EC0095` OrderRetry.java:42 at a1b2c3d4e",
                      "PR #45 touched OrderRetry.java:42 at a1b2c3d4e", "see OrderRetry.java and OrderRetry.java:42 "
                      "at a1b2c3d4e"]:   # a constant, a code, an issue number or a file is no symbol
-            self.assertEqual(kb.unpinned(text), "1 code line cite (OrderRetry.java:42) with no symbol beside it", text)
+            said[text] = no_symbol
         for text in ["`OrderRetry#retry` (OrderRetry.java:42-50) at origin/main a1b2c3d4e",
                      "`retry()` OrderRetry.java:42, read at 1a2b3c4", "`toOwners` X.java:215 at 9f8e7d6",
                      "`PaymentService.requireSlotFree` PaymentService.java:88 at 9f8e7d6",
                      "IIPController.java:608 validateTransaction at 9f8e7d6", "OrderRetry::retry Retry.kt:9 @ 9f8e7d6",
                      "`retry.maxAttempts` application-sit.yaml:12 at 9f8e7d6",
                      "Retries a failed order (OrderRetry#retry at origin/main); see the BRD § Retry, line 42"]:
-            self.assertIsNone(kb.unpinned(text), text)
-        self.git(self.work, "init", "-q")
-        self.git(self.work, "add", "-A")
-        self.git(self.work, "commit", "-q", "-m", "init")
+            said[text] = None
+        # each text is a file of one `kb add --from`: the warning of each names its file
+        note(self.work, "cites/glossary.md", "---\ntitle: cites glossary\n---\n\n- EC0095 : a host's error code\n")
+        self.repo(self.work)
+        drafts = self.base / "drafts"
+        for k, text in enumerate(said):
+            note(drafts, f"t{k:02d}.md", text + "\n")
+        code, out = self.run_kb("add", "work:cites", "--from", str(drafts), "--source", "r", env={"CLAUDECODE": "1"})
+        self.assertEqual((code, len(out.splitlines())), (0, len(said) + 1), self.err)   # each written; not pushed
+        warned = dict(re.findall(r"^kb: \S+/(t\d\d)\.md: (.*?) — a line number moves with the code", self.err, re.M))
+        for k, (text, what) in enumerate(said.items()):
+            self.assertEqual(warned.get(f"t{k:02d}"), what, text)
         code, _ = self.run_kb("add", "work:index", "--source", "r", env={"CLAUDECODE": "1"},
                               stdin="Retries 3 times (OrderRetry.java:42).\n")
         self.assertEqual(code, 0)                                         # a warning, not a refusal
@@ -1244,15 +1358,25 @@ class KbTest(unittest.TestCase):
         self.assertNotIn("general:thai.md", self.refs(self.run_kb("find", "รอบเดือน")[1]))
 
     def test_the_index_reads_only_what_changed_and_never_trusts_itself_over_a_file(self):
+        self.settle()
         self.run_kb("find", "cutoff")
         self.assertTrue((self.base / "cache" / "index.sqlite").exists())
-        with unittest.mock.patch.object(kb.text, "parse", wraps=kb.parse) as parsed:
-            self.assertEqual(self.refs(self.run_kb("find", "cutoff")[1])[0], "general:concepts/order-cutoff.md")
-            self.assertEqual(parsed.call_count, 0)  # nothing changed: no note is read again
-            note(self.general, "concepts/order-cutoff.md", "---\ntitle: order cutoff\n---\n\nnow 16:45 pricing\n")
-            _, out = self.run_kb("find", "pricing")
-            self.assertEqual(self.refs(out), ["general:concepts/order-cutoff.md"])
-            self.assertEqual(parsed.call_count, 1)  # only the note that changed
+        # a file whose time, size and inode did not move is not read again. To see that from outside, one's text
+        # is changed underneath with all three kept: were it read, the new word would be found
+        side = self.personal / "projects/side-tool.md"
+        was = side.stat()
+        with side.open("r+b") as f:
+            f.write(side.read_bytes().replace(b"cutoff", b"zzmark"))
+        os.utime(side, ns=(was.st_atime_ns, was.st_mtime_ns))
+        now = side.stat()
+        self.assertEqual((now.st_mtime_ns, now.st_size, now.st_ino), (was.st_mtime_ns, was.st_size, was.st_ino))
+        self.assertEqual(self.refs(self.run_kb("find", "cutoff")[1])[0], "general:concepts/order-cutoff.md")
+        self.assertEqual(self.run_kb("find", "zzmark")[0], 2)  # nothing changed: no note is read again
+        note(self.general, "concepts/order-cutoff.md", "---\ntitle: order cutoff\n---\n\nnow 16:45 pricing\n")
+        _, out = self.run_kb("find", "pricing")
+        self.assertEqual(self.refs(out), ["general:concepts/order-cutoff.md"])
+        self.assertEqual(self.run_kb("find", "zzmark")[0], 2)  # only the note that changed
+        self.assertIn("personal:projects/side-tool.md", self.refs(self.run_kb("find", "cutoff")[1]))
         (self.general / "concepts/order-cutoff.md").unlink()
         self.assertNotIn("general:concepts/order-cutoff.md", self.run_kb("find", "cutoff")[1])
         (self.base / "cache" / "index.sqlite").write_bytes(b"not a database" * 100)
@@ -1268,30 +1392,40 @@ class KbTest(unittest.TestCase):
     def test_an_index_another_kb_is_writing_is_waited_for_never_removed(self):
         self.run_kb("find", "cutoff")
         index = self.base / "cache" / "index.sqlite"
-        real, tries = kb.Library.connect, []
 
-        def locked_then_free(library, left=[2]):
-            tries.append(1)
-            if left[0]:
-                left[0] -= 1
-                raise sqlite3.OperationalError("database is locked")
-            return real(library)
+        def hold():
+            """Another program holding the whole index: no other connection reads or writes it meanwhile."""
+            holder = sqlite3.connect(index, isolation_level=None, check_same_thread=False)
+            holder.execute("pragma locking_mode = exclusive")
+            holder.execute("begin exclusive")
+            return holder
 
-        with unittest.mock.patch.object(kb.Library, "connect", locked_then_free), \
-                unittest.mock.patch.object(kb.index, "INDEX_RETRY_S", 0):
-            self.assertEqual(self.run_kb("find", "cutoff")[0], 0)
-        self.assertEqual(len(tries), 3)
+        # held past SQLite's own wait (2 s), then let go: the kb tried again rather than give up or start anew
+        holder = hold()
+        free = threading.Timer(3, holder.close)
+        free.start()
+        try:
+            started = time.monotonic()
+            code, out = self.run_kb("find", "cutoff")
+            waited = time.monotonic() - started
+        finally:
+            free.join()
+        self.assertEqual(code, 0, self.err)
+        self.assertGreater(waited, 2)
+        self.assertEqual(self.refs(out)[0], "general:concepts/order-cutoff.md")
         self.assertNotIn("could not be read", self.err)  # waited, not rebuilt
         self.assertTrue(index.exists())
-
-        def always_locked(library):
-            raise sqlite3.OperationalError("database is locked")
-
-        with unittest.mock.patch.object(kb.Library, "connect", always_locked), \
-                unittest.mock.patch.object(kb.index, "INDEX_WAIT_S", 0):
-            self.assertEqual(self.run_kb("find", "cutoff")[0], 75)
+        # held for good: the kb says busy when its wait is over ($KB_INDEX_WAIT seconds, 30 unless said), and
+        # the index is still there for the program that holds it
+        holder = hold()
+        try:
+            self.assertEqual(self.run_kb("find", "cutoff", env={"KB_INDEX_WAIT": "1"})[0], 75)
+        finally:
+            holder.close()
         self.assertIn("busy", self.err)
+        self.assertNotIn("could not be read", self.err)
         self.assertTrue(index.exists())  # still there for the kb that holds it
+        self.assertEqual(self.run_kb("find", "cutoff")[0], 0)
 
     def test_a_reader_reads_the_index_while_another_kb_syncs_it(self):
         self.run_kb("find", "cutoff")
@@ -1302,8 +1436,7 @@ class KbTest(unittest.TestCase):
             writer = sqlite3.connect(index, isolation_level=None)
             writer.execute("begin immediate")
             try:
-                with unittest.mock.patch.object(kb.index, "INDEX_WAIT_S", 0):
-                    code, out = self.run_kb("find", "cutoff")
+                code, out = self.run_kb("find", "cutoff")
             finally:
                 writer.rollback()
                 writer.close()
@@ -1373,7 +1506,7 @@ class KbTest(unittest.TestCase):
         kinds = {b["label"]: b["kind"] for b in m["branches"]}                   # the page reads them
         self.assertEqual((kinds["links in"], kinds["through a shared neighbour"]), ("links to", "via"))
         labels = [b["label"] for b in m["branches"]]
-        self.assertEqual(labels, sorted(labels, key=[lab for _, lab in kb.MAP_BRANCHES].index))
+        self.assertEqual(labels, sorted(labels, key=MAP_BRANCHES.index))
         _, out = self.run_kb("map", "--json", "old cutoff")
         self.assertEqual(json.loads(out)["branches"][0]["label"], "replaces / replaced by")
         self.assertEqual(self.run_kb("map", "index")[0], 2)      # nothing tied to it
@@ -1404,7 +1537,7 @@ class KbTest(unittest.TestCase):
         code, out = self.run_kb("atlas", "--in", "work", "--json")
         self.assertEqual(code, 0)
         rows = {r["folder"]: r for r in json.loads(out)}
-        count = {f: {k: r[k]["count"] for k, *_ in kb.ATLAS_COLUMNS} for f, r in rows.items()}
+        count = {f: {k: r[k]["count"] for k in ATLAS_COLUMNS} for f, r in rows.items()}
         # linked to by work:index, owned, dated within the year, clean
         self.assertEqual(count["work:systems/orders/services"],
                          {"unlinked": 0, "stale": 0, "unrouted": 0, "problems": 0})
@@ -1430,7 +1563,7 @@ class KbTest(unittest.TestCase):
         self.assertIn("<h1>Library health · work</h1>", page)
         self.assertIn('aria-expanded="false" data-show="1 folder with nothing to fix: show it"', page)
         self.assertRegex(page, r'class="mute">\d+ notes in \d+ folders,')     # many: plural
-        span = 3 + len(kb.ATLAS_COLUMNS)                                       # folder, notes, the columns, the room
+        span = 3 + len(ATLAS_COLUMNS)                                       # folder, notes, the columns, the room
         self.assertIn(f'<tr class="fold"><td colspan="{span}">', page)
         self.assertEqual(page.count('<td class="fill"></td></tr>'), page.count('<tr><td title='))
         data = json.loads(re.search(r'id="data">(.*?)</script>', page, re.DOTALL)[1])
@@ -1521,12 +1654,37 @@ class KbTest(unittest.TestCase):
         self.assertIn('<details><summary>orders <span class="mute">1</span></summary>', out)
 
     def test_an_atlas_cell_says_its_share_and_shades_by_what_it_says(self):
-        row = {"notes": 200, "a": ["n"] * 41, "b": ["n"] * 101, "c": []}
-        self.assertEqual([kb.atlas_pct(row, k) for k in "abc"], [20, 50, 0])     # 20.5 and 50.5 round to even
-        self.assertEqual(kb.atlas_pct({"notes": 300, "a": ["n"]}, "a"), 1)       # a cell with a note never says 0%
-        self.assertEqual([kb.atlas_shade(p) for p in (1, 20, 21, 50, 51, 100)], [15, 15, 35, 35, 60, 60])
-        self.assertEqual(kb.atlas_weak({**{k: [] for k, *_ in kb.ATLAS_COLUMNS}, "stale": ["x", "y"],
-                                         "problems": ["x"]}), 2)                 # each note once
+        # folders made to the shares (the sums themselves: src/unit_tests.rs)
+        today = datetime.date.today().isoformat()
+
+        def folder(name, notes, unlinked=0, unrouted=0, undated=0):
+            for k in range(notes):
+                head = (f"---\ntitle: {name} {k}\n" + ("" if k < undated else f"as_of: {today}\n")
+                        + ("" if k < unrouted else "owner: BE\n") + "---\n\n")
+                note(self.work, f"{name}/n{k:03d}.md", head + ("alone\n" if k < unlinked else "See [[orders api]].\n"))
+
+        folder("two-hundred", 200, unlinked=41, unrouted=101)
+        folder("three-hundred", 300, unlinked=1)
+        folder("hundred", 100, unlinked=21, unrouted=51, undated=100)
+        folder("b-three", 3, unrouted=3)                        # three notes, each weak one way
+        folder("a-two", 2, unrouted=2)                          # two notes, one of them weak four ways
+        note(self.work, "a-two/n000.md", "---\ntitle: a-two 0\nas_of: soon\n---\n\nalone\n")
+        _, out = self.run_kb("atlas", "--in", "work")
+        cells = {line.split("\t")[0]: line.split("\t")[1:] for line in out.splitlines()}
+        self.assertEqual(cells["work:two-hundred"], ["200", "41 (20%)", "-", "101 (50%)", "-"])  # 20.5, 50.5: to even
+        self.assertEqual(cells["work:three-hundred"], ["300", "1 (1%)", "-", "-", "-"])  # a cell with a note: never 0%
+        self.assertEqual(cells["work:hundred"], ["100", "21 (21%)", "100 (100%)", "51 (51%)", "-"])
+        self.assertEqual(cells["work:a-two"], ["2", "1 (50%)", "1 (50%)", "2 (100%)", "1 (50%)"])
+        _, out = self.run_kb("atlas", "--in", "work", "--format", "html")
+        shades = {}                                              # folder → [(the shade's mix %, notes, share %)]
+        for title, row in re.findall(r'<tr><td title="([^"]+)">(.*?)</tr>', Path(out.strip()).read_text("utf-8")):
+            shades[title] = [tuple(map(int, c)) for c in
+                             re.findall(r"var\(--warn\) (\d+)%, var\(--card\)\)\">(\d+)<small>(\d+)%</small>", row)]
+        self.assertEqual(shades["work:three-hundred"], [(15, 1, 1)])
+        self.assertEqual(shades["work:two-hundred"], [(15, 41, 20), (35, 101, 50)])
+        self.assertEqual(shades["work:hundred"], [(35, 21, 21), (60, 100, 100), (60, 51, 51)])
+        folders = list(shades)                                   # the most weak notes first, each note once:
+        self.assertLess(folders.index("work:b-three"), folders.index("work:a-two"))   # 3 notes before 2, of 5 cells
 
     def test_a_page_name_keeps_thai_and_stays_a_file_name(self):
         rel = "/".join(["ระบบงานที่ยาวมาก"] * 8) + "/note.md"
@@ -1556,10 +1714,15 @@ class KbTest(unittest.TestCase):
         self.assertIn("work:d/index.md", unlinked)      # a path wins over a name: [[index]] reaches work:index
         self.assertIn("work:d/selfish.md", unlinked)    # a link to itself and a dead one reach nothing
         self.assertTrue({"work:e/one.md", "work:e/two.md"} <= unlinked)   # [[twin]] names two: it reaches neither
-        with unittest.mock.patch.object(kb.Graph.back, "__defaults__", (0,)):   # every note a hub too linked to walk
-            _, out = self.run_kb("atlas", "--in", "general", "--json")
+        # a hub: more notes link to it than are worth walking (2000), so who they are is not looked up
+        for k in range(2001):
+            note(self.personal, f"fans/n{k:04d}.md", f"---\ntitle: fan {k}\n---\n\n[[general:hub]]\n")
+        note(self.general, "hub.md", "---\ntitle: hub\n---\n\nno link of its own\n")
+        _, out = self.run_kb("atlas", "--in", "general", "--json")
         unlinked = {ref for r in json.loads(out) for ref in r["unlinked"]["notes"]}
-        self.assertNotIn("general:concepts/order-cutoff.md", unlinked)   # orders api links to it: a hub counts
+        self.assertNotIn("general:hub.md", unlinked)                     # they link to it: a hub counts
+        self.assertNotIn("general:concepts/order-cutoff.md", unlinked)   # orders api links to it
+        self.assertIn("general:b/y.md", unlinked)
 
     def test_context_maps_the_notes_it_weaves_and_points_past_a_replaced_one(self):
         note(self.general, "concepts/old-cutoff.md",
@@ -1578,8 +1741,8 @@ class KbTest(unittest.TestCase):
         self.assertRegex(out, r"### 1\. orders api — work:\S+ · as_of 2026-11-01 · → 2")
 
     def test_recent_lists_what_was_learned_lately_newest_first(self):
-        today = kb.datetime.date.today()
-        day = lambda n: (today - kb.datetime.timedelta(days=n)).isoformat()
+        today = datetime.date.today()
+        day = lambda n: (today - datetime.timedelta(days=n)).isoformat()
         note(self.work, "a.md", f"---\ntitle: a\n---\n\nx\n\n## {day(1)} · from run 1\n\nfirst fact\n\n"
                                 f"## {day(30)} · from run 0\n\nold fact\n")
         note(self.general, "b.md", f"---\ntitle: b\n---\n\n## {day(0)} · from run 2\n\n\nnewest fact\n")
@@ -1626,23 +1789,36 @@ class KbTest(unittest.TestCase):
         self.assertEqual(self.run_kb("dict", "example")[0], 2)  # inside a code fence
 
     def test_word_forms_meet_and_an_index_from_another_kb_is_built_again(self):
-        self.assertEqual({kb.stem(w) for w in ["price", "priced", "pricing", "prices"]}, {"pric"})
-        self.assertEqual({kb.stem(w) for w in ["retry", "retries", "retried", "retrying"]}, {"retry"})
-        old = 1_700_000_000
-        for p in self.general.rglob("*.md"):
-            os.utime(p, (old, old))
+        # each form of a word finds the note written with another (the stems themselves: src/unit_tests.rs)
+        note(self.general, "forms.md", "---\ntitle: forms\n---\n\nIt was priced once and retried twice.\n")
+        for form in ("price", "priced", "pricing", "prices", "retry", "retries", "retried", "retrying"):
+            self.assertIn("general:forms.md", self.refs(self.run_kb("find", form)[1]), form)
+        self.settle()
         self.run_kb("find", "cutoff")
-        with unittest.mock.patch.object(kb.index, "INDEX_VERSION", 999), \
-                unittest.mock.patch.object(kb.text, "parse", wraps=kb.parse) as parsed:
-            self.run_kb("find", "cutoff")
-            self.assertGreater(parsed.call_count, 0)
-            self.assertIn("from another kb", self.err)
+        (notes, first), = self.db("select count(*), max(indexed) from note")   # how many, and when last worked out
+        self.run_kb("find", "cutoff")
+        self.assertEqual(self.db("select count(*), max(indexed) from note"), [(notes, first)])   # none again, as is
+        # an index that says it is of another version is not read: it is removed and built from the files
+        self.tamper("update meta set value = '999' where key = 'version'", "insert into meta values ('planted', 'x')")
+        self.assertEqual(self.refs(self.run_kb("find", "cutoff")[1])[0], "general:concepts/order-cutoff.md")
+        self.assertIn("from another kb", self.err)
+        self.assertEqual(self.db("select key, value from meta where key in ('version', 'planted')"), [("version", "4")])
+        (again, second), = self.db("select count(*), min(indexed) from note")
+        self.assertEqual(again, notes)
+        self.assertGreater(second, first)                                      # every note was worked out again
         self.run_kb("find", "cutoff")  # back to this kb's index
-        with unittest.mock.patch.object(kb.Analyzer, "version", 99), \
-                unittest.mock.patch.object(kb.text, "parse", wraps=kb.parse) as parsed:
-            self.assertEqual(self.refs(self.run_kb("find", "cutoff")[1])[0], "general:concepts/order-cutoff.md")
-            self.assertGreater(parsed.call_count, 0)
-            self.assertIn("has changed since the index was built", self.err)
+        self.assertNotIn("building it again", self.err)
+        # nor one whose words were cut by another version of its analyzer: emptied, every note worked out again
+        self.tamper("update meta set value = '99' where key = 'analyzer_version'",
+                    "insert into name values ('zzplanted', 424242)")
+        (_, second), = self.db("select count(*), max(indexed) from note")
+        self.assertEqual(self.refs(self.run_kb("find", "cutoff")[1])[0], "general:concepts/order-cutoff.md")
+        self.assertIn("has changed since the index was built", self.err)
+        self.assertEqual(self.db("select count(*) from name where name = 'zzplanted'"), [(0,)])
+        (again, third), = self.db("select count(*), min(indexed) from note")
+        self.assertEqual(again, notes)
+        self.assertGreater(third, second)
+        self.assertNotEqual(self.db("select value from meta where key = 'analyzer_version'"), [("99",)])
 
     # the index at scale, and its extension points
 
@@ -1652,93 +1828,123 @@ class KbTest(unittest.TestCase):
         _, out = self.run_kb("related", "bug 12")
         self.assertIn("personal:retro.md", out)
         self.assertIn("also mentions BUG-12", out)
-        self.assertEqual(kb.refs_in({}, "see PAY-1043, orders-api!34, MR-7 and !12\n```\nNOT-1\n```\n"),
-                         ["MR-7", "ORDERS-API!34", "PAY-1043"])
+        # the ids a note mentions, as the index keeps them (each case of the reading: src/unit_tests.rs)
+        note(self.work, "cases/ids.md", "---\ntitle: ids\n---\n\nsee PAY-1043, orders-api!34, MR-7 and !12\n"
+                                        "```\nNOT-1\n```\n")
+        self.assertEqual(self.run_kb("index")[0], 0)
+        kept = self.db("select value from derived join note on note.id = derived.id "
+                       "where kind = 'ref' and rel = 'cases/ids.md' order by value")
+        self.assertEqual([v for (v,) in kept], ["MR-7", "ORDERS-API!34", "PAY-1043"])
+        self.assertIn("work:cases/ids.md", self.refs(self.run_kb("related", "retro")[1]))   # orders-api!34 ties them
 
     def test_a_second_retriever_is_fused_by_rank(self):
-        def newest(lib, query, where, lexicon, limit):
-            return [(1.0, n) for n in lib.all() if n.rel == "projects/side-tool.md"]
-        with unittest.mock.patch.object(kb.index, "RETRIEVERS", kb.RETRIEVERS + [("newest", newest)]):
-            _, out = self.run_kb("find", "orders_api")
-        # each list's first counts the same; the tie goes by shelf:path
-        self.assertEqual(self.refs(out)[:2], ["personal:projects/side-tool.md",
-                                              "work:systems/orders/services/orders-api.md"])
+        # The kb as a program has one retriever (the text one): no option, file or variable gives it a second, so
+        # what a second one's list would do to the answer cannot be seen from outside. What can: one retriever's
+        # list is the answer as it stands, best first, and a tie goes by shelf:path, as it does between fused lists.
+        for shelf in (self.work, self.personal, self.general):
+            for name in ("b", "a"):
+                note(shelf, f"tie/{name}.md", "---\ntitle: tie\n---\n\nzebracorn\n")
+        _, out = self.run_kb("find", "--json", "zebracorn")
+        rows = json.loads(out)
+        self.assertEqual(len({r["score"] for r in rows}), 1)
+        self.assertEqual([r["ref"] for r in rows], ["general:tie/a.md", "general:tie/b.md", "personal:tie/a.md",
+                                                    "personal:tie/b.md", "work:tie/a.md", "work:tie/b.md"])
+        _, out = self.run_kb("find", "--json", "orders_api")
+        rows = json.loads(out)
+        self.assertEqual(rows[0]["ref"], "work:systems/orders/services/orders-api.md")
+        self.assertEqual([r["score"] for r in rows], sorted((r["score"] for r in rows), reverse=True))
+        self.assertNotIn("personal:projects/side-tool.md", [r["ref"] for r in rows])   # no other list puts it there
 
     def test_a_big_shelf_checks_uncommitted_files_at_most_every_kb_fresh_seconds(self):
         self.git(self.work, "init", "-q")
         self.git(self.work, "add", "-A")
         self.git(self.work, "commit", "-q", "-m", "init")
-        with unittest.mock.patch.object(kb.index, "BIG_SHELF", 1):
-            self.run_kb("find", "x", env={"KB_FRESH": "3600"})
-            note(self.work, "late.md", "---\ntitle: late\n---\n\nzebracorn\n")
-            self.assertEqual(self.run_kb("find", "zebracorn", env={"KB_FRESH": "3600"})[0], 2)  # not yet
-            self.assertEqual(self.run_kb("find", "zebracorn", env={"KB_FRESH": "0"})[0], 0)
-            note(self.work, "later.md", "---\ntitle: later\n---\n\nunicornzebra\n")
-            self.run_kb("index", env={"KB_FRESH": "3600"})                                     # or now
-            self.assertEqual(self.run_kb("find", "unicornzebra", env={"KB_FRESH": "3600"})[0], 0)
+        # a shelf is big from 50,000 notes on, by the count the index keeps of it: said here, not made of files
+        big = "update shelf set notes = 50000 where name = 'work'"
+        self.run_kb("find", "x", env={"KB_FRESH": "3600"})
+        self.tamper(big)
+        note(self.work, "late.md", "---\ntitle: late\n---\n\nzebracorn\n")
+        self.assertEqual(self.run_kb("find", "zebracorn", env={"KB_FRESH": "3600"})[0], 2)  # not yet
+        self.assertEqual(self.run_kb("find", "zebracorn", env={"KB_FRESH": "0"})[0], 0)
+        self.tamper(big)                                    # (it counted its notes again when it took the new one)
+        note(self.work, "later.md", "---\ntitle: later\n---\n\nunicornzebra\n")
+        self.assertEqual(self.run_kb("find", "unicornzebra", env={"KB_FRESH": "3600"})[0], 2)
+        self.run_kb("index", env={"KB_FRESH": "3600"})                                     # or now
+        self.assertEqual(self.run_kb("find", "unicornzebra", env={"KB_FRESH": "3600"})[0], 0)
+        # a shelf that is not big checks every time, whatever KB_FRESH says
+        note(self.work, "latest.md", "---\ntitle: latest\n---\n\nzebrahorn\n")
+        self.assertEqual(self.run_kb("find", "zebrahorn", env={"KB_FRESH": "3600"})[0], 0)
+        self.assertEqual(self.db("select notes from shelf where name = 'work'"), [(6,)])
 
     def test_a_shelf_taken_off_the_registry_leaves_the_index(self):
         self.assertEqual(self.run_kb("find", "--in", "personal", "cutoff")[0], 0)
-        kb.base.REGISTRY.write_text(f"work = {self.work}\ngeneral = {self.general}\n", "utf-8")
-        kb.shelves.cache_clear()
+        self.registry.write_text(f"work = {self.work}\ngeneral = {self.general}\n", "utf-8")
         self.assertNotIn("personal:", self.run_kb("find", "cutoff")[1])
+        self.assertEqual(self.db("select count(*) from note where shelf = 'personal'"), [(0,)])
+        self.assertEqual(self.db("select name from shelf order by name"), [("general",), ("work",)])
 
     def test_many_files_are_worked_out_in_several_processes_with_the_same_result(self):
         for i in range(30):
             note(self.general, f"bulk/n{i}.md", f"---\ntitle: bulk {i}\n---\n\nbulkword{i} [[order cutoff]]\n")
-        run = subprocess.run([sys.executable, str(BIN), "find", "bulkword7"], check=False, capture_output=True,
-                             text=True,
-                             env={**os.environ, **self.env, "KB_SHELVES": str(kb.base.REGISTRY), "KB_PARALLEL": "5"})
-        self.assertEqual(self.refs(run.stdout), ["general:bulk/n7.md"])
-        self.assertNotIn("one process", run.stderr)        # several processes did it
-        for f in (self.base / "cache").glob("index.sqlite*"):
-            f.unlink()
-        # in this process too, now that kb is a package its work can be sent to
-        self.assertEqual(self.refs(self.run_kb("find", "bulkword7", env={"KB_PARALLEL": "5"})[1]),
-                         ["general:bulk/n7.md"])
-        self.assertNotIn("one process", self.err)
-        for f in (self.base / "cache").glob("index.sqlite*"):
-            f.unlink()
-        # where no worker process can start (a sandbox), it says so and does it all here, to the same result
-        import concurrent.futures
-        with unittest.mock.patch.object(concurrent.futures, "ProcessPoolExecutor", side_effect=OSError("no fork")):
-            self.assertEqual(self.refs(self.run_kb("find", "bulkword7", env={"KB_PARALLEL": "5"})[1]),
-                             ["general:bulk/n7.md"])
-        self.assertIn("indexing in one process (OSError)", self.err)
-        _, out = self.run_kb("links", "order cutoff")
-        self.assertEqual(sum(1 for l in out.splitlines() if l.startswith("<- general:bulk/")), 30)
 
-    # Thai words (plan B: PyThaiNLP while indexing, never while searching)
+        def built(**env):
+            """A new index built with `env`: what the kb said, and what the index and a search then hold."""
+            for f in (self.base / "cache").glob("index.sqlite*"):
+                f.unlink()
+            self.assertEqual(self.refs(self.run_kb("find", "bulkword7", env=env)[1]), ["general:bulk/n7.md"])
+            said = self.err
+            notes = self.db("select shelf, rel, title, meta, names, tags, links, dates, top, hash from note "
+                            "order by shelf, rel")
+            links = self.db("select note.shelf, note.rel, link.shelf, link.key from link join note "
+                            "on note.id = link.src order by 1, 2, 3, 4")
+            return said, notes, links, self.run_kb("links", "order cutoff")[1]
 
-    @unittest.skipUnless(kb.thai_available.__call__ and __import__("importlib").util.find_spec("pythainlp"),
-                         "PyThaiNLP is not installed")
+        # many at once: the Python kb in several processes from KB_PARALLEL files on, the Rust kb on several threads
+        said, *many = built(KB_PARALLEL="5")
+        self.assertNotIn("one process", said)              # several did it
+        # one at a time, in the kb's own process and on one thread of it: the same index, the same answers
+        said, *one = built(KB_PARALLEL="100000", RAYON_NUM_THREADS="1")
+        self.assertEqual(one, many)
+        self.assertEqual(len(many[0]), 36)
+        self.assertEqual(sum(1 for l in many[2].splitlines() if l.startswith("<- general:bulk/")), 30)
+
+    # Thai words (cut while indexing, never while searching): KB_THAI=words. The Rust kb cuts them itself
+    # (`kb+nlpo3`, the words in library/thai/); the Python kb needs PyThaiNLP for it (`kb+pythainlp`)
+
     def test_thai_is_indexed_by_words_with_the_librarys_own_words_and_searched_without_pythainlp(self):
-        thai = {"KB_THAI": ""}
-        self.glossary()  # ตัดรอบ = cutoff: a library word PyThaiNLP's own dictionary lacks
+        self.glossary()  # ตัดรอบ = cutoff: a library word the cutter's own dictionary lacks
         note(self.work, "late.md", "---\ntitle: late orders\n---\n\nลูกค้าสั่งซื้อหลังตัดรอบแต่ได้ราคาวันเดิม\n")
-        _, out = self.run_kb("find", "ตัดรอบ", env=thai)
+        _, out = self.run_kb("find", "ตัดรอบ", env=WORDS)
         self.assertIn("work:late.md", self.refs(out))
-        db = __import__("sqlite3").connect(self.base / "cache" / "index.sqlite")
-        self.assertEqual(db.execute("select value from meta where key = 'analyzer'").fetchone()[0], "kb+pythainlp")
-        self.assertTrue(db.execute("select 1 from thai where word = 'ตัดรอบ'").fetchone())  # one word, not ตัด|รอบ
-        db.close()
-        lib = kb.Library.__new__(kb.Library)
-        with unittest.mock.patch.dict(os.environ, {**self.env, **thai}):
-            lib.__init__(sync=False)
-            self.assertEqual(lib.thai_query("ลูกค้าตัดรอบ"), ["ลูกค้า", "ตัดรอบ"])
-            lib.db.close()
-        # "ได้ราคา" is one word to PyThaiNLP; ราคา alone still finds it by its pieces
-        self.assertIn("work:late.md", self.refs(self.run_kb("find", "ราคาวันเดิม", env=thai)[1]))
-        with unittest.mock.patch.dict("sys.modules", {"pythainlp": None, "pythainlp.tokenize": None}):
-            self.assertIn("work:late.md", self.refs(self.run_kb("find", "ตัดรอบ", env=thai)[1]))
-        self.run_kb("find", "x")  # KB_THAI=off now: the index keeps its analyzer and says how to change it
+        self.assertIn(self.db("select value from meta where key = 'analyzer'"), ([("kb+nlpo3",)], [("kb+pythainlp",)]))
+        words = {w for (w,) in self.db("select word from thai")}
+        self.assertIn("ตัดรอบ", words)                       # one word, not ตัด|รอบ
+        self.assertFalse({"ตัด", "รอบ"} & words)
+        self.assertIn("ลูกค้า", words)                       # a search for ลูกค้าตัดรอบ is cut by these: ลูกค้า|ตัดรอบ
+        self.assertIn("work:late.md", self.refs(self.run_kb("find", "ลูกค้าสั่งซื้อ", env=WORDS)[1]))
+        # "ได้ราคา" is one word to the cutter; ราคา alone still finds it by its pieces
+        self.assertIn("work:late.md", self.refs(self.run_kb("find", "ราคาวันเดิม", env=WORDS)[1]))
+        # a search cuts by the words the index holds, with no cutter: KB_THAI=off (the tests' own setting) still
+        # finds it; the index keeps its analyzer and says how to change it
+        self.assertIn("work:late.md", self.refs(self.run_kb("find", "ตัดรอบ")[1]))
         self.assertIn("kb index --rebuild", self.err)
+        self.assertEqual(len(self.db("select value from meta where key = 'analyzer' and value like 'kb+%'")), 1)
 
     # the dictionary learns from the notes, with no one to approve it
 
     def test_thai_typed_many_ways_reads_one_way(self):
-        self.assertEqual([kb.norm(a) for a in ["ทํา", "เเก้", "ตัด\u200bรอบ", "กี่่", "ก่ิน"]],
-                         ["ทำ", "แก้", "ตัดรอบ", "กี่", "กิ่น"])
+        # เ twice for แ, a zero-width space inside a word, a tone mark typed twice, a tone mark before its vowel:
+        # each finds the note written the usual way (what each is read as, letter by letter: src/unit_tests.rs)
+        for name, text in (("fix", "ต้องแก้ไขด่วน"), ("cut", "หลังตัดรอบแล้ว"), ("many", "มีกี่รายการ"), ("odd", "กิ่นแก้ว")):
+            note(self.general, f"typed/{name}.md", f"---\ntitle: {name}\n---\n\n{text}\n")
+        e, mai_ek, i = "\N{THAI CHARACTER SARA E}", "\N{THAI CHARACTER MAI EK}", "\N{THAI CHARACTER SARA I}"
+        for typed, name in ((f"{e}{e}ก้ไข", "fix"), ("ตัด\N{ZERO WIDTH SPACE}รอบ", "cut"),
+                            (f"กี่{mai_ek}ราย", "many"), (f"ก{mai_ek}{i}นแก้ว", "odd")):
+            self.assertEqual(self.refs(self.run_kb("find", "--in", "general:typed", typed)[1]),
+                             [f"general:typed/{name}.md"], typed)
+        # and a note typed so (เ twice in its แผนงาน) is found by the usual spelling
+        note(self.general, "typed/plan.md", f"---\ntitle: plan\n---\n\n{e}{e}ผนงานของทีม\n")
+        self.assertEqual(self.refs(self.run_kb("find", "แผนงาน")[1]), ["general:typed/plan.md"])
         note(self.work, "do.md", "---\ntitle: do\n---\n\nต้องทำใบแจ้งหนี้ใหม่\n")
         self.assertEqual(self.refs(self.run_kb("find", "ทํา")[1]), ["work:do.md"])
         self.assertEqual(self.refs(self.run_kb("find", "ใบเเจ้งหนี้")[1]), ["work:do.md"])
@@ -1839,9 +2045,8 @@ class KbTest(unittest.TestCase):
         # ตัดรอบ–cutoff, ตัดรอบ–order cutoff (an alias of cutoff), ราคา–price: the notes state the first
         self.assertIn("pairs the notes also state: 1/3", out)
 
-    @unittest.skipUnless(__import__("importlib").util.find_spec("pythainlp"), "PyThaiNLP is not installed")
     def test_loanwords_and_thai_word_edges_with_pythainlp(self):
-        thai = {"KB_THAI": ""}
+        thai = WORDS
         note(self.work, "th.md", "---\ntitle: th\n---\n\nออร์เดอร์ ใหม่เข้าระบบ\n")
         note(self.work, "en.md", "---\ntitle: en\n---\n\nA new order arrives.\n")
         for i in range(2):
@@ -1894,16 +2099,17 @@ class KbTest(unittest.TestCase):
         self.assertEqual(self.run_kb("find", "zebracorn", env={"KB_LEXICON": str(mine)})[0], 2)
 
     def test_the_shipped_lexicon_keeps_each_word_to_one_line(self):
-        text = (BIN.parent.parent / "library" / "lexicon.md").read_text("utf-8")
-        groups, _ = kb.glossary_entries(text)
-        self.assertGreater(len(groups), 150)
+        # the lexicon as the kb takes it into its index: a group a line, a word in one group only (that no word of
+        # the file is too short or too empty to be kept is read from the file itself: src/unit_tests.rs)
+        self.assertEqual(self.run_kb("index", env={"KB_LEXICON": ""})[0], 0, self.err)
         lines = {}
-        for k, (g, _) in enumerate(groups):
-            for w in {kb.phrase(x) for x in g}:
-                self.assertTrue(len(w) >= 2 and kb.terms(w), w)
-                self.assertNotIn(w, lines, f"{w!r} is on two lines: {groups[lines.get(w, 0)][0][0]} / {g[0]}")
-                lines[w] = k
-        self.assertEqual(kb.secrets_in(text), [])
+        for group, word in self.db("select distinct grp, word from syn where kind = 'lexicon'"):
+            self.assertNotIn(word, lines, f"{word!r} is on two lines")
+            lines[word] = group
+        self.assertGreater(len(set(lines.values())), 150)
+        # and it holds nothing that looks like a secret: as a note on a shelf, lint finds none in it
+        note(self.personal, "lexicon.md", (ROOT / "library" / "lexicon.md").read_text("utf-8"))
+        self.assertEqual([found for found in self.lint("--in", "personal")[1] if found[1] == "secret"], [])
 
     # vocabularies of their own: an organisation's, a team's, a project's
 
@@ -2049,7 +2255,7 @@ class KbTest(unittest.TestCase):
         self.assertEqual(self.run_kb("eval", str(self.base / "missing.txt"))[0], 1)
 
     def test_the_repo_is_a_claude_code_plugin_whose_parts_name_what_kb_has(self):
-        root = BIN.parent.parent
+        root = ROOT
         plugin = json.loads((root / ".claude-plugin/plugin.json").read_text("utf-8"))
         market = json.loads((root / ".claude-plugin/marketplace.json").read_text("utf-8"))
         self.assertEqual(market["plugins"][0]["name"], plugin["name"])
@@ -2059,12 +2265,18 @@ class KbTest(unittest.TestCase):
         (hook,) = hooks["UserPromptSubmit"][0]["hooks"]
         self.assertTrue(hook["command"].endswith("/bin/kb recall --hook"))
         self.assertLessEqual(hook["timeout"], 30)
-        # the skill and the subagent only name commands kb has
+        # the skill and the subagent only name commands kb has: those its own usage lists, each of which it takes
+        code, usage = self.run_kb()
+        self.assertEqual(code, 64)
+        listed = "\n".join(line for line in usage.splitlines() if line.startswith("    kb "))
+        commands = set(re.findall(r"\bkb ([a-z]+)", listed))
+        self.assertTrue({"find", "context", "add", "accept", "reject", "mcp"} <= commands, commands)
+        self.assertEqual(self.run_kb("nosuchcommand"), (64, usage))
         for rel in ("skills/kb/SKILL.md", "agents/librarian.md"):
             text = (root / rel).read_text("utf-8")
             self.assertTrue(text.startswith("---\nname: "), rel)
             for command in re.findall(r"`kb ([a-z]+)", text):
-                self.assertIn(command, kb.COMMANDS, f"{rel}: kb {command}")
+                self.assertIn(command, commands, f"{rel}: kb {command}")
 
     def test_the_common_lexicon_says_what_the_codes_of_any_work_are(self):
         self.git(self.work, "init", "-q")
@@ -2085,38 +2297,61 @@ class KbTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("says no meaning of X410R", self.err)
         self.run_kb("add", "work:glossary", "--source", "run 3", stdin="- E2E : the nightly suite of orders\n", env=on)
-        lib = kb.Library()
-        try:
-            self.assertEqual(kb.code_meaning(lib, "E2E", "work", "work")[0], "the nightly suite of orders")
-            self.assertEqual(kb.code_meaning(lib, "EC2", "work", "work")[1], "common lexicon")
-        finally:
-            lib.db.close()
+        code, out = self.run_kb("context", "--json", "orders api exports", env=on)   # the note the codes are in now
+        self.assertEqual(code, 0, self.err)
+        terms = {t["word"]: t for t in json.loads(out)["terms"]}
+        self.assertEqual((terms["E2E"]["definition"], terms["E2E"]["source"]),
+                         ("the nightly suite of orders", "work:glossary.md"))
+        self.assertEqual((terms["EC2"]["source"], terms["EC2"]["holds_in"]), ("common lexicon", ""))
 
     def test_a_prompt_hook_reads_the_index_as_it_is_when_the_shelves_take_too_long(self):
         note(self.work, "cases/doc-id.md", "---\ntitle: doc id\nas_of: 2026-11-01\n---\n\ncustomerDocId is empty.\n")
         self.git(self.work, "init", "-q")
         self.git(self.work, "add", "-A")
         self.git(self.work, "commit", "-q", "-m", "init")
-        self.run_kb("find", "customerDocId")                      # the index is built
+        other = {"KB_CACHE": str(self.base / "cache-2")}          # a second index of the same shelves, for later
+        for cache in ({}, other):
+            self.run_kb("find", "customerDocId", env=cache)       # the index is built
         note(self.work, "cases/maker.md", "---\ntitle: maker\nas_of: 2026-11-02\n---\n\nmakerRefId is wrong.\n")
-        ask = lambda session, prompt, **env: self.run_kb("recall", "--hook", env=env, stdin=json.dumps(
+        # the shelves take too long: a `git` first on the kb's PATH that does not answer while `hold` is there,
+        # and notes what it is asked
+        hold, asked, tools = self.base / "hold", self.base / "asked", self.base / "tools"
+        note(tools, "git", f'#!/bin/sh\necho "$*" >> "{asked}"\nwhile [ -e "{hold}" ]; do sleep 0.05; done\n'
+                           f'exec "{shutil.which("git")}" "$@"\n')
+        (tools / "git").chmod(0o755)
+        slow = {"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+        ask = lambda session, prompt, **env: self.run_kb("recall", "--hook", env={**slow, **env}, stdin=json.dumps(
             {"session_id": session, "prompt": prompt}))
-        with unittest.mock.patch.object(kb.subprocess, "Popen") as behind:
+        has_maker = lambda: self.db("select count(*) from note where rel = 'cases/maker.md'") == [(1,)]
+        hold.touch()
+        try:
             # no time to check the shelves: what the index has is recalled, the new note is not, the prompt goes on
             code, out = ask("s1", "customerDocId", KB_HOOK_SYNC="0")
             self.assertEqual(code, 0)
             self.assertIn("cases/doc-id.md", out)
             self.assertIn("not checked in time", self.err)
             self.assertEqual(ask("s2", "makerRefId", KB_HOOK_SYNC="0"), (0, ""))
-            # a kb is left running behind to bring the index in step, by git alone
-            self.assertEqual(behind.call_args[0][0][-2:], ["index", "--quick"])
-        self.assertIsNone(kb.index.SYNC_BY)
+            # some time, and a git that takes longer: it is not waited for past that time
+            started = time.monotonic()
+            code, out = ask("s1", "customerDocId", KB_HOOK_SYNC="0.5", **other)
+            self.assertEqual(code, 0)
+            self.assertIn("cases/doc-id.md", out)
+            self.assertIn("not checked in time", self.err)
+            self.assertTrue(0.5 <= time.monotonic() - started < 10, time.monotonic() - started)
+            self.assertFalse(has_maker())
+        finally:
+            hold.unlink()                                         # the shelves answer again
+        # a kb was left running behind each time, to bring the index in step for the next prompt, by git alone:
+        # it asked git what changed (a check of every file does not)
+        self.left_behind()
+        self.assertTrue(has_maker())
+        self.assertRegex(asked.read_text("utf-8"), rf"(?m)^-C {re.escape(str(self.work))} status ")
         code, out = self.run_kb("index", "--quick")
         self.assertEqual(code, 0, self.err)
         quick = (out, self.err)
-        with unittest.mock.patch.object(kb.subprocess, "Popen"):     # no kb left behind to outlive the test
-            said = ask("s3", "makerRefId", KB_HOOK_SYNC="0")[1]
+        said = ask("s3", "makerRefId", KB_HOOK_SYNC="0")[1]
         hook_err = self.err
+        self.left_behind()                                        # no kb left behind to outlive the test
         self.assertIn("cases/maker.md", said, f"index --quick: {quick!r}; hook: {hook_err!r}; "
                                               f"find: {self.run_kb('find', 'makerRefId')!r}")
         # with time, the hook checks the shelves itself
@@ -2124,19 +2359,45 @@ class KbTest(unittest.TestCase):
         self.assertIn("cases/third.md", ask("s4", "thirdRefId")[1])
 
     def test_the_rust_kb_serves_the_same_mcp_tools_and_guide(self):
+        # what `kb mcp` tells an agent is what src/mcp_tools.json holds: the guide, each tool as written, the answer
+        # of a tool that found nothing; in each version of the protocol it speaks
         spec = json.loads((ROOT / "src" / "mcp_tools.json").read_text("utf-8"))
-        self.assertEqual(spec, {"versions": list(kb.MCP_VERSIONS), "guide": kb.MCP_GUIDE, "tools": kb.MCP_TOOLS,
-                                "empty": kb.MCP_EMPTY}, "write src/mcp_tools.json again from kb/mcp.py")
+
+        def hello(mid, version):
+            return {"jsonrpc": "2.0", "id": mid, "method": "initialize",
+                    "params": {"protocolVersion": version, "capabilities": {}}}
+
+        listing = {"jsonrpc": "2.0", "id": "tools", "method": "tools/list"}
+        got = self.mcp(*(hello(k, version) for k, version in enumerate(spec["versions"])), hello("new", "2999-01-01"),
+                       listing, self.call("recent", "kb_recent", days=1), self.call("terms", "kb_terms"),
+                       self.call("related", "kb_related", note="work:ways-of-working/teams-ask-kinds"),
+                       self.call("dict", "kb_dict", word="zebrafish"))
+        for k, version in enumerate(spec["versions"]):
+            self.assertEqual(got[k]["result"]["protocolVersion"], version)
+            self.assertEqual(got[k]["result"]["instructions"], spec["guide"])
+        self.assertEqual(got["new"]["result"]["protocolVersion"], spec["versions"][0])   # one it has not: its newest
+        self.assertEqual(got["tools"]["result"]["tools"], spec["tools"])
+        self.assertEqual([t["name"] for t in spec["tools"]][-1], "kb_add")
+        for tool, said in spec["empty"].items():
+            answer = got[tool.removeprefix("kb_")]["result"]
+            self.assertEqual((answer["isError"], answer["content"][0]["text"]), (False, said), tool)
+        # KB_MCP_WRITE=off: the tool that writes is not offered, and not served when called all the same
+        got = self.mcp(hello(1, spec["versions"][0]), listing,
+                       self.call("add", "kb_add", note="work:index", source="r", text="x"), env={"KB_MCP_WRITE": "off"})
+        self.assertEqual(got[1]["result"]["instructions"], spec["guide"])
+        self.assertEqual(got["tools"]["result"]["tools"], [t for t in spec["tools"] if t["name"] != "kb_add"])
+        self.assertTrue(got["add"]["result"]["isError"])
+        self.assertNotIn("from r", (self.work / "index.md").read_text("utf-8"))
 
     def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,
                                      env={"CLAUDECODE": "1"})[0], 1)
-        kb.base.REGISTRY.write_text(kb.base.REGISTRY.read_text("utf-8").rstrip("\n"), "utf-8")
+        self.registry.write_text(self.registry.read_text("utf-8").rstrip("\n"), "utf-8")
         code, _ = self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True)
         self.assertEqual(code, 0)
-        self.assertEqual(list(kb.shelves())[-1], "team-x")
-        self.assertIn("personal", kb.shelves())
-        self.assertIn("team-x", kb.shelves())
+        self.assertEqual(self.shelf_names()[-1], "team-x")
+        self.assertIn("personal", self.shelf_names())
+        self.assertIn("team-x", self.shelf_names())
         self.assertTrue((self.base / "team-x/.git").is_dir())
         self.assertIn("tags: [glossary]", (self.base / "team-x/glossary.md").read_text("utf-8"))
         self.assertIn("_inbox/", (self.base / "team-x/.gitignore").read_text("utf-8"))

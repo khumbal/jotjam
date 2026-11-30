@@ -25,8 +25,7 @@ module imports only from the ones above it, so there is no cycle, and Python kee
 | `mcp` | `kb mcp` |
 | `cli` | the usage text, the table of commands, `main` |
 
-`import kb` gives every name as `kb.<name>`; a test that patches a name patches it in its own module
-(`kb.index.BIG_SHELF`, `kb.write.by_user`). `python -m kb …` runs it too.
+`import kb` gives every name as `kb.<name>`. `python -m kb …` runs it too.
 
 ## The Rust kb (being ported)
 
@@ -65,5 +64,16 @@ For what comes later (embeddings, entities), the index has four seams (`ANALYZER
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests      # the Thai-word test runs where PyThaiNLP is installed
+cargo build --release                                       # the kb the tests run: target/release/kb
+python3 -m unittest discover -s tests                       # kb as a program, on throwaway shelves
+KB_BIN=$PWD/bin/kb python3 -m unittest discover -s tests    # the same tests, put to another kb (the Python one)
+cargo test --release                                        # the small pure functions: src/unit_tests.rs
 ```
+
+`tests/test_kb.py` imports nothing of the program: each test runs the binary (`$KB_BIN`, else
+`target/release/kb`) and reads what it prints, how it exits, and what it leaves on the shelves and in the index
+(`$KB_CACHE/index.sqlite`). What a test needs from the world it makes for real: a terminal of its own with the
+nonce typed back, a commit hook that refuses, a `git` first on `PATH` that does not answer, a lock held on the
+index, an index row changed beside the kb. A function too small to show in a command's output (how frontmatter,
+identifiers, Thai typing, stems are read) has its test in `src/unit_tests.rs`. The two tests of Thai cut into
+words (`KB_THAI=words`) need a kb that cuts them: the Rust kb does itself, the Python kb with PyThaiNLP installed.

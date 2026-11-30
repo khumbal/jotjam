@@ -10,22 +10,21 @@ permissions:
 
 jobs:
   test:
+    # the Python kb, put to the tests as a program (they import nothing of it)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python: ["3.11", "3.13"]
-        thai: ["", "pythainlp"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: PyThaiNLP (the Thai word cutter, optional at run time)
-        if: matrix.thai != ''
+      - name: PyThaiNLP (the Python kb's Thai word cutter; every test but the two of Thai words sets KB_THAI=off)
         run: pip install pythainlp
       - name: Tests
-        run: python -m unittest discover -s tests
+        run: KB_BIN=$PWD/bin/kb python -m unittest discover -s tests
       - name: The plugin's files are JSON
         run: python -c "import json; [json.load(open(p)) for p in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json', 'hooks/hooks.json')]"
 
@@ -52,5 +51,7 @@ jobs:
         run: pip install pythainlp && python tests/parity.py --sample --edit --thai
       - name: The same answers as the Python kb, for every command ported
         run: python tests/parity_cmd.py
-      - name: The unit tests that speak to kb as a program, put to the Rust kb
+      - name: The small pure functions
+        run: cargo test --release --locked
+      - name: The Rust kb as a program (a command not ported yet runs in the Python kb, $KB_PYTHON)
         run: KB_BIN=$PWD/target/release/kb KB_PYTHON=$PWD/bin/kb python -m unittest discover -s tests

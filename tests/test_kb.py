@@ -119,6 +119,8 @@ class KbTest(unittest.TestCase):
         self.err. With `tty` it runs in a terminal of its own, which shows stdout and stderr as one."""
         base = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "BRIDGE_HOP")}
         full = {**base, **self.env, "KB_SHELVES": str(kb.base.REGISTRY), **(env or {})}
+        if full.get("KB_THAI") == "":       # a test that turns Thai words on: the Rust kb's own cutter, by its name
+            full["KB_THAI"] = "words"
         if not tty:
             done = subprocess.run([KB_BIN, *args], input=stdin, capture_output=True, text=True, env=full, check=False)
             self.err = done.stderr

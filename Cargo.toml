@@ -3,7 +3,14 @@ name = "kb"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "The knowledge library's program, in Rust: the same index as the Python kb, built and kept in step faster."
+description = "A knowledge library your AI agents can read, cite and grow: plain markdown in git, cited passages, an MCP server."
+repository = "https://github.com/khumbal/knowledge"
+homepage = "https://github.com/khumbal/knowledge"
+readme = "README.md"
+keywords = ["knowledge-base", "notes", "mcp", "agent", "search"]
+categories = ["command-line-utilities", "text-processing"]
+rust-version = "1.89"
+exclude = ["/tests", "/bin", "/.github", "/.claude-plugin", "/skills", "/agents", "/hooks"]
 
 [[bin]]
 name = "kb"

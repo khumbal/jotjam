@@ -9,6 +9,7 @@ With no command, every command the Rust kb says it has ported (`kb --ported`). A
     def cases(sample):          # sample.refs, sample.names, sample.finds, sample.scopes, sample.notes
         yield ["show", "orders api"]                    # the words after `kb`
         yield ["add", "shop:x", "--source", "run 1"], "the text on stdin\n"
+        yield ["mcp"], "{…}\n", {"KB_MCP_WRITE": "off"}        # and more environment for this case alone
     ISOLATED = True     # each case runs on its own copy of the shelves (a command that writes); what it left on
                         # the shelves (files, commits) is compared too
     TTY = True          # each case runs in a terminal (a command only the owner may run); what the terminal shows
@@ -208,9 +209,9 @@ def main():
                 missing.append(c)
                 continue
             for case in module.cases(sample):
-                argv, stdin = case if isinstance(case, tuple) else (case, "")
-                if not ONLY or ONLY in " ".join(argv):
-                    todo.append((c, argv, stdin, module))
+                argv, stdin, own = (*case, {})[:3] if isinstance(case, tuple) else (case, "", {})
+                if not ONLY or ONLY in " ".join(argv) + stdin:
+                    todo.append((c, argv, stdin, module, own))
 
         def isolated(name, k):
             """A copy of the shelves for one program and one case, its own registry and index."""
@@ -222,8 +223,8 @@ def main():
             return home
 
         def one(item):
-            k, (command, argv, stdin, module) = item
-            more, tty = getattr(module, "ENV", {}), getattr(module, "TTY", False)
+            k, (command, argv, stdin, module, own) = item
+            more, tty = {**getattr(module, "ENV", {}), **own}, getattr(module, "TTY", False)
             got = []
             for program, name, seed in ((python, "py", "1"), (python, "py2", "2"), ([RUST], "rs", "0")):
                 e = {**env(name, seed), **more}

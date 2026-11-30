@@ -2079,6 +2079,11 @@ class KbTest(unittest.TestCase):
         note(self.work, "cases/third.md", "---\ntitle: third\nas_of: 2026-11-03\n---\n\nthirdRefId is odd.\n")
         self.assertIn("cases/third.md", ask("s4", "thirdRefId")[1])
 
+    def test_the_rust_kb_serves_the_same_mcp_tools_and_guide(self):
+        spec = json.loads((ROOT / "src" / "mcp_tools.json").read_text("utf-8"))
+        self.assertEqual(spec, {"versions": list(kb.MCP_VERSIONS), "guide": kb.MCP_GUIDE, "tools": kb.MCP_TOOLS,
+                                "empty": kb.MCP_EMPTY}, "write src/mcp_tools.json again from kb/mcp.py")
+
     def test_init_makes_an_empty_registered_shelf_for_the_owner_only(self):
         self.assertEqual(self.run_kb("init", "team-x", str(self.base / "team-x"), tty=True,
                                      env={"CLAUDECODE": "1"})[0], 1)

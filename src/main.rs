@@ -9,6 +9,7 @@ mod common;
 mod graph;
 mod index;
 mod lexicon;
+mod mcp;
 mod note;
 mod py;
 mod read;
@@ -51,7 +52,7 @@ fn cmd_index(args: &[String]) -> i32 {
 }
 
 /// The commands ported so far, by name.
-const PORTED: [&str; 3] = ["index", "find", "related"];
+const PORTED: [&str; 4] = ["index", "find", "related", "mcp"];
 
 /// A command not ported yet runs in the Python kb: `$KB_PYTHON` (a `bin/kb`), else the one beside this program's
 /// build (`<repo>/bin/kb` from `<repo>/target/release/kb`).
@@ -81,12 +82,13 @@ fn main() {
         "index" => Ok(cmd_index(rest)),
         "find" => read::cmd_find(rest),
         "related" => read::cmd_related(rest),
+        "mcp" => Ok(mcp::cmd_mcp(rest)),
         "--ported" => {
             println!("{}", PORTED.join("\n"));
             Ok(0)
         }
         "shelves" | "init" | "context" | "show" | "links" | "recent" | "dict" | "terms" | "recall" | "eval" | "map" | "atlas"
-        | "tree" | "lint" | "mcp" | "add" | "new" | "propose" | "inbox" | "accept" | "reject" => Ok(python_kb(&args)),
+        | "tree" | "lint" | "add" | "new" | "propose" | "inbox" | "accept" | "reject" => Ok(python_kb(&args)),
         _ => {
             println!("{}", usage());
             Ok(64)

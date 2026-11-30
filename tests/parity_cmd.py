@@ -186,6 +186,11 @@ def main():
         shop, general = os.path.join(tmp, "shop"), os.path.join(tmp, "general")
         write_shelf(shop, SHOP)
         write_shelf(general, GENERAL)
+        # a copy no kb ever reads: an isolated case copies from it, while other cases' kbs run git on the shelves
+        # above (a copy taken there can meet git's index.lock on its way out)
+        import shutil
+        for shelf in ("shop", "general"):
+            shutil.copytree(os.path.join(tmp, shelf), os.path.join(tmp, "pristine", shelf), symlinks=True)
         registry = os.path.join(tmp, "registry")
         Path(registry).write_text(f"shop = {shop}\ngeneral = {general}\n", "utf-8")
         base = {**os.environ, "KB_SHELVES": registry, "KB_THAI": "off", "TZ": "UTC", "KB_PYTHON": str(ROOT / "bin" / "kb"),
@@ -215,10 +220,9 @@ def main():
 
         def isolated(name, k):
             """A copy of the shelves for one program and one case, its own registry and index."""
-            import shutil
             home = os.path.join(tmp, "iso", str(k), name)
             for shelf in ("shop", "general"):
-                shutil.copytree(os.path.join(tmp, shelf), os.path.join(home, shelf), symlinks=True)
+                shutil.copytree(os.path.join(tmp, "pristine", shelf), os.path.join(home, shelf), symlinks=True)
             Path(home, "registry").write_text(f"shop = {home}/shop\ngeneral = {home}/general\n", "utf-8")
             return home
 

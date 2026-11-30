@@ -14,12 +14,17 @@ With no command, every command the Rust kb says it has ported (`kb --ported`). A
     TTY = True          # each case runs in a terminal (a command only the owner may run); what the terminal shows
                         # is compared, stdout and stderr together
     ENV = {"KB_STALE_DAYS": "30"}                       # more environment for every case
+    NOTES = {"shop": {"bad/open.md": "---\ntitle: open\n"}, "general": {"bad/bytes.md": b"\xff"}}
+                        # more notes for these cases only (text, or bytes for a file that is not UTF-8), committed on
+                        # the shelves each of them gets its copy of: it takes ISOLATED
 
 A case the Python kb itself answers in two ways (its answer depends on the order of a set) is counted apart: there
 is nothing to be the same as.
 """
 import concurrent.futures
 import os
+import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -122,15 +127,16 @@ def load(command):
     return module
 
 
-def write_shelf(root, notes):
+def write_shelf(root, notes, message="sample"):
+    """Write notes on a shelf (made a repository when it is none yet) and commit them."""
     import parity
     for rel, text in notes.items():
         path = Path(root) / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, "utf-8")
+        path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
     parity.git(root, "init", "-q")
     parity.git(root, "add", "-A")
-    parity.git(root, "commit", "-qm", "sample")
+    parity.git(root, "commit", "-qm", message)
 
 
 def run(program, argv, env, stdin="", tty=False):
@@ -185,6 +191,11 @@ def main():
         shop, general = os.path.join(tmp, "shop"), os.path.join(tmp, "general")
         write_shelf(shop, SHOP)
         write_shelf(general, GENERAL)
+        # the shelves as written, kept apart: an isolated case takes its copy from here, never from the shelves the other
+        # cases' kbs are reading (git's index.lock comes and goes there, and a copy would trip on it)
+        start = os.path.join(tmp, "start")
+        for shelf in ("shop", "general"):
+            shutil.copytree(os.path.join(tmp, shelf), os.path.join(start, shelf), symlinks=True)
         registry = os.path.join(tmp, "registry")
         Path(registry).write_text(f"shop = {shop}\ngeneral = {general}\n", "utf-8")
         base = {**os.environ, "KB_SHELVES": registry, "KB_THAI": "off", "TZ": "UTC", "KB_PYTHON": str(ROOT / "bin" / "kb"),
@@ -201,23 +212,31 @@ def main():
                 sys.exit(f"{program} index failed: {err}")
         notes = [(shelf, rel) for shelf, rel in sqlite3.connect(os.path.join(tmp, "py", "index.sqlite")).execute(
             "select shelf, rel from note order by 1, 2")]
-        sample, todo, missing = Sample(notes), [], []
+        sample, todo, missing, starts = Sample(notes), [], [], {}
         for c in commands:
             module = load(c)
             if module is None:
                 missing.append(c)
                 continue
+            if getattr(module, "NOTES", None):      # these cases start from the sample and their own notes
+                if not getattr(module, "ISOLATED", False):
+                    sys.exit(f"tests/parity_cases/{c}.py: NOTES takes ISOLATED = True")
+                starts[c] = os.path.join(tmp, "start-" + c)
+                for shelf in ("shop", "general"):
+                    shutil.copytree(os.path.join(start, shelf), os.path.join(starts[c], shelf), symlinks=True)
+                    if module.NOTES.get(shelf):
+                        write_shelf(os.path.join(starts[c], shelf), module.NOTES[shelf], "notes of the cases")
             for case in module.cases(sample):
                 argv, stdin = case if isinstance(case, tuple) else (case, "")
                 if not ONLY or ONLY in " ".join(argv):
                     todo.append((c, argv, stdin, module))
 
-        def isolated(name, k):
-            """A copy of the shelves for one program and one case, its own registry and index."""
-            import shutil
+        def isolated(name, k, command):
+            """A copy of the shelves for one program and one case (with the notes of the command's cases, when they
+            bring their own), its own registry and index."""
             home = os.path.join(tmp, "iso", str(k), name)
             for shelf in ("shop", "general"):
-                shutil.copytree(os.path.join(tmp, shelf), os.path.join(home, shelf), symlinks=True)
+                shutil.copytree(os.path.join(starts.get(command, start), shelf), os.path.join(home, shelf), symlinks=True)
             Path(home, "registry").write_text(f"shop = {home}/shop\ngeneral = {home}/general\n", "utf-8")
             return home
 
@@ -228,7 +247,7 @@ def main():
             for program, name, seed in ((python, "py", "1"), (python, "py2", "2"), ([RUST], "rs", "0")):
                 e = {**env(name, seed), **more}
                 if getattr(module, "ISOLATED", False):
-                    home = isolated(name, k)
+                    home = isolated(name, k, command)
                     e.update(KB_SHELVES=os.path.join(home, "registry"), KB_CACHE=os.path.join(home, "cache"), HOME=home)
                     result = run(program, argv, e, stdin, tty)
                     got.append(tuple(x.replace(home, "<home>") if isinstance(x, str) else x for x in result)
@@ -240,10 +259,12 @@ def main():
             results = list(pool.map(one, enumerate(todo)))
         bad, unsure, shown = {}, {}, 0
         for command, argv, a, a2, b in results:
-            # the caches' own paths, and the line a kb says when another holds the index (the cases run together)
-            fix = lambda out: tuple(x.replace(os.path.join(tmp, "py2"), "<cache>").replace(os.path.join(tmp, "py"), "<cache>")
-                                    .replace(os.path.join(tmp, "rs"), "<cache>")
-                                    .replace("kb: another kb is updating the index: reading it as it is\n", "")
+            # the caches' own paths, the line a kb says when another holds the index (the cases run together), and
+            # how long `kb index` says it took
+            fix = lambda out: tuple(re.sub(r" · \d+\.\ds · ", " · <time> · ",
+                                           x.replace(os.path.join(tmp, "py2"), "<cache>").replace(os.path.join(tmp, "py"), "<cache>")
+                                           .replace(os.path.join(tmp, "rs"), "<cache>")
+                                           .replace("kb: another kb is updating the index: reading it as it is\n", ""))
                                     if isinstance(x, str) else x for x in out)
             a, a2, b = fix(a), fix(a2), fix(b)
             if a != a2:

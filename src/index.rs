@@ -10,8 +10,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use sha1::{Digest, Sha1};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub const INDEX_VERSION: &str = "4";
 pub const ANALYZER: &str = "kb";
@@ -135,10 +135,57 @@ struct Git {
     out: String,
 }
 
-fn git(root: &Path, args: &[&str]) -> Git {
-    match Command::new("git").arg("-C").arg(root).args(args).output() {
-        Ok(o) => Git { ok: o.status.success(), out: String::from_utf8_lossy(&o.stdout).into_owned() },
-        Err(_) => Git { ok: false, out: String::new() },
+thread_local! {
+    /// A hook's sync must be done by this; None: as long as it takes.
+    static SYNC_BY: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// What `sync` fails with when the shelves could not be checked within a hook's time: the index is read as it is.
+pub const SYNC_LATE: &str = "the shelves were not checked in time";
+
+/// The time a sync must be done by (a prompt hook's), or None for as long as it takes.
+pub fn sync_by(at: Option<Instant>) {
+    SYNC_BY.with(|by| by.set(at));
+}
+
+fn git(root: &Path, args: &[&str]) -> Res<Git> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(root).args(args);
+    let Some(by) = SYNC_BY.with(|by| by.get()) else {
+        return Ok(match command.output() {
+            Ok(o) => Git { ok: o.status.success(), out: String::from_utf8_lossy(&o.stdout).into_owned() },
+            Err(_) => Git { ok: false, out: String::new() },
+        });
+    };
+    if Instant::now() >= by {
+        return Err(SYNC_LATE.into());
+    }
+    let Ok(mut child) = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+        return Ok(Git { ok: false, out: String::new() });
+    };
+    // what it says is read on a thread of its own, so the wait for it can end at the time given
+    let mut pipe = child.stdout.take();
+    let (said, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        if let Some(p) = pipe.as_mut() {
+            let _ = std::io::Read::read_to_end(p, &mut out);
+        }
+        let _ = said.send(out);
+    });
+    let late = |child: &mut std::process::Child| {
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(SYNC_LATE.to_string())
+    };
+    let Ok(out) = heard.recv_timeout(by.saturating_duration_since(Instant::now())) else { return late(&mut child) };
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(Git { ok: status.success(), out: String::from_utf8_lossy(&out).into_owned() }),
+            Ok(None) if Instant::now() < by => std::thread::sleep(std::time::Duration::from_millis(1)),
+            Ok(None) => return late(&mut child),
+            Err(_) => return Ok(Git { ok: false, out: String::new() }),
+        }
     }
 }
 
@@ -465,7 +512,7 @@ impl Library {
         let now = now_ns();
         let fresh = env_int("KB_FRESH", 60) * 1_000_000_000;
         // one call for both: the top line, then HEAD's sha (nothing on a repo with no commit yet)
-        let top = git(root, &["rev-parse", "--show-toplevel", "--verify", "-q", "HEAD"]);
+        let top = git(root, &["rev-parse", "--show-toplevel", "--verify", "-q", "HEAD"])?;
         let lines: Vec<&str> = py::splitlines(&top.out);
         let own = top.ok
             && !lines.is_empty()
@@ -477,7 +524,7 @@ impl Library {
             let mut paths: BTreeSet<String> = self.racy(name)?.into_iter().chain(r.dirty.iter().cloned()).collect();
             let mut by_git = true;
             if !head.is_empty() && !r.head.is_empty() && head != r.head {
-                let diff = git(root, &["diff", "--name-only", "-z", "--no-renames", &r.head, &head, "--"]);
+                let diff = git(root, &["diff", "--name-only", "-z", "--no-renames", &r.head, &head, "--"])?;
                 by_git = diff.ok;
                 paths.extend(diff.out.split('\0').filter(|p| !p.is_empty()).map(str::to_string));
             } else if head != r.head {
@@ -486,7 +533,7 @@ impl Library {
             if by_git {
                 let (mut dirty, mut checked) = (r.dirty.clone(), r.checked);
                 if r.notes < BIG_SHELF || now - r.checked >= fresh {
-                    let status = git(root, &["status", "--porcelain=v1", "-z", "-uall", "--no-renames"]);
+                    let status = git(root, &["status", "--porcelain=v1", "-z", "-uall", "--no-renames"])?;
                     if status.ok {
                         dirty = status.out.split('\0').filter(|p| p.len() > 3).map(|p| p[3..].to_string()).collect();
                         paths.extend(dirty.iter().cloned());

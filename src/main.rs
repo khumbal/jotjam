@@ -7,6 +7,7 @@ mod base;
 mod codes;
 mod common;
 mod context;
+mod evaluate;
 mod graph;
 mod index;
 mod lexicon;
@@ -16,6 +17,7 @@ mod note;
 mod pages;
 mod py;
 mod read;
+mod recall;
 mod search;
 mod text;
 mod thai;
@@ -56,7 +58,7 @@ fn cmd_index(args: &[String]) -> i32 {
 }
 
 /// The commands ported so far, by name.
-const PORTED: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree"];
+const PORTED: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval"];
 /// Every command kb has: one not ported yet runs in the Python kb.
 const COMMANDS: &[&str] = &["shelves", "init", "find", "context", "show", "links", "related", "recent", "dict", "terms", "recall",
     "eval", "map", "atlas", "tree", "lint", "index", "mcp", "add", "new", "propose", "inbox", "accept", "reject"];
@@ -101,6 +103,8 @@ fn main() {
         "map" => pages::cmd_map(rest),
         "atlas" => pages::cmd_atlas(rest),
         "tree" => pages::cmd_tree(rest),
+        "recall" => recall::cmd_recall(rest),
+        "eval" => evaluate::cmd_eval(rest),
         "--ported" => {
             println!("{}", PORTED.join("\n"));
             Ok(0)

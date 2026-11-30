@@ -11,6 +11,7 @@ With no command, every command the Rust kb says it has ported (`kb --ported`). A
         yield ["add", "shop:x", "--source", "run 1"], "the text on stdin\n"
         yield [["find", "zzz"], ["dict", "--gaps"]]     # several commands, one after another on the same index:
                                                         # every exit code and all they print is compared
+        yield [["recall", "x"], ["recall", "--hook"]], ["", "{…}"]      # … each with its own stdin
         yield ["dict", "--gaps"], "", {"env": {"KB_STALE_DAYS": "30"},          # more environment for this case
                                        "cache": {"gaps.tsv": "2026-01-01\t0\tzzz\n"}}    # files beside its index:
                                                         # a case with `cache` (even {}) runs as ISOLATED says
@@ -19,6 +20,8 @@ With no command, every command the Rust kb says it has ported (`kb --ported`). A
                                                         # together), and those files' names and texts are compared too
     ISOLATED = True     # each case runs on its own copy of the shelves (a command that writes); what it left on
                         # the shelves (files, commits) is compared too
+    def setup(home):    # with ISOLATED: makes a copy ready before its case runs (home/shop, home/general, home/cache)
+    def left(home):     # with ISOLATED: what else a case left that is compared (a file beside the index)
     TTY = True          # each case runs in a terminal (a command only the owner may run); what the terminal shows
                         # is compared, stdout and stderr together
     ENV = {"KB_STALE_DAYS": "30"}                       # more environment for every case
@@ -196,10 +199,10 @@ def steps(argv):
 
 
 def run(program, argv, env, stdin="", tty=False):
-    if len(steps(argv)) > 1:
-        done = [run(program, step, env, stdin, tty) for step in argv]
-        return tuple(d[0] for d in done), "".join(d[1] for d in done), "".join(d[2] for d in done)
-    argv = steps(argv)[0]
+    if argv and isinstance(argv[0], list):      # (each one's exit code, what they printed one after another, and said)
+        each = stdin if isinstance(stdin, list) else [stdin] * len(argv)
+        done = [run(program, a, env, s, tty) for a, s in zip(argv, each)]
+        return (tuple(d[0] for d in done), *("\n---\n".join(d[k] for d in done) for k in (1, 2)))
     if tty:
         return run_tty(program, argv, env, stdin)
     done = subprocess.run([*program, *argv], env=env, input=stdin, capture_output=True, text=True, errors="replace")
@@ -291,7 +294,7 @@ def main():
                     else (case, "", {}, None)
                 if set(own) - {"env", "cache"}:     # a plain dict is the case's environment
                     own = {"env": own}
-                if not ONLY or ONLY in " ".join(x for step in steps(argv) for x in step) + stdin:
+                if not ONLY or ONLY in " ".join(x for step in steps(argv) for x in step) + "".join(stdin):
                     todo.append((c, argv, stdin, own, module, written))
 
         def isolated(name, k, command):
@@ -312,13 +315,15 @@ def main():
                 if getattr(module, "ISOLATED", False) or "cache" in own:
                     home = isolated(name, k, command)
                     e.update(KB_SHELVES=os.path.join(home, "registry"), KB_CACHE=os.path.join(home, "cache"), HOME=home)
-                    e.update(own.get("env", {}))
+                    e.update(more)      # a case's own environment wins (KB_CACHE=off)
+                    getattr(module, "setup", lambda home: None)(home)
                     for file, text in own.get("cache", {}).items():
                         Path(home, "cache").mkdir(exist_ok=True)
                         Path(home, "cache", file).write_text(text, "utf-8")
                     result = run(program, argv, e, stdin, tty)
                     got.append(tuple(x.replace(home, "<home>") if isinstance(x, str) else x for x in result)
-                               + (repr(state([os.path.join(home, "shop"), os.path.join(home, "general")])).replace(home, "<home>"),))
+                               + (repr((state([os.path.join(home, "shop"), os.path.join(home, "general")]),
+                                        getattr(module, "left", lambda home: None)(home))).replace(home, "<home>"),))
                 elif written:
                     cache = e["KB_CACHE"] = os.path.join(tmp, "own", str(k), name)
                     result = run(program, argv, e, stdin, tty)

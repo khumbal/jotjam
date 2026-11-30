@@ -81,11 +81,11 @@ A note says its kind in `tags`. The set is open: a new kind is a new tag.
 | `service` | describes one service | `templates/service.md` |
 | `flow` | follows a path across services | `templates/note.md` |
 | `project` | describes a piece of work | `templates/project.md` |
-| `journey` | follows what the business asks for, from a BRD or spec, not what the code does (a `flow` is the code's path); each claim cites its source line and what was not compared with code goes under "ไม่ชัด" | `templates/note.md` |
-| `rule` | states the conditions that decide a path, each with its source and how firm it is (live, pending, default) | `templates/note.md` |
+| `journey` | follows what the business asks for, from a BRD or spec, not what the code does (a `flow` is the code's path); each claim cites its source by heading, slide or screen id (a BRD export's line numbers move) and what was not compared with code goes under "ไม่ชัด" | `templates/note.md` |
+| `rule` | states the conditions that decide a path, each with its source and how firm that version says it is (live, pending, default); the conditions as the code has them are pointed to, not copied | `templates/note.md` |
 | `open-question` | lists what the source leaves undecided, one row each with who owns the answer | `templates/note.md` |
 | `case` | records one defect, ticket or incident | `templates/case.md` |
-| `symptom` | maps what a reporter sees to its causes, how to tell them apart, where each is fixed; its error codes and popup text in `codes` | `templates/symptom.md` |
+| `symptom` | maps what a reporter sees to its causes, how to tell them apart, where each is fixed; its error codes and popup text in `codes` (keys that find it, not a claim of which line raises one today) | `templates/symptom.md` |
 | `team` | says what a team or role owns, what to ask it and who is in it | `templates/team.md` |
 | `decision` | records a ruling | `templates/decision.md` |
 | `concept` | explains a term | `templates/note.md` |

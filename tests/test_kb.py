@@ -263,6 +263,28 @@ class KbTest(unittest.TestCase):
         self.assertNotIn("work:orders.md · as_of - · answers", mapped)   # `on` (on-call) is how it is asked
         self.assertIn("1. deploy runbook — work:deploy.md", mapped)
 
+    def test_a_tight_budget_still_hands_the_newest_where_to_read_beside_the_answer(self):
+        filler = "\n".join(f"Line {k} about the warehouse layout and shelving." for k in range(60))
+        note(self.work, "refunds.md", "---\ntitle: refund rules\n---\n\nHow refunds are decided.\n\n"
+             "## Refunds\n\nA refund over the limit needs a second approver.\n\n"
+             "### Where to read\n\n- old pointer: the refund approver rule at release/1\n\n"
+             f"## Layout\n\n{filler}\n\n## 2026-11-30 · from r\n\n### อ่านที่ไหน\n\n"
+             "- the limit: `RefundPolicy#limit` at origin/main (read at 1a2b3c4)\n\n### Where to fix\n\n")
+        _, out = self.run_kb("context", "--budget", "350", "refund approver")
+        self.assertIn("needs a second approver", out)                    # an answer comes before the map
+        self.assertNotIn("RefundPolicy#limit", out)
+        _, out = self.run_kb("context", "--budget", "380", "refund approver")
+        self.assertIn("needs a second approver", out)                    # the answer …
+        self.assertIn('heading="อ่านที่ไหน"', out)                        # … and the newest map, before the rest
+        self.assertIn("RefundPolicy#limit", out)
+        self.assertNotIn("old pointer", out)                             # an older map, though it answers, waits
+        self.assertNotIn('heading="Where to fix"', out)                  # an empty heading is no map
+        self.assertLessEqual(kb.tokens_of(out), 400)
+        steps = "\n".join(f"- step {k}: `CutoffJob#run{k}` at origin/main (read at 1a2b3c4)" for k in range(40))
+        note(self.work, "cutoff.md", f"---\ntitle: cutoff job\n---\n\nRuns nightly.\n\n## Where to fix\n\n{steps}\n")
+        _, out = self.run_kb("context", "where to fix the cutoff job")
+        self.assertIn("CutoffJob#run39", out)                            # the best answer is shown whole, not capped
+
     def test_how_a_question_is_asked_does_not_find_notes(self):
         self.shop()
         note(self.work, "rota.md", "---\ntitle: rota\n---\n\nWe can be on call on weekends.\n")
@@ -1140,6 +1162,37 @@ class KbTest(unittest.TestCase):
         code, _ = self.run_kb("add", "work:index", "--source", "r", env=agent, stdin="see [[orders api]]\n")
         self.assertEqual(code, 0)
         self.assertIn("[[orders api]] means 2 notes", self.err)
+
+    def test_add_warns_of_a_code_line_cite_that_names_no_symbol_or_no_commit_and_still_writes(self):
+        no_commit = "code line cites (OrderRetry.java:42) in a text that names no commit"
+        self.assertEqual(kb.unpinned("Retries 3 times (OrderRetry.java:42)."),
+                         "1 code line cite (OrderRetry.java:42) with no symbol beside it, in a text that names no "
+                         "commit")
+        for text in ["`OrderRetry#retry` OrderRetry.java:42 fails with 4001733.",         # an error code
+                     "`OrderRetry#retry` OrderRetry.java:42 at origin/main",              # a branch alone
+                     "`OrderRetry#retry` OrderRetry.java:42, trace 0f9e8d7c6b5a49382716a5b4c3d2e1f0",
+                     "`OrderRetry#retry` OrderRetry.java:42, id 3f2a1b4c-9d8e-4f7a-b6c5-d4e3f2a1b0c9"]:
+            self.assertEqual(kb.unpinned(text), no_commit, text)
+        for text in ["OrderRetry.java:42 at a1b2c3d4e", "`EC0095` OrderRetry.java:42 at a1b2c3d4e",
+                     "PR #45 touched OrderRetry.java:42 at a1b2c3d4e", "see OrderRetry.java and OrderRetry.java:42 "
+                     "at a1b2c3d4e"]:   # a constant, a code, an issue number or a file is no symbol
+            self.assertEqual(kb.unpinned(text), "1 code line cite (OrderRetry.java:42) with no symbol beside it", text)
+        for text in ["`OrderRetry#retry` (OrderRetry.java:42-50) at origin/main a1b2c3d4e",
+                     "`retry()` OrderRetry.java:42, read at 1a2b3c4", "`toOwners` X.java:215 at 9f8e7d6",
+                     "`PaymentService.requireSlotFree` PaymentService.java:88 at 9f8e7d6",
+                     "IIPController.java:608 validateTransaction at 9f8e7d6", "OrderRetry::retry Retry.kt:9 @ 9f8e7d6",
+                     "`retry.maxAttempts` application-sit.yaml:12 at 9f8e7d6",
+                     "Retries a failed order (OrderRetry#retry at origin/main); see the BRD § Retry, line 42"]:
+            self.assertIsNone(kb.unpinned(text), text)
+        self.git(self.work, "init", "-q")
+        self.git(self.work, "add", "-A")
+        self.git(self.work, "commit", "-q", "-m", "init")
+        code, _ = self.run_kb("add", "work:index", "--source", "r", env={"CLAUDECODE": "1"},
+                              stdin="Retries 3 times (OrderRetry.java:42).\n")
+        self.assertEqual(code, 0)                                         # a warning, not a refusal
+        self.assertIn("kb: the text: 1 code line cite", self.err)
+        self.assertIn("a line number moves with the code", self.err)
+        self.assertIn("OrderRetry.java:42", (self.work / "index.md").read_text("utf-8"))
 
     # finding fast, weaving related notes
 

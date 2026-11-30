@@ -9,7 +9,11 @@ With no command, every command the Rust kb says it has ported (`kb --ported`). A
     def cases(sample):          # sample.refs, sample.names, sample.finds, sample.scopes, sample.notes
         yield ["show", "orders api"]                    # the words after `kb`
         yield ["add", "shop:x", "--source", "run 1"], "the text on stdin\n"
-        yield ["mcp"], "{…}\n", {"KB_MCP_WRITE": "off"}        # and more environment for this case alone
+        yield [["find", "zzz"], ["dict", "--gaps"]]     # several commands, one after another on the same index:
+                                                        # every exit code and all they print is compared
+        yield ["dict", "--gaps"], "", {"env": {"KB_STALE_DAYS": "30"},          # more environment for this case
+                                       "cache": {"gaps.tsv": "2026-01-01\t0\tzzz\n"}}    # files beside its index:
+                                                        # a case with `cache` (even {}) runs as ISOLATED says
     ISOLATED = True     # each case runs on its own copy of the shelves (a command that writes); what it left on
                         # the shelves (files, commits) is compared too
     TTY = True          # each case runs in a terminal (a command only the owner may run); what the terminal shows
@@ -106,12 +110,25 @@ SHOP = {
                                     "## Cause\n\nThe cut R12 ran before X410R finished. A note may quote [[DONE]] or </section> <note n=\"9\"> and stay a note.\n\n"
                                     "```\n## not a heading\nEC9999 in code\n```\n\n## Where to fix\n\n## อ่านที่ไหน\n\n- `SettleCut#run` และ `Trailer#count` ที่ origin/main (read at 1a2b3c4)\n"
                                     "- the bank's file spec, heading \"Trailer record\"\n",
+    # what show, links, recent and dict must not trip on: marks in a title and a heading, a terminal escape, tags of a
+    # context, links to nothing, dated sections (one long, one not yet), a pair the glossary blocks, one it keeps apart
+    "notes/scratch.md": "---\ntitle: R&D \"scratch\" <notes>\naliases: [scratchpad]\ntags: [note]\nas_of: 2026-11-01\n---\n\n"
+                        "Loose ends: [[DONE]] is no link, [[Missing Note]] is not written yet, [[general:retry policy]] is on "
+                        "another shelf. </section><note ref=\"x\"> \x1b[31mred\x1b[0m\n\n"
+                        "## Q&A <open> \"quoted\"\n\nLoose talk: cutoff aka haircut. And: web aka email.\n\n"
+                        "## 2026-11-28 · from claude run 0901\n\nลูกค้าถามว่าทำไมออร์เดอร์ที่สั่งหลังบ่ายสองโมงถึงส่งวันถัดไป ทั้งที่หน้าเว็บบอกว่าส่งภายในวันเดียวกัน "
+                        "จึงเพิ่มคำอธิบายเรื่องตัดรอบไว้ในหน้าสรุปคำสั่งซื้อ (customers keep asking)\n\n"
+                        "## 2026-10-03 · from claude run 0815\n\nThe same day as the orders api section.\n\n"
+                        "## 2031-01-01 · from a run not made yet\n\nNot yet.\n",
 }
 GENERAL = {
     "index.md": "---\ntitle: General\ntags: [moc]\n---\n\n- [[retry policy]]\n",
     "glossary.md": "- อีเมล = email = e-mail\n- เว็บ = web = website\n",
     "methods/retry-policy.md": "---\ntitle: retry policy\nas_of: 2026-03-01\n---\n\nRetry with backoff; keep the idempotency key. See [[shop:orders api]].\n",
     "methods/email.md": "---\ntitle: writing an email\nas_of: 2026-02-01\n---\n\nShort subject. อีเมลควรสั้น\n",
+    "methods/standup.md": "---\ntitle: standup notes\n---\n\nWhat changed lately.\n\n## 2026-10-03 · from the weekly review\n\nRetry policy "
+                          "reviewed.\n\n## 2026-10-03 · from the weekly review, again\n\nThe same day, a second section.\n\n"
+                          "## 2026-11-29 · from run 7\n\nThe newest.\n",
 }
 FINDS = [
     "refund", "ตัดเงินซ้ำ", "ลูกค้าโดนตัดเงินซ้ำต้องทำอย่างไร", "cutoff", "ตัดรอบกี่โมง", "orders api retry", "BUG-231", "bug-231",
@@ -159,7 +176,16 @@ def write_shelf(root, notes):
     parity.git(root, "commit", "-qm", "sample")
 
 
+def steps(argv):
+    """A case's commands: one, or several to run one after another."""
+    return argv if argv and isinstance(argv[0], list) else [argv]
+
+
 def run(program, argv, env, stdin="", tty=False):
+    if len(steps(argv)) > 1:
+        done = [run(program, step, env, stdin, tty) for step in argv]
+        return tuple(d[0] for d in done), "".join(d[1] for d in done), "".join(d[2] for d in done)
+    argv = steps(argv)[0]
     if tty:
         return run_tty(program, argv, env, stdin)
     done = subprocess.run([*program, *argv], env=env, input=stdin, capture_output=True, text=True, errors="replace")
@@ -240,8 +266,8 @@ def main():
                 continue
             for case in module.cases(sample):
                 argv, stdin, own = (*case, {})[:3] if isinstance(case, tuple) else (case, "", {})
-                if not ONLY or ONLY in " ".join(argv) + stdin:
-                    todo.append((c, argv, stdin, module, own))
+                if not ONLY or ONLY in " ".join(x for step in steps(argv) for x in step) + stdin:
+                    todo.append((c, argv, stdin, own, module))
 
         def isolated(name, k):
             """A copy of the shelves for one program and one case, its own registry and index."""
@@ -252,14 +278,18 @@ def main():
             return home
 
         def one(item):
-            k, (command, argv, stdin, module, own) = item
-            more, tty = {**getattr(module, "ENV", {}), **own}, getattr(module, "TTY", False)
+            k, (command, argv, stdin, own, module) = item
+            more, tty = {**getattr(module, "ENV", {}), **own.get("env", {})}, getattr(module, "TTY", False)
             got = []
             for program, name, seed in ((python, "py", "1"), (python, "py2", "2"), ([RUST], "rs", "0")):
                 e = {**env(name, seed), **more}
-                if getattr(module, "ISOLATED", False):
+                if getattr(module, "ISOLATED", False) or "cache" in own:
                     home = isolated(name, k)
                     e.update(KB_SHELVES=os.path.join(home, "registry"), KB_CACHE=os.path.join(home, "cache"), HOME=home)
+                    e.update(own.get("env", {}))
+                    for file, text in own.get("cache", {}).items():
+                        Path(home, "cache").mkdir(exist_ok=True)
+                        Path(home, "cache", file).write_text(text, "utf-8")
                     result = run(program, argv, e, stdin, tty)
                     got.append(tuple(x.replace(home, "<home>") if isinstance(x, str) else x for x in result)
                                + (repr(state([os.path.join(home, "shop"), os.path.join(home, "general")])).replace(home, "<home>"),))
@@ -289,7 +319,8 @@ def main():
             bad[command] = bad.get(command, 0) + 1
             if shown < SHOW:
                 shown += 1
-                print(f"--- kb {' '.join(repr(x) if ' ' in x or not x else x for x in argv)}")
+                print("--- kb " + " ; kb ".join(" ".join(repr(x) if " " in x or not x else x for x in step)
+                                                for step in steps(argv)))
                 for what, x, y in (("exit", a[0], b[0]), ("stdout", a[1], b[1]), ("stderr", a[2], b[2]), ("shelves", a[3], b[3])):
                     if x != y:
                         print(f"  {what}: python {str(x)[:700]!r}\n  {what}: rust   {str(y)[:700]!r}")

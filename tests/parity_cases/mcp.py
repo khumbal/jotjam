@@ -18,8 +18,8 @@ def cases(sample):
                            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, {"jsonrpc": "2.0", "id": 3, "method": "ping"})
     for version in ("2024-11-05", "2025-03-26", "1999-01-01", None, 7):
         yield ["mcp"], session({"jsonrpc": "2.0", "id": "a", "method": "initialize", "params": {"protocolVersion": version}})
-    yield ["mcp"], session({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), {"KB_MCP_WRITE": "off"}
-    yield ["mcp"], session(call(1, "kb_add", note="shop:index", source="run 1", text="x\n")), {"KB_MCP_WRITE": "off"}
+    yield ["mcp"], session({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), {"env": {"KB_MCP_WRITE": "off"}}
+    yield ["mcp"], session(call(1, "kb_add", note="shop:index", source="run 1", text="x\n")), {"env": {"KB_MCP_WRITE": "off"}}
     # what is not a request
     yield ["mcp"], session("not json\n", "\n", "   \n", "[]\n", "{}\n", "3\n", '"x"\n', "null\n",
                            {"jsonrpc": "1.0", "id": 1, "method": "ping"}, {"jsonrpc": "2.0", "id": 2, "method": 5},

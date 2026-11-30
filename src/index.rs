@@ -97,7 +97,7 @@ fn now_ns() -> i64 {
 }
 
 fn env_int(name: &str, default: i64) -> i64 {
-    std::env::var(name).ok().filter(|v| !v.is_empty()).and_then(|v| v.parse().ok()).unwrap_or(default)
+    std::env::var(name).ok().filter(|v| !v.is_empty()).and_then(|v| py::int(&v)).unwrap_or(default)
 }
 
 /// Where the index lives ($KB_CACHE, else ~/.cache/kb; `off` keeps it in memory for one run).
@@ -392,7 +392,7 @@ impl Library {
         let text = match at.as_str() {
             "off" => String::new(),
             "" => LEXICON.to_string(),
-            file => std::fs::read_to_string(file).unwrap_or_default(),
+            file => std::fs::read_to_string(base::expand_user(file)).unwrap_or_default(),
         };
         let stamp: String = Sha1::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
         if self.setting("lexicon")?.as_deref() == Some(stamp.as_str()) {

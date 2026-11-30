@@ -33,7 +33,7 @@ pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-fn expand_user(path: &str) -> PathBuf {
+pub fn expand_user(path: &str) -> PathBuf {
     if path == "~" {
         home()
     } else if let Some(rest) = path.strip_prefix("~/") {
@@ -52,7 +52,9 @@ pub fn shelves() -> Vec<(String, PathBuf)> {
             continue;
         }
         let Some((name, path)) = line.split_once('=') else { continue };
-        let (name, path) = (py::strip(name), expand_user(py::strip(path)));
+        // a line with no path names the folder kb runs in, as Python's Path("") does
+        let path = py::strip(path);
+        let (name, path) = (py::strip(name), expand_user(if path.is_empty() { "." } else { path }));
         if is_shelf_name(name) && path.is_dir() {
             match out.iter_mut().find(|(n, _)| n == name) {
                 Some(slot) => slot.1 = path,

@@ -285,7 +285,7 @@ fn initials<'a>(words: impl Iterator<Item = &'a str>) -> String {
 }
 
 /// The words' initials spell the acronym, with or without its small words (SLA, MTTR, POS).
-fn spells(words: &[&str], acronym: &str) -> bool {
+pub fn spells(words: &[&str], acronym: &str) -> bool {
     let a = lower(acronym.strip_suffix('s').unwrap_or(acronym));
     !words.is_empty()
         && !is_stop_word(words[0])

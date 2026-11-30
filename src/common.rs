@@ -146,7 +146,7 @@ pub fn age_days(as_of: &str) -> Option<i64> {
 }
 
 pub fn stale_days() -> i64 {
-    std::env::var("KB_STALE_DAYS").ok().filter(|v| !v.is_empty()).and_then(|v| v.parse().ok()).unwrap_or(365)
+    std::env::var("KB_STALE_DAYS").ok().filter(|v| !v.is_empty()).and_then(|v| py::int(&v)).unwrap_or(365)
 }
 
 // --- a command's words

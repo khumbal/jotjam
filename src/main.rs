@@ -54,7 +54,7 @@ fn cmd_index(args: &[String]) -> i32 {
 }
 
 /// The commands ported so far, by name.
-const PORTED: &[&str] = &["index", "find", "related", "mcp", "context"];
+const PORTED: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms"];
 /// Every command kb has: one not ported yet runs in the Python kb.
 const COMMANDS: &[&str] = &["shelves", "init", "find", "context", "show", "links", "related", "recent", "dict", "terms", "recall",
     "eval", "map", "atlas", "tree", "lint", "index", "mcp", "add", "new", "propose", "inbox", "accept", "reject"];
@@ -89,6 +89,12 @@ fn main() {
         "related" => read::cmd_related(rest),
         "mcp" => Ok(mcp::cmd_mcp(rest)),
         "context" => context::cmd_context(rest),
+        "shelves" => read::cmd_shelves(rest),
+        "show" => read::cmd_show(rest),
+        "links" => read::cmd_links(rest),
+        "recent" => read::cmd_recent(rest),
+        "dict" => read::cmd_dict(rest),
+        "terms" => read::cmd_terms(rest),
         "--ported" => {
             println!("{}", PORTED.join("\n"));
             Ok(0)

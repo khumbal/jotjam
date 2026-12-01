@@ -320,14 +320,63 @@ impl Library {
         )
     }
 
+    /// The notes of a scope whose current text has no vectors, the last indexed first.
+    fn missing_vectors(&self, at: &Where, most: i64) -> Vec<i64> {
+        let (sql, mut args) = scope_sql(at, "note.");
+        let shelf = match at {
+            Some((shelf, _)) => {
+                args.insert(0, Value::Text(shelf.clone()));
+                " and note.shelf = ?"
+            }
+            None => "",
+        };
+        args.push(Value::Integer(most));
+        self.ids(
+            &format!("select note.id from note where not exists (select 1 from vec.piece p where p.shelf = note.shelf \
+                      and p.rel = note.rel and p.hash = note.hash){shelf}{sql} order by note.indexed desc limit ?"),
+            &args,
+        )
+    }
+
+    fn has_vectors(&self, at: &Where) -> bool {
+        let (sql, mut args) = scope_sql(at, "note.");
+        let shelf = match at {
+            Some((shelf, _)) => {
+                args.insert(0, Value::Text(shelf.clone()));
+                " and note.shelf = ?"
+            }
+            None => "",
+        };
+        self.has(&format!("select 1 from note join vec.piece p on p.shelf = note.shelf and p.rel = note.rel and \
+                           p.hash = note.hash where p.k >= 0{shelf}{sql} limit 1"), &args)
+    }
+
+    /// Embeds what it can of these notes in fresh_s(), unless a build is running; what it could not waits.
+    fn freshen(&self, ids: &[i64]) {
+        let Some(path) = store_path() else { return };
+        let Ok(lock) = std::fs::OpenOptions::new().append(true).create(true).open(format!("{}.lock", path.display())) else { return };
+        if lock.try_lock().is_err() {
+            return;
+        }
+        let Ok(store) = Store::open() else { return };
+        let model = self.model.borrow();
+        let Some(model) = model.as_ref() else { return };
+        let deadline = Instant::now() + std::time::Duration::from_secs_f64(fresh_s().clamp(0.0, 3600.0));
+        if let Err(e) = embed_notes(self, &store, model, ids, Some(deadline)) {
+            eprintln!("jotjam: could not embed the notes that changed: {e}");
+        }
+    }
+
     /// The notes of the scope by the meaning of the question: those with a passage at or above the floor, the
     /// nearest first. None when the meaning search is off or cannot run (it says why, once, on stderr).
     pub fn meaning(&self, question: &str, at: &Where) -> Option<Vec<(i64, Meant)>> {
-        if !self.meaning.get() || !turned_on() {
+        if !self.meaning.get() || !turned_on() || !self.attach_vectors() {
             return None;
         }
-        let stored = self.stored_vectors(at);
-        if stored.is_empty() {
+        // a few notes written since are embedded now; many (a build cut short, a shelf just added) wait for a build
+        let missing = if fresh_s() > 0.0 { self.missing_vectors(at, FRESH_NOTES + 1) } else { Vec::new() };
+        let missing = if missing.len() as i64 > FRESH_NOTES { Vec::new() } else { missing };
+        if missing.is_empty() && !self.has_vectors(at) {
             return None;
         }
         let q = {
@@ -355,6 +404,10 @@ impl Library {
                 }
             }
         };
+        if !missing.is_empty() {
+            self.freshen(&missing);
+        }
+        let stored = self.stored_vectors(at);
         let floor = Model::floor();
         let mut found: HashMap<i64, Meant> = HashMap::new();
         for (id, k, packed) in &stored {
@@ -476,10 +529,16 @@ pub fn build(lib: &Library, store: &Store) -> Res<usize> {
         return Ok(0);
     }
     let model = Model::open()?;
+    embed_notes(lib, store, &model, &todo, None)
+}
+
+/// Embeds these notes' passages that the store has not (a passage of the same text is embedded once) and writes
+/// each note's pieces, a batch at a time. With a deadline it stops at the first note after it, writes as it goes
+/// one note at a time, and says nothing; without one it says how far it is on stderr. The notes done.
+fn embed_notes(lib: &Library, store: &Store, model: &Model, todo: &[i64], deadline: Option<Instant>) -> Res<usize> {
     let known = |key: &str| -> Res<bool> {
         sql(store.db.query_row("select 1 from vec where passage = ?", [key], |_| Ok(())).optional()).map(|f| f.is_some())
     };
-    // the passages of the notes to do, a batch at a time: the new ones embedded, then the note's pieces written
     let start = Instant::now();
     let (mut embedded, mut notes_done) = (0usize, 0usize);
     let mut queue: Vec<(Rc<Note>, Vec<(usize, usize, String, String)>)> = Vec::new();
@@ -509,6 +568,10 @@ pub fn build(lib: &Library, store: &Store) -> Res<usize> {
                 sql(store.db.execute("insert into piece values (?, ?, ?, ?, ?, ?)",
                                      params![n.shelf, n.rel, hash, *k as i64, *part as i64, key]))?;
             }
+            if ps.is_empty() {
+                // a note with nothing to embed is done too: a piece that names no passage says so
+                sql(store.db.execute("insert into piece values (?, ?, ?, -1, 0, '')", params![n.shelf, n.rel, hash]))?;
+            }
         }
         sql(store.db.execute_batch("commit"))?;
         *embedded += new.len();
@@ -516,6 +579,9 @@ pub fn build(lib: &Library, store: &Store) -> Res<usize> {
         Ok(())
     };
     for (i, id) in todo.iter().enumerate() {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            break;
+        }
         let Some(n) = lib.note(*id) else { continue };
         let ps: Vec<(usize, usize, String, String)> =
             passages(&n).into_iter().map(|(k, part, text)| (k, part, passage_key(&text), text)).collect();
@@ -523,17 +589,29 @@ pub fn build(lib: &Library, store: &Store) -> Res<usize> {
         pending += ps.len();
         queue.push((n, ps));
         notes_done += 1;
-        if pending >= BUILD_BATCH || i + 1 == todo.len() {
+        if deadline.is_some() || pending >= BUILD_BATCH || i + 1 == todo.len() {
             flush(&mut queue, &mut embedded)?;
             pending = 0;
-            let secs = start.elapsed().as_secs_f64();
-            let left = (todo.len() - notes_done) as f64 * secs / notes_done as f64;
-            eprintln!("jotjam: vectors for {notes_done}/{} notes ({embedded} passages, {:.1} a second; about {} left)",
-                      todo.len(), embedded as f64 / secs.max(1e-9), duration(left));
+            if deadline.is_none() {
+                let secs = start.elapsed().as_secs_f64();
+                let left = (todo.len() - notes_done) as f64 * secs / notes_done as f64;
+                eprintln!("jotjam: vectors for {notes_done}/{} notes ({embedded} passages, {:.1} a second; about {} left)",
+                          todo.len(), embedded as f64 / secs.max(1e-9), duration(left));
+            }
         }
     }
     Ok(notes_done)
 }
+
+/// Seconds a search may spend embedding the notes of its scope that changed since they were embedded
+/// (JOTJAM_VECTORS_FRESH, 3): a note just written is found by meaning at once; a shelf of many changes waits for
+/// `jotjam vectors build`.
+fn fresh_s() -> f64 {
+    base::env("JOTJAM_VECTORS_FRESH").ok().and_then(|v| py::strip(&v).parse::<f64>().ok()).filter(|x| x.is_finite()).unwrap_or(3.0)
+}
+
+/// The most notes a search embeds (as many as fresh_s() allows): with more to do, it leaves them to a build.
+const FRESH_NOTES: i64 = 16;
 
 fn duration(secs: f64) -> String {
     if secs < 90.0 {

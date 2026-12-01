@@ -60,21 +60,41 @@ fn test_a_note_named_by_the_question_stays_first() {
 }
 
 #[test]
-fn test_a_changed_note_is_found_by_meaning_again_once_it_is_embedded_again() {
+fn test_a_changed_note_is_embedded_again_by_the_next_search_or_by_a_build() {
     let t = toy();
     t.run(&["vectors", "on"]);
     note(&t.personal, "projects/side-tool.md", "# side tool\n\nA ledger reconciler for the warehouse.\n");
-    t.out(&["find", "ledger", "warehouse"]);
+    // a search with no time to embed: the note's vectors are of its old text, its words still find it
+    let no_time = [("JOTJAM_VECTORS_FRESH", "0")];
+    let (_, out) = t.jj(&["find", "ledger", "warehouse"]).env(&no_time).go();
     assert_eq!(meaning_line(&t), None, "its vectors are of its old text");
-    assert!(refs(&t.out(&["find", "ledger", "warehouse"])).contains(&"personal:projects/side-tool.md".to_string()),
-            "its words still find it");
-    let status = t.out(&["vectors"]);
+    assert!(refs(&out).contains(&"personal:projects/side-tool.md".to_string()), "its words still find it");
+    let (_, status) = t.jj(&["vectors"]).env(&no_time).go();
     assert!(status.contains("`jotjam vectors build` embeds the rest"), "{status}");
-    let (code, out) = t.run(&["vectors", "build"]);
-    assert_eq!(code, 0, "{}", t.err());
-    assert!(out.starts_with("1 notes embedded"), "{out}");
+    // the next search embeds it, within its few seconds
     t.out(&["find", "ledger", "warehouse"]);
     assert!(meaning_line(&t).is_some_and(|l| l.contains("personal:projects/side-tool.md")), "{}", t.err());
+    assert!(t.out(&["vectors", "build"]).starts_with("0 notes embedded"));
+    // or a build does
+    note(&t.personal, "projects/side-tool.md", "# side tool\n\nA ledger reconciler, retired.\n");
+    let (code, out) = t.jj(&["vectors", "build"]).env(&no_time).go();
+    assert_eq!(code, 0, "{}", t.err());
+    assert!(out.starts_with("1 notes embedded"), "{out}");
+}
+
+#[test]
+fn test_many_notes_changed_wait_for_a_build() {
+    let t = toy();
+    t.run(&["vectors", "on"]);
+    for i in 0..17 {
+        note(&t.general, &format!("ledger/l{i}.md"), &format!("---\ntitle: ledger {i}\n---\n\nA ledger of the warehouse.\n"));
+    }
+    t.out(&["find", "ledger", "warehouse"]);
+    assert_eq!(meaning_line(&t), None, "a search does not embed seventeen notes");
+    let (_, out) = t.run(&["vectors", "build"]);
+    assert!(out.starts_with("17 notes embedded"), "{out}");
+    t.out(&["find", "ledger", "warehouse"]);
+    assert!(meaning_line(&t).is_some(), "{}", t.err());
 }
 
 #[test]

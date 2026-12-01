@@ -27,12 +27,12 @@ indexmap = "2"
 libc = "0.2"
 nlpo3 = "1.4"
 # the meaning search's embedder (src/embed.rs): bge-m3 on the CPU, all in Rust
-candle-core = "0.11"
-candle-nn = "0.11"
-candle-transformers = "0.11"
+candle-core = "0.11"    # only to read PyTorch's file once, when it is fetched (its restricted pickle reader)
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
 sha2 = "0.10"
-gemm = { version = "0.19", features = ["x86-v4"] }   # candle's matrix products with AVX-512 where the CPU has it
+gemm = { version = "0.19", features = ["x86-v4"] }   # the matrix products, with AVX-512 where the CPU has it
+pulp = { version = "0.22", features = ["x86-v4"] }   # gemm's own: the vector instructions, picked at run time
+memmap2 = "0.9"         # the weights, read where they lie in the page cache
 
 [profile.release]
 opt-level = 3

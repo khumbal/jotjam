@@ -48,3 +48,52 @@ remembers how it was built: after changing `JOTJAM_THAI`, `jotjam index --rebuil
   pointer to its successor.
 - The library is its own dictionary (below): `find` and `context` also search the words it says mean the same as
   the ones asked, and say what they added.
+
+## The meaning search
+
+Off until you turn it on. The word search finds a note that uses the question's words, or words the dictionary
+says mean the same; it does not find one that says the same thing in other words, or in the other language. The
+meaning search does:
+
+```bash
+jotjam vectors on        # once: downloads the model (2.3 GB), then embeds every note
+jotjam vectors           # on or off, the model, how many notes have vectors, the floor
+jotjam vectors build     # embed the notes written or changed since (a search embeds a few by itself)
+jotjam vectors off       # stop using it; the model and the vectors are kept
+```
+
+- **The model** is [BAAI/bge-m3](https://huggingface.co/BAAI/bge-m3) (MIT), run on this machine's CPU by jotjam
+  itself: no Python, no server, and no text leaves the machine. `jotjam vectors on` downloads it once from Hugging
+  Face, pinned to one commit, every file checked against its SHA-256 before it is used, into
+  `~/.local/share/jotjam/models/bge-m3` (`JOTJAM_MODEL_DIR` moves it). The weights come as PyTorch's file; they are
+  read by a reader that builds the tensors and runs none of the file's code, then kept as safetensors.
+- **What is embedded**: each section of each note (a long one in pieces of about 1,500 characters), with the
+  note's title and the section's heading. The vectors live in `vectors.sqlite` beside the index (a cache, but a dear
+  one, which `jotjam index --rebuild` leaves alone), each passage once by the hash of its text.
+- **Keeping up**: a note whose text changed is found by its words at once and by its meaning once it is embedded
+  again. A search embeds up to 16 such notes of its scope itself, for at most `JOTJAM_VECTORS_FRESH` seconds (3);
+  more than that (a shelf just added) waits for `jotjam vectors build`, which goes on where it stopped if it is cut
+  short.
+- **Joining the two**: `find`, `context` and `eval` (and the MCP tools that run them) put first a note the question
+  names exactly, then the notes with a passage at or above the floor of similarity, nearest first, then the rest of
+  the word search. `jotjam find` says on stderr which notes the meaning search found. A note found by meaning
+  counts as holding the question in `<coverage>`, and its nearest sections are shown first.
+- **What it does not do**: below the floor it adds nothing, so a question the library cannot answer is still said
+  not to be answered. The prompt hook (`jotjam recall --hook`) recalls by the words a prompt names, as before.
+  `JOTJAM_VECTORS=off` turns it off for one run; `JOTJAM_VECTOR_FLOOR` sets the floor (0.49).
+
+How it was chosen, on 36 notes and 72 questions in Thai and English (the right note first):
+
+| questions | words alone | with the meaning search |
+|---|---|---|
+| the same thing in other words, English | 7/19 | 17/19 |
+| the same thing in other words, Thai | 4/15 | 13/15 |
+| Thai question, English note | 6/10 | 10/10 |
+| English question, Thai note | 8/10 | 9/10 |
+| the note's own words | 10/10 | 10/10 |
+| the library does not know (answered anyway) | 3/8 | 3/8 |
+
+bge-m3 was the best of seven multilingual models tried (MiniLM, multilingual-e5 small, base and large, granite-278m,
+Qwen3-Embedding-0.6B): the only one strong both ways between Thai and English, and the one whose similarities
+best keep a question the library cannot answer below the right answers. Measure it on your own library with
+`jotjam eval` before you trust the floor.

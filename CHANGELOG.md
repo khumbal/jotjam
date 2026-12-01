@@ -3,6 +3,17 @@
 What changed for someone who uses `jotjam`, newest first. Versions follow [semantic versioning](https://semver.org/):
 before 1.0, any version may change a command's output or the index (which rebuilds itself); this file says when.
 
+## Unreleased
+
+### Reading
+- **The meaning search**, off until `jotjam vectors on`: notes found by what they mean, not only by their words,
+  between Thai and English too. It runs bge-m3 on this machine (downloaded once, 2.3 GB, pinned and checked) and
+  keeps each note's vectors in `vectors.sqlite` beside the index. `find`, `context` and `eval` put the notes it
+  finds above a floor of similarity first, then the rest of the word search; a question the library cannot answer
+  finds no more than before. On a set of 72 Thai and English questions the right note came first for 59 of 64
+  (37 by the words alone). `jotjam vectors build` embeds what changed; a search embeds a few notes by itself.
+- With the meaning search off, every command answers as before.
+
 ## 0.0.1 — 2026-11-30
 
 The first version meant for others to use.

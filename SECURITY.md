@@ -13,7 +13,10 @@
 - **Nothing leaves the machine.** The program makes no network calls and sends no telemetry. `git push` runs only
   for the shelf a write just committed, to the upstream that shelf already has. The one download is the Claude
   Code plugin's: with no `jotjam` installed it fetches the program from this project's GitHub releases once
-  (`install.sh`, its SHA-256 checked); install `jotjam` yourself first and it fetches nothing.
+  (`install.sh`, its SHA-256 checked); install `jotjam` yourself first and it fetches nothing. The meaning
+  search, off unless you run `jotjam vectors on`, downloads its model once from Hugging Face (bge-m3, pinned to one
+  commit, each file's SHA-256 checked, its PyTorch weights read without running any of their code); after that it
+  runs on this machine and sends nothing.
 
 If you find a way across one of these lines, please report it privately: open a
 [security advisory](https://github.com/khumbal/jotjam/security/advisories/new) rather than a public issue.

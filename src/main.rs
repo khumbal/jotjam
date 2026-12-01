@@ -8,6 +8,7 @@ mod base;
 mod codes;
 mod common;
 mod context;
+mod embed;
 mod evaluate;
 mod graph;
 mod index;

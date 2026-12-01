@@ -27,6 +27,7 @@ every answer and every row of the index was the same; the records of that are no
 | `pages` | `map`, `atlas`, `tree`, as text and HTML (`src/pages/` has the page's CSS and scripts) |
 | `write` | `add`, `new`, `init`, `propose`, `inbox`, `accept`, `reject` |
 | `mcp` | `jotjam mcp` (the tools are listed in `src/mcp_tools.json`) |
+| `embed` | a text as a vector of its meaning: bge-m3 fetched once, pinned and checked, run on the CPU (no command uses it yet) |
 | `main` | the usage text (`src/usage.txt`), the table of commands |
 
 ```bash
@@ -64,6 +65,7 @@ cargo test --release --test program                    # jotjam as a program: wh
 cargo test --release --test check                      # every command: about 5,000 cases against tests/golden/
 cargo test --release --test check -- find -k refund    # one command, the cases that say "refund"
 cargo test --release --test check_index                # the index of a sample shelf, every table, through rounds of changes
+JOTJAM_MODEL_DIR=DIR cargo test --release --test embed # the embedder's vectors against sentence-transformers' own
 ```
 
 Every test runs the `jotjam` binary cargo builds (or `$JOTJAM_BIN`) from outside, as a person or an agent would.
@@ -77,6 +79,9 @@ Every test runs the `jotjam` binary cargo builds (or `$JOTJAM_BIN`) from outside
 - `tests/check_index.rs` does the same for the index's tables (`-- --dump DIR` writes the rows).
 - Both run as on one fixed day (`JOTJAM_TODAY`) with the lexicon as it was recorded (`tests/lexicon.md`), so a new
   line in `library/lexicon.md` changes no record.
+- `tests/embed.rs` compares the vectors of `src/embed.rs` with those sentence-transformers made
+  (`tests/embed_refs.json`). It needs the model (2.3 GB), so it checks them only when `JOTJAM_MODEL_DIR` names a
+  folder `cargo run --release --example embed -- --fetch DIR` filled, and says when it did not; CI does not.
 
 ## Releasing
 

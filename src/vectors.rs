@@ -37,6 +37,8 @@ const BGE_FLOOR: f64 = 0.49;
 /// The toy embedder's (`JOTJAM_EMBEDDER=toy`, for tests): words in common.
 const TOY_FLOOR: f64 = 0.3;
 const TOY_DIMS: usize = 256;
+const BGE_MARGIN: f64 = 0.05;
+const TOY_MARGIN: f64 = 0.2;
 /// Passages embedded at once, and written to the store at once: a build cut short keeps what it did.
 const BUILD_BATCH: usize = 64;
 
@@ -105,6 +107,16 @@ impl Model {
             .and_then(|v| py::strip(&v).parse::<f64>().ok())
             .filter(|f| f.is_finite())
             .unwrap_or(if toy() { TOY_FLOOR } else { BGE_FLOOR })
+    }
+
+    /// How far below the nearest note a note found by meaning may be and still answer in a context
+    /// (JOTJAM_VECTOR_MARGIN, else the model's own).
+    pub fn margin() -> f64 {
+        base::env("JOTJAM_VECTOR_MARGIN")
+            .ok()
+            .and_then(|v| py::strip(&v).parse::<f64>().ok())
+            .filter(|f| f.is_finite() && *f >= 0.0)
+            .unwrap_or(if toy() { TOY_MARGIN } else { BGE_MARGIN })
     }
 
     pub fn embed(&self, texts: &[&str]) -> Res<Vec<Vec<f32>>> {

@@ -698,6 +698,16 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
     if answers.is_empty() {
         answers = found_[..1].to_vec();
     }
+    // when the meaning search found answers, a note only the words found (and the meaning search put below its
+    // floor) is not one: it holds a word of the question, not its sense. A note named by the question still is.
+    // Of the notes found by meaning, those near the nearest: a passage well below the best is near the subject, not
+    // the answer (the notes of one language lie nearer each other than the floor, whatever they say).
+    let best = answers.iter().filter_map(|(_, n)| lib.meant(n.id)).map(|m| m.best).fold(f64::NEG_INFINITY, f64::max);
+    if best.is_finite() {
+        let q = crate::search::question(question);
+        let margin = crate::vectors::Model::margin();
+        answers.retain(|(_, n)| lib.meant(n.id).is_some_and(|m| m.best >= best - margin) || n.names.contains(&q));
+    }
     let seeds = &answers[..answers.len().min(4.min(limit))];
     let scope = where_scope(at);
     let found = lexicon.expand(question, &scope);

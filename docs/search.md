@@ -76,8 +76,14 @@ jotjam vectors off       # stop using it; the model and the vectors are kept
   short.
 - **Joining the two**: `find`, `context` and `eval` (and the MCP tools that run them) put first a note the question
   names exactly, then the notes with a passage at or above the floor of similarity, nearest first, then the rest of
-  the word search. `jotjam find` says on stderr which notes the meaning search found. A note found by meaning
-  counts as holding the question in `<coverage>`, and its nearest sections are shown first.
+  the word search. `jotjam find` says on stderr which notes the meaning search found.
+- **In a context** the notes found by meaning answer when they come within `JOTJAM_VECTOR_MARGIN` (0.05) of the
+  nearest one; the rest are near the subject, not its answer. A note found by meaning counts as holding the
+  question in `<coverage>`, and its nearest sections are shown first.
+- **What it costs** (4 cores): a command that asks the meaning takes about a second more (most of it reading the
+  model's vocabulary); a question itself 0.1 s. Embedding runs 6–15 passages a second, so 1,000 notes of a few
+  sections take some minutes, and 100,000 several hours. The model takes 2.3 GB of disk and is read where it lies
+  (shared page cache, not copied); the vectors about 1 KB a passage.
 - **What it does not do**: below the floor it adds nothing, so a question the library cannot answer is still said
   not to be answered. The prompt hook (`jotjam recall --hook`) recalls by the words a prompt names, as before.
   `JOTJAM_VECTORS=off` turns it off for one run; `JOTJAM_VECTOR_FLOOR` sets the floor (0.49).
@@ -92,6 +98,7 @@ How it was chosen, on 36 notes and 72 questions in Thai and English (the right n
 | English question, Thai note | 8/10 | 9/10 |
 | the note's own words | 10/10 | 10/10 |
 | the library does not know (answered anyway) | 3/8 | 3/8 |
+| `jotjam eval` on all 72 (found in the first 5, shown in the context, or said not known) | 37/72 | 70/72 |
 
 bge-m3 was the best of seven multilingual models tried (MiniLM, multilingual-e5 small, base and large, granite-278m,
 Qwen3-Embedding-0.6B): the only one strong both ways between Thai and English, and the one whose similarities

@@ -1,0 +1,624 @@
+//! The meaning search, which a person turns on (`jotjam vectors on`): each section of each note becomes a vector of
+//! its meaning (src/embed.rs, bge-m3 on this machine), kept in `vectors.sqlite` beside the index, and a question
+//! finds the notes whose sections lie nearest to it, in Thai or English alike, whatever words either uses.
+//!
+//! The vectors are a cache, as the index is, but a dear one (a passage takes a fraction of a second to embed), so
+//! they live in a file of their own that `jotjam index --rebuild` leaves alone, keyed by what they were made from:
+//! a passage's text by its hash, and a note's passages by the content hash the index keeps for it. A note that
+//! changed is not found by meaning until `jotjam vectors build` embeds it again; its words still find it.
+//!
+//! How the two searches are joined was measured (36 notes, 72 questions in both languages): the notes the meaning
+//! search puts above a floor of similarity, best first, then the rest of the word search. A note named exactly by
+//! the question stays first. Below the floor the meaning search adds nothing, so a question the library cannot
+//! answer finds no more than the words find.
+
+use crate::base;
+use crate::embed;
+use crate::index::{index_path, Library, Res};
+use crate::note::Note;
+use crate::py;
+use crate::search::{scope_sql, Where};
+use rusqlite::types::Value;
+use rusqlite::{params, Connection, OptionalExtension};
+use sha1::{Digest, Sha1};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Instant;
+
+/// A passage is cut to at most about this many characters (at a paragraph, else a line), so that it fits the
+/// model's 512 tokens: Thai and English run 3–4 characters a token.
+pub const PASSAGE_CHARS: usize = 1_500;
+/// How passages are made from a note; a store made another way is emptied.
+const PASSAGES_VERSION: &str = "1";
+/// The similarity a passage must reach to answer, for bge-m3: on the measured set every question the library could
+/// not answer stayed below 0.49, and 58 of the 60 right answers were above it.
+const BGE_FLOOR: f64 = 0.49;
+/// The toy embedder's (`JOTJAM_EMBEDDER=toy`, for tests): words in common.
+const TOY_FLOOR: f64 = 0.3;
+const TOY_DIMS: usize = 256;
+/// Passages embedded at once, and written to the store at once: a build cut short keeps what it did.
+const BUILD_BATCH: usize = 64;
+
+const SCHEMA: &str = "
+create table if not exists meta(key text primary key, value text);
+create table if not exists piece(shelf text, rel text, hash text, k integer, part integer, passage text);
+create index if not exists piece_note on piece(shelf, rel, hash);
+create index if not exists piece_passage on piece(passage);
+create table if not exists vec(passage text primary key, v blob);
+";
+
+/// What turns text into vectors: bge-m3, or for tests a toy that needs no model (each word, hashed).
+pub enum Model {
+    Bge(Box<embed::Embedder>),
+    Toy,
+}
+
+fn toy() -> bool {
+    base::env("JOTJAM_EMBEDDER").as_deref() == Ok("toy")
+}
+
+/// Where the model is kept: $JOTJAM_MODEL_DIR, else jotjam's data folder (~/.local/share/jotjam/models/bge-m3).
+pub fn model_dir() -> PathBuf {
+    if let Ok(dir) = base::env("JOTJAM_MODEL_DIR") {
+        if !dir.is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    let data = match std::env::var_os("XDG_DATA_HOME") {
+        Some(x) if !x.is_empty() => PathBuf::from(x),
+        _ => base::home().join(".local").join("share"),
+    };
+    data.join("jotjam").join("models").join("bge-m3")
+}
+
+impl Model {
+    /// The model this jotjam embeds with, and how it cuts passages: a store made by another is emptied.
+    pub fn name() -> String {
+        if toy() {
+            format!("toy/{TOY_DIMS} passages/{PASSAGES_VERSION}")
+        } else {
+            format!("{}@{} passages/{PASSAGES_VERSION}", embed::REPO, embed::REVISION)
+        }
+    }
+
+    pub fn label() -> &'static str {
+        if toy() { "toy" } else { "bge-m3" }
+    }
+
+    /// Whether the model is here to open.
+    pub fn is_here() -> bool {
+        toy() || embed::is_fetched(&model_dir())
+    }
+
+    pub fn open() -> Res<Model> {
+        if toy() {
+            return Ok(Model::Toy);
+        }
+        embed::Embedder::open(&model_dir()).map(|e| Model::Bge(Box::new(e)))
+    }
+
+    /// The similarity a passage must reach to answer a question: JOTJAM_VECTOR_FLOOR, else the model's own.
+    pub fn floor() -> f64 {
+        base::env("JOTJAM_VECTOR_FLOOR")
+            .ok()
+            .and_then(|v| py::strip(&v).parse::<f64>().ok())
+            .filter(|f| f.is_finite())
+            .unwrap_or(if toy() { TOY_FLOOR } else { BGE_FLOOR })
+    }
+
+    pub fn embed(&self, texts: &[&str]) -> Res<Vec<Vec<f32>>> {
+        match self {
+            Model::Bge(e) => e.embed(texts),
+            Model::Toy => Ok(texts.iter().map(|t| toy_vector(t)).collect()),
+        }
+    }
+}
+
+/// The toy's vector: each of the text's terms (as the index stems them) counted in one of 256 places by its hash,
+/// then made unit length. Texts with words in common lie near; nothing else does.
+fn toy_vector(text: &str) -> Vec<f32> {
+    let mut v = vec![0f32; TOY_DIMS];
+    for term in crate::text::terms(&crate::text::lower_str(text)) {
+        let h = Sha1::digest(term.as_bytes());
+        v[u16::from_le_bytes([h[0], h[1]]) as usize % TOY_DIMS] += 1.0;
+    }
+    unit(v)
+}
+
+fn unit(mut v: Vec<f32>) -> Vec<f32> {
+    let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if n > 0.0 {
+        v.iter_mut().for_each(|x| *x /= n);
+    }
+    v
+}
+
+/// A vector as it is stored: its largest magnitude as an f32, then each number as a signed byte of that scale.
+/// A quarter of the room of f32s; the similarities it gives differ from the exact ones in the third decimal at most.
+pub fn pack(v: &[f32]) -> Vec<u8> {
+    let most = v.iter().fold(0f32, |m, x| m.max(x.abs()));
+    let scale = if most > 0.0 { most / 127.0 } else { 1.0 };
+    let mut out = Vec::with_capacity(4 + v.len());
+    out.extend_from_slice(&scale.to_le_bytes());
+    out.extend(v.iter().map(|x| (x / scale).round().clamp(-127.0, 127.0) as i8 as u8));
+    out
+}
+
+/// The dot product of a query (unit length, f32) with a stored vector; None when their lengths differ.
+pub fn dot(q: &[f32], packed: &[u8]) -> Option<f32> {
+    if packed.len() != q.len() + 4 {
+        return None;
+    }
+    let scale = f32::from_le_bytes(packed[..4].try_into().ok()?);
+    let sum: f32 = q.iter().zip(&packed[4..]).map(|(a, b)| a * (*b as i8) as f32).sum();
+    Some(sum * scale)
+}
+
+/// The passages of a note, as they are embedded: (its section's place in `Note::sections`, the part of the section,
+/// the text). Each starts with the note's title and the section's heading, so a passage says what it is about.
+pub fn passages(n: &Note) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
+    for (k, sec) in n.sections().iter().enumerate() {
+        let text = py::strip(&sec.text);
+        if text.is_empty() && k > 0 {
+            continue;   // a heading alone
+        }
+        let mut head = n.title.clone();
+        if !sec.heading.is_empty() && sec.heading != n.title {
+            head = format!("{head}\n{}", sec.heading);
+        }
+        for (part, piece) in cut(text, PASSAGE_CHARS).into_iter().enumerate() {
+            out.push((k, part, format!("{head}\n{piece}")));
+        }
+    }
+    out
+}
+
+/// Text in pieces of at most about `most` characters: whole paragraphs where they fit, else whole lines, else cut.
+fn cut(text: &str, most: usize) -> Vec<String> {
+    if text.chars().count() <= most {
+        return vec![text.to_string()];
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let put = |cur: &mut String, piece: &str, sep: &str, out: &mut Vec<String>| {
+        if !cur.is_empty() && cur.chars().count() + sep.len() + piece.chars().count() > most {
+            out.push(std::mem::take(cur));
+        }
+        if !cur.is_empty() {
+            cur.push_str(sep);
+        }
+        cur.push_str(piece);
+    };
+    for para in text.split("\n\n").filter(|p| !py::strip(p).is_empty()) {
+        if para.chars().count() <= most {
+            put(&mut cur, para, "\n\n", &mut out);
+            continue;
+        }
+        for line in para.split('\n') {
+            let chars: Vec<char> = line.chars().collect();
+            for piece in chars.chunks(most) {
+                put(&mut cur, &piece.iter().collect::<String>(), "\n", &mut out);
+            }
+        }
+    }
+    if !py::strip(&cur).is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn passage_key(text: &str) -> String {
+    Sha1::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn sql<T>(r: rusqlite::Result<T>) -> Res<T> {
+    r.map_err(|e| format!("the vectors: {e}"))
+}
+
+/// Where the vectors are kept: beside the index (None when the index lives in memory, JOTJAM_CACHE=off).
+pub fn store_path() -> Option<PathBuf> {
+    let index = index_path();
+    if index == ":memory:" {
+        return None;
+    }
+    Some(Path::new(&index).with_file_name("vectors.sqlite"))
+}
+
+/// The file of vectors.
+pub struct Store {
+    pub db: Connection,
+    pub path: PathBuf,
+}
+
+impl Store {
+    /// The store, made when missing; emptied when it was made by another model or another way of cutting passages.
+    pub fn open() -> Res<Store> {
+        let path = store_path().ok_or("the index is kept in memory (JOTJAM_CACHE=off): there is nowhere to keep vectors")?;
+        let db = sql(Connection::open(&path))?;
+        sql(db.busy_timeout(std::time::Duration::from_secs(5)))?;
+        sql(db.pragma_update(None, "journal_mode", "wal"))?;
+        sql(db.pragma_update(None, "synchronous", "normal"))?;
+        sql(db.execute_batch(SCHEMA))?;
+        let store = Store { db, path };
+        let model = Model::name();
+        if store.get("model")?.is_some_and(|m| m != model) {
+            eprintln!("jotjam: the vectors were made by another model or version: starting them again");
+            sql(store.db.execute_batch("delete from piece; delete from vec;"))?;
+        }
+        store.set("model", &model)?;
+        Ok(store)
+    }
+
+    pub fn get(&self, key: &str) -> Res<Option<String>> {
+        sql(self.db.query_row("select value from meta where key = ?", [key], |r| r.get(0)).optional())
+    }
+
+    pub fn set(&self, key: &str, value: &str) -> Res<()> {
+        sql(self.db.execute("insert or replace into meta values (?, ?)", [key, value])).map(|_| ())
+    }
+}
+
+/// Whether a search may ask the meaning of a question: the person turned it on, this process did not turn it off
+/// (JOTJAM_VECTORS=off), its store is the current model's, and the model is here.
+pub fn turned_on() -> bool {
+    if base::env("JOTJAM_VECTORS").as_deref() == Ok("off") {
+        return false;
+    }
+    let Some(path) = store_path().filter(|p| p.is_file()) else { return false };
+    let Ok(db) = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return false };
+    let said = |key: &str| -> Option<String> {
+        db.query_row("select value from meta where key = ?", [key], |r| r.get(0)).optional().ok().flatten()
+    };
+    said("on").as_deref() == Some("1") && said("model") == Some(Model::name()) && Model::is_here()
+}
+
+thread_local! {
+    /// The questions embedded in this run, by their text: a context searches again for what eval searched.
+    static QUERIES: std::cell::RefCell<HashMap<String, Vec<f32>>> = Default::default();
+}
+
+/// What the meaning search found for one note: its best similarity, and each section's best (by its place in
+/// `Note::sections`).
+#[derive(Clone, Debug, Default)]
+pub struct Meant {
+    pub best: f64,
+    pub sections: HashMap<usize, f64>,
+}
+
+impl Library {
+    /// Reads the store beside the index through this index's connection, once.
+    fn attach_vectors(&self) -> bool {
+        if self.vectors_attached.get() {
+            return true;
+        }
+        let Some(path) = store_path().filter(|p| p.is_file()) else { return false };
+        let ok = self.db.execute("attach database ? as vec", [path.to_string_lossy()]).is_ok();
+        self.vectors_attached.set(ok);
+        ok
+    }
+
+    /// The notes in a scope whose current text has vectors: (note id, section place, the packed vector).
+    fn stored_vectors(&self, at: &Where) -> Vec<(i64, usize, Vec<u8>)> {
+        if !self.attach_vectors() {
+            return Vec::new();
+        }
+        let (sql, mut args) = scope_sql(at, "note.");
+        let shelf = match at {
+            Some((shelf, _)) => {
+                args.insert(0, Value::Text(shelf.clone()));
+                " where note.shelf = ?"
+            }
+            None => " where 1",
+        };
+        self.rows(
+            &format!("select note.id, p.k, v.v from note join vec.piece p on p.shelf = note.shelf and p.rel = note.rel \
+                      and p.hash = note.hash join vec.vec v on v.passage = p.passage{shelf}{sql}"),
+            &args,
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize, r.get(2)?)),
+        )
+    }
+
+    /// The notes of the scope by the meaning of the question: those with a passage at or above the floor, the
+    /// nearest first. None when the meaning search is off or cannot run (it says why, once, on stderr).
+    pub fn meaning(&self, question: &str, at: &Where) -> Option<Vec<(i64, Meant)>> {
+        if !self.meaning.get() || !turned_on() {
+            return None;
+        }
+        let stored = self.stored_vectors(at);
+        if stored.is_empty() {
+            return None;
+        }
+        let q = {
+            let mut model = self.model.borrow_mut();
+            if model.is_none() {
+                match Model::open() {
+                    Ok(m) => *model = Some(m),
+                    Err(e) => {
+                        eprintln!("jotjam: the meaning search cannot run: {e}");
+                        self.meaning.set(false);
+                        return None;
+                    }
+                }
+            }
+            let known = QUERIES.with(|q| q.borrow().get(question).cloned());
+            match known.map(|v| Ok(vec![v])).unwrap_or_else(|| model.as_ref().map_or(Ok(Vec::new()), |m| m.embed(&[question]))) {
+                Ok(mut v) => {
+                    let v = v.pop()?;
+                    QUERIES.with(|q| q.borrow_mut().insert(question.to_string(), v.clone()));
+                    v
+                }
+                Err(e) => {
+                    eprintln!("jotjam: the meaning search cannot run: {e}");
+                    return None;
+                }
+            }
+        };
+        let floor = Model::floor();
+        let mut found: HashMap<i64, Meant> = HashMap::new();
+        for (id, k, packed) in &stored {
+            let Some(sim) = dot(&q, packed) else { continue };
+            let sim = sim as f64;
+            let m = found.entry(*id).or_default();
+            m.best = m.best.max(sim);
+            let s = m.sections.entry(*k).or_insert(f64::MIN);
+            *s = s.max(sim);
+        }
+        let mut out: Vec<(i64, Meant)> = found.into_iter().filter(|(_, m)| m.best >= floor).collect();
+        out.sort_by(|a, b| b.1.best.total_cmp(&a.1.best).then(a.0.cmp(&b.0)));
+        Some(out)
+    }
+
+    /// What the meaning search said of a note in the last search, when it found it.
+    pub fn meant(&self, id: i64) -> Option<Meant> {
+        self.meant.borrow().get(&id).cloned()
+    }
+
+    /// The word search and the meaning search, joined: a note named exactly by the question, then the notes found
+    /// by meaning, nearest first, then the rest of the word search. The scores keep that order: a name's own, the
+    /// similarity a hundredfold, the word search's below the last of those.
+    pub(crate) fn joined(&self, query: &str, words: Vec<(f64, Rc<Note>)>, meant: Vec<(i64, Meant)>, limit: usize)
+                         -> Vec<(f64, Rc<Note>)> {
+        let q = py::squeeze(&query.to_lowercase());
+        let is_answer = |n: &Note| !(n.tags.contains("glossary") || n.names.contains("glossary")) || n.names.contains(&q);
+        let mut out: Vec<(f64, Rc<Note>)> = Vec::new();
+        let mut taken: HashSet<i64> = HashSet::new();
+        for (s, n) in &words {
+            if n.names.contains(&q) {
+                taken.insert(n.id);
+                out.push((s + 100.0, n.clone()));
+            }
+        }
+        let mut by_meaning: Vec<(bool, f64, Rc<Note>)> = meant
+            .iter()
+            .filter(|(id, _)| !taken.contains(id))
+            .filter_map(|(id, m)| self.note(*id).filter(|n| is_answer(n)).map(|n| (n.tags.contains("moc"), m.best, n)))
+            .collect();
+        by_meaning.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)).then_with(|| a.2.ref_.cmp(&b.2.ref_)));
+        let mut least = f64::INFINITY;
+        for (_, sim, n) in by_meaning {
+            taken.insert(n.id);
+            least = least.min(100.0 * sim);
+            out.push((100.0 * sim, n));
+        }
+        let rest: Vec<&(f64, Rc<Note>)> = words.iter().filter(|(_, n)| !taken.contains(&n.id)).collect();
+        let top = rest.iter().map(|(s, _)| *s).fold(0.0, f64::max);
+        let shrink = if least.is_finite() && top >= least { 0.99 * least / top } else { 1.0 };
+        out.extend(rest.into_iter().map(|(s, n)| (s * shrink, n.clone())));
+        let mut meant_now = self.meant.borrow_mut();
+        meant_now.clear();
+        meant_now.extend(meant);
+        out.truncate(limit);
+        out
+    }
+}
+
+/// How far the store is: (notes on the shelves, notes whose current text has vectors, passages stored).
+fn progress(lib: &Library) -> (i64, i64, i64) {
+    let notes = lib.ids("select count(*) from note", &[]).first().copied().unwrap_or(0);
+    if !lib.attach_vectors() {
+        return (notes, 0, 0);
+    }
+    let done = lib
+        .ids("select count(*) from note where exists (select 1 from vec.piece p where p.shelf = note.shelf and \
+              p.rel = note.rel and p.hash = note.hash)", &[])
+        .first()
+        .copied()
+        .unwrap_or(0);
+    let stored = lib.ids("select count(*) from vec.vec", &[]).first().copied().unwrap_or(0);
+    (notes, done, stored)
+}
+
+/// Embeds every note whose current text has no vectors yet, and forgets the vectors of notes gone or changed.
+/// Writes as it goes, so a build cut short goes on from there the next time. Says how far it is on stderr.
+pub fn build(lib: &Library, store: &Store) -> Res<usize> {
+    let lock = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(format!("{}.lock", store.path.display()))
+        .map_err(|e| format!("{}.lock: {e}", store.path.display()))?;
+    if lock.try_lock().is_err() {
+        return Err("another jotjam is building the vectors".into());
+    }
+    if !lib.attach_vectors() {
+        return Err("the vectors cannot be read beside the index".into());
+    }
+    // what changed or went: its pieces go, then every vector no piece names
+    let current: HashSet<(String, String, String)> = lib
+        .rows("select shelf, rel, hash from note", &[], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default())))
+        .into_iter()
+        .collect();
+    let stored: Vec<(String, String, String)> = {
+        let mut st = sql(store.db.prepare("select distinct shelf, rel, hash from piece"))?;
+        let rows = sql(st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))))?;
+        rows.flatten().collect()
+    };
+    let stale: Vec<&(String, String, String)> = stored.iter().filter(|k| !current.contains(*k)).collect();
+    if !stale.is_empty() {
+        sql(store.db.execute_batch("begin"))?;
+        for (shelf, rel, hash) in &stale {
+            sql(store.db.execute("delete from piece where shelf = ? and rel = ? and hash = ?", params![shelf, rel, hash]))?;
+        }
+        sql(store.db.execute("delete from vec where passage not in (select passage from piece)", []))?;
+        sql(store.db.execute_batch("commit"))?;
+    }
+    let have: HashSet<(String, String, String)> = stored.into_iter().filter(|k| current.contains(k)).collect();
+    let todo: Vec<i64> = lib
+        .rows("select id, shelf, rel, hash from note order by shelf, rel", &[], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?.unwrap_or_default()))
+        })
+        .into_iter()
+        .filter(|(_, shelf, rel, hash)| !have.contains(&(shelf.clone(), rel.clone(), hash.clone())))
+        .map(|(id, ..)| id)
+        .collect();
+    if todo.is_empty() {
+        return Ok(0);
+    }
+    let model = Model::open()?;
+    let known = |key: &str| -> Res<bool> {
+        sql(store.db.query_row("select 1 from vec where passage = ?", [key], |_| Ok(())).optional()).map(|f| f.is_some())
+    };
+    // the passages of the notes to do, a batch at a time: the new ones embedded, then the note's pieces written
+    let start = Instant::now();
+    let (mut embedded, mut notes_done) = (0usize, 0usize);
+    let mut queue: Vec<(Rc<Note>, Vec<(usize, usize, String, String)>)> = Vec::new();
+    let mut pending = 0usize;
+    let flush = |queue: &mut Vec<(Rc<Note>, Vec<(usize, usize, String, String)>)>, embedded: &mut usize| -> Res<()> {
+        let mut new: Vec<(&str, &str)> = Vec::new();
+        let mut seen: HashSet<&str> = HashSet::new();
+        for (_, ps) in queue.iter() {
+            for (_, _, key, text) in ps {
+                if seen.insert(key) && !known(key)? {
+                    new.push((key, text));
+                }
+            }
+        }
+        let vectors = model.embed(&new.iter().map(|(_, t)| *t).collect::<Vec<_>>())?;
+        sql(store.db.execute_batch("begin"))?;
+        for ((key, _), v) in new.iter().zip(&vectors) {
+            sql(store.db.execute("insert or replace into vec values (?, ?)", params![key, pack(v)]))?;
+        }
+        for (n, ps) in queue.iter() {
+            let hash: String = lib
+                .rows("select hash from note where id = ?", &[Value::Integer(n.id)], |r| Ok(r.get::<_, Option<String>>(0)?.unwrap_or_default()))
+                .pop()
+                .unwrap_or_default();
+            sql(store.db.execute("delete from piece where shelf = ? and rel = ?", params![n.shelf, n.rel]))?;
+            for (k, part, key, _) in ps {
+                sql(store.db.execute("insert into piece values (?, ?, ?, ?, ?, ?)",
+                                     params![n.shelf, n.rel, hash, *k as i64, *part as i64, key]))?;
+            }
+        }
+        sql(store.db.execute_batch("commit"))?;
+        *embedded += new.len();
+        queue.clear();
+        Ok(())
+    };
+    for (i, id) in todo.iter().enumerate() {
+        let Some(n) = lib.note(*id) else { continue };
+        let ps: Vec<(usize, usize, String, String)> =
+            passages(&n).into_iter().map(|(k, part, text)| (k, part, passage_key(&text), text)).collect();
+        lib.cache.borrow_mut().remove(id);
+        pending += ps.len();
+        queue.push((n, ps));
+        notes_done += 1;
+        if pending >= BUILD_BATCH || i + 1 == todo.len() {
+            flush(&mut queue, &mut embedded)?;
+            pending = 0;
+            let secs = start.elapsed().as_secs_f64();
+            let left = (todo.len() - notes_done) as f64 * secs / notes_done as f64;
+            eprintln!("jotjam: vectors for {notes_done}/{} notes ({embedded} passages, {:.1} a second; about {} left)",
+                      todo.len(), embedded as f64 / secs.max(1e-9), duration(left));
+        }
+    }
+    Ok(notes_done)
+}
+
+fn duration(secs: f64) -> String {
+    if secs < 90.0 {
+        format!("{:.0} s", secs)
+    } else if secs < 5400.0 {
+        format!("{:.0} min", secs / 60.0)
+    } else {
+        format!("{:.1} h", secs / 3600.0)
+    }
+}
+
+/// `jotjam vectors [status | on | off | build]`.
+pub fn cmd_vectors(args: &[String]) -> i32 {
+    use crate::common::fail;
+    let what = args.first().map(String::as_str).unwrap_or("status");
+    if args.len() > 1 || !matches!(what, "status" | "on" | "off" | "build") {
+        return fail("usage: jotjam vectors [status | on | off | build]", 64);
+    }
+    let store = match Store::open() {
+        Ok(s) => s,
+        Err(e) => return fail(&e, 1),
+    };
+    let dir = model_dir();
+    match what {
+        "on" => {
+            if !Model::is_here() {
+                eprintln!("jotjam: the meaning search needs its model, {} (MIT), downloaded once: 2.3 GB into {}",
+                          embed::REPO, dir.display());
+                if let Err(e) = embed::fetch(&dir) {
+                    return fail(&e, 1);
+                }
+            }
+            if let Err(e) = store.set("on", "1") {
+                return fail(&e, 1);
+            }
+            eprintln!("jotjam: the meaning search is on; embedding the notes that have no vectors yet");
+            built(&store)
+        }
+        "off" => {
+            if let Err(e) = store.set("on", "0") {
+                return fail(&e, 1);
+            }
+            println!("the meaning search is off; the vectors ({}) and the model ({}) are kept, to turn it on again \
+                      without waiting; delete them to free the room", store.path.display(), dir.display());
+            0
+        }
+        "build" => {
+            if !Model::is_here() {
+                return fail(&format!("there is no model in {}: `jotjam vectors on` fetches it", dir.display()), 1);
+            }
+            built(&store)
+        }
+        _ => {
+            let lib = match crate::read::library() {
+                Ok(lib) => lib,
+                Err(code) => return code,
+            };
+            let (notes, done, stored) = progress(&lib);
+            let on = store.get("on").ok().flatten().as_deref() == Some("1");
+            let size = std::fs::metadata(&store.path).map(|m| m.len()).unwrap_or(0);
+            println!("the meaning search is {}{}", if on { "on" } else { "off" },
+                     if on && base::env("JOTJAM_VECTORS").as_deref() == Ok("off") { " (but JOTJAM_VECTORS=off here)" } else { "" });
+            println!("model     {} {}", Model::label(), if Model::is_here() { format!("in {}", dir.display()) } else { format!("not fetched (into {})", dir.display()) });
+            println!("notes     {done} of {notes} have vectors of their current text{}",
+                     if done < notes && on { " (`jotjam vectors build` embeds the rest)" } else { "" });
+            println!("passages  {stored} · {:.1} MB · {}", size as f64 / 1e6, store.path.display());
+            println!("floor     {}", Model::floor());
+            0
+        }
+    }
+}
+
+fn built(store: &Store) -> i32 {
+    let lib = match crate::read::library() {
+        Ok(lib) => lib,
+        Err(code) => return code,
+    };
+    let start = Instant::now();
+    match build(&lib, store) {
+        Ok(n) => {
+            let (notes, done, stored) = progress(&lib);
+            println!("{n} notes embedded · {done} of {notes} notes have vectors · {stored} passages · {:.1}s",
+                     start.elapsed().as_secs_f64());
+            0
+        }
+        Err(e) => crate::common::fail(&e, 1),
+    }
+}

@@ -48,6 +48,15 @@ pub fn not_one(lib: &Library, name: &str, found: &[Rc<Note>]) -> i32 {
     2
 }
 
+/// Tell which notes the meaning search found, so a reader knows why a note without the question's words is here.
+pub fn by_meaning(lib: &Library, hits: &[(f64, Rc<Note>)]) {
+    let found: Vec<&str> = hits.iter().filter(|(_, n)| lib.meant(n.id).is_some()).map(|(_, n)| n.ref_.as_str()).collect();
+    if !found.is_empty() {
+        let more = if found.len() > 5 { format!(" and {} more", found.len() - 5) } else { String::new() };
+        eprintln!("{}", clean(&format!("jotjam: found by meaning too: {}{more}", found[..found.len().min(5)].join(", "))));
+    }
+}
+
 pub fn cmd_find(args: &[String]) -> Cmd {
     let (as_json, args) = flag(args, "--json");
     let (at, args) = scoped(&args);
@@ -62,7 +71,9 @@ pub fn cmd_find(args: &[String]) -> Cmd {
     };
     let lexicon = Lexicon::new(&lib);
     said_too(&lexicon, &query, &where_scope(&at));
+    lib.meaning.set(true);
     let hits = lib.search(&query, &at, Some(&lexicon), 20);
+    by_meaning(&lib, &hits);
     log_gap(&query, hits.len());
     if as_json {
         emit_json(&Value::Array(hits.iter().map(|(score, n)| note_json(n, vec![("score", json!(round3(*score)))])).collect()));

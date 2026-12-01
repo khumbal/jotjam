@@ -42,6 +42,10 @@ finds, cites and grows the shelves registered in ~/.config/jotjam/shelves (or $J
                                         jotjam_show, jotjam_related, jotjam_recent, jotjam_terms, jotjam_dict, jotjam_add)
     jotjam index [--rebuild | --quick]  bring the search index in step now, checking every file (it keeps itself in
                                         step on every call; --rebuild builds it again from nothing)
+    jotjam vectors [on | off | build | status]   the meaning search, off until turned on: `on` downloads its model
+                                        once (bge-m3, 2.3 GB, run on this machine) and embeds every note, so find,
+                                        context and eval also find notes by meaning, in Thai or English; `build`
+                                        embeds what changed since
     jotjam lint [--in SHELF[:PATH]]     what would mislead a reader: unreadable frontmatter, ambiguous links, dead
                                         superseded_by, clashing names, bad or future dates, secrets, hidden characters
     jotjam add <note> --source S        stdin as a dated section of the note (or a new note at a free shelf:path),

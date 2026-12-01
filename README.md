@@ -146,8 +146,9 @@ shelves (git repos of markdown)  ──►  index (SQLite FTS5, a cache)  ──
 ```
 
 - **Search** is lexical and exact about why: BM25 over names, tags and text, widened by the dictionary, then a
-  graph of links, replacements, shared sources and ticket ids pulls in the notes around the answers. No embeddings,
-  no model, no network.
+  graph of links, replacements, shared sources and ticket ids pulls in the notes around the answers. No model and
+  no network, unless you turn on the **meaning search** (`jotjam vectors on`): bge-m3 run on your own CPU finds
+  notes that say the same thing in other words, Thai or English ([docs/search.md](docs/search.md#the-meaning-search)).
 - **The dictionary** needs nobody to approve it: a shipped lexicon of everyday Thai and English work words,
   `glossary.md` files that hold in their own folder (so *BOM* can mean two things in two projects), pairs the
   notes themselves state, and near spellings ([docs/dictionary.md](docs/dictionary.md)).
@@ -179,7 +180,7 @@ questions you keep with the notes that answer them ([docs/measuring.md](docs/mea
 | [docs/commands.md](docs/commands.md) | every command |
 | [docs/agents.md](docs/agents.md) | what an agent reads, the plugin, MCP, the recall hook |
 | [docs/dictionary.md](docs/dictionary.md) | the lexicon, glossaries and their scopes, mined pairs |
-| [docs/search.md](docs/search.md) | the index, Thai, ranking |
+| [docs/search.md](docs/search.md) | the index, Thai, ranking, the meaning search |
 | [docs/measuring.md](docs/measuring.md) | `jotjam eval` |
 | [docs/development.md](docs/development.md) | the code, the tests, how it is kept honest |
 | [library/](library/) | the rules of the library, and the lexicon |

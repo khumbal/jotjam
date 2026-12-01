@@ -8,6 +8,7 @@ mod base;
 mod codes;
 mod common;
 mod context;
+mod embed;
 mod evaluate;
 mod graph;
 mod index;
@@ -22,6 +23,7 @@ mod recall;
 mod search;
 mod text;
 mod thai;
+mod vectors;
 mod write;
 #[cfg(test)] mod unit_tests;
 
@@ -56,7 +58,7 @@ fn cmd_index(args: &[String]) -> i32 {
 }
 
 /// Every command, by name.
-const COMMANDS: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "new", "init", "propose", "inbox", "accept", "reject"];
+const COMMANDS: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "new", "init", "propose", "inbox", "accept", "reject", "vectors"];
 fn main() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);   // `jotjam find … | head`: the reader has what it wanted
@@ -92,6 +94,7 @@ fn main() {
         "inbox" => Ok(write::cmd_inbox(rest)),
         "accept" => Ok(write::cmd_accept(rest)),
         "reject" => Ok(write::cmd_reject(rest)),
+        "vectors" => Ok(vectors::cmd_vectors(rest)),
         "--version" | "-V" => {
             println!("jotjam {}", env!("CARGO_PKG_VERSION"));
             Ok(0)

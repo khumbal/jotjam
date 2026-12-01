@@ -19,6 +19,8 @@ jotjam terms --in org-a:projects/p1            # the vocabulary that holds in a 
 jotjam links "order cutoff"                    # links out and backlinks
 jotjam lint                                    # what would mislead a reader; --in org-a for one shelf (exit 1 if any)
 jotjam index [--rebuild]                       # check every file now / build the index again from nothing (--quick: by git alone)
+jotjam vectors on                              # the meaning search: download its model once (2.3 GB), embed every note
+jotjam vectors [build | off]                   # how far it is / embed what changed / stop using it (docs/search.md)
 echo "Retries (OrderRetry#retry, origin/main 1a2b3c4)" | jotjam add orders-api --source "claude run 0042"  # agents write so
 jotjam new org-a:systems/orders/services "orders api"     # a new note with the frontmatter skeleton
 some-agent-run | jotjam propose --source "run 20261123-0042"   # ```vault blocks → <shelf>/_inbox/ for review

@@ -1,6 +1,6 @@
 ["[\"find\", \"  \"]", 64, "", "jotjam: usage: jotjam find [--in SHELF[:PATH]] [--json] <text>\n", ""]
 ["[\"find\", \"--\", \"--json\"]", 2, "", "", ""]
-["[\"find\", \"--help\"]", 0, "<6128 bytes, sha256 ea712f160f5f8b5f6bd4cf4f6f2183159f6e29b1047d124c145a2b9f295de8d7>", "", ""]
+["[\"find\", \"--help\"]", 0, "<6537 bytes, sha256 9da161599ccc0441f4fc8a94a72a68fea9313f20f984f9a50269aa16be00437a>", "", ""]
 ["[\"find\", \"--in\", \"general\", \"BOM\"]", 2, "", "", ""]
 ["[\"find\", \"--in\", \"general\", \"cutoff\"]", 2, "", "jotjam: also searched, from the library's dictionary: cutoff ≈ cut off [general] (common), cut-off [general] (common), ตัดรอบ [general] (common)\n", ""]
 ["[\"find\", \"--in\", \"general\", \"refund\"]", 2, "", "jotjam: also searched, from the library's dictionary: refund ≈ คืนเงิน [general] (common), รีฟันด์ [general] (common)\n", ""]

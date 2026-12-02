@@ -392,8 +392,10 @@ pub fn coverage_of(lib: &Library, lexicon: &Lexicon, words: &[QWord], notes: &[R
         let text = note_text(n);
         let tf: HashSet<String> = terms(&text).into_iter().collect();
         let (mut share, mut holds) = (0.0, Vec::new());
+        // a note the meaning search found answers in its own words, maybe in the other language: it holds the question
+        let meant = lib.meant(n.id).is_some();
         for word in words {
-            let (held, parts) = word_held(lib, lexicon, word, &text, &tf);
+            let (held, parts) = if meant { (1.0, Vec::new()) } else { word_held(lib, lexicon, word, &text, &tf) };
             share += word.weight * held;
             if held >= 0.5 {
                 holds.push(word.word.clone());
@@ -696,6 +698,16 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
     if answers.is_empty() {
         answers = found_[..1].to_vec();
     }
+    // when the meaning search found answers, a note only the words found (and the meaning search put below its
+    // floor) is not one: it holds a word of the question, not its sense. A note named by the question still is.
+    // Of the notes found by meaning, those near the nearest: a passage well below the best is near the subject, not
+    // the answer (the notes of one language lie nearer each other than the floor, whatever they say).
+    let best = answers.iter().filter_map(|(_, n)| lib.meant(n.id)).map(|m| m.best).fold(f64::NEG_INFINITY, f64::max);
+    if best.is_finite() {
+        let q = crate::search::question(question);
+        let margin = crate::vectors::Model::margin();
+        answers.retain(|(_, n)| lib.meant(n.id).is_some_and(|m| m.best >= best - margin) || n.names.contains(&q));
+    }
     let seeds = &answers[..answers.len().min(4.min(limit))];
     let scope = where_scope(at);
     let found = lexicon.expand(question, &scope);
@@ -831,7 +843,16 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
             continue;
         }
         let (secs, rel, seed) = (n.sections(), pull_of(n) / top_pull, is_seed(n));
-        let scores = passage_scores(lib, secs, &wanted);
+        let mut scores = passage_scores(lib, secs, &wanted);
+        // a section the meaning search found near the question answers it, whatever its words
+        if let Some(meant) = lib.meant(n.id) {
+            let floor = crate::vectors::Model::floor();
+            for (k, sim) in meant.sections {
+                if sim >= floor && k < scores.len() {
+                    scores[k] += 10.0 * sim;
+                }
+            }
+        }
         // the newest "where to read" comes right after the note's best answer (first when it is the best), ahead of
         // its other passages and of the notes around it, so a tight budget still says which sources to open without
         // crowding out an answer; an older one is read only when the rest fits
@@ -1124,6 +1145,7 @@ pub fn cmd_context(args: &[String]) -> Cmd {
         Ok(lib) => lib,
         Err(code) => return Ok(code),
     };
+    lib.meaning.set(true);
     let data = build_context(&lib, &question, &at, budget, None, ROUTE_MOST, true);
     let known = data.is_some();
     // no answer, yet where to take it

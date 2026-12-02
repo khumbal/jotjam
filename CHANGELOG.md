@@ -5,6 +5,17 @@ before 1.0, any version may change a command's output or the index (which rebuil
 
 ## Unreleased
 
+### Reading
+- **The meaning search**, off until `jotjam vectors on`: notes found by what they mean, not only by their words,
+  between Thai and English too. It runs bge-m3 on this machine (downloaded once, 2.3 GB, pinned and checked) and
+  keeps each note's vectors in `vectors.sqlite` beside the index. `find`, `context` and `eval` put the notes it
+  finds above a floor of similarity first, then the rest of the word search; a question the library cannot answer
+  finds no more than before. On a set of 72 Thai and English questions the right note came first for 59 of 64
+  (37 by the words alone), and `jotjam eval` passed 70 of 72 (37). It costs about a second a command, and
+  embedding runs 6–15 passages a second on 4 cores. `jotjam vectors build` embeds what changed; a search embeds a few notes by itself.
+- With the meaning search off, every command answers as before.
+
+### MCP
 - The MCP tools are named as the commands, without the server's name: `context`, `find`, `show`, `related`, `recent`,
   `terms`, `dict`, `add` (were `jotjam_context` …). A client already puts the server in front (`mcp__jotjam__context`,
   `jotjam-context`), so the old names said `jotjam` twice. An agent setting or allowlist that names a tool needs the new

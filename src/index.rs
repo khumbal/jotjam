@@ -220,6 +220,14 @@ pub struct Library {
     pub(crate) listed: std::cell::RefCell<Option<HashMap<String, Vec<i64>>>>,
     /// The Thai word cutter, set up when there are notes to work out and the index cuts Thai into words.
     cutter: Option<crate::thai::ThaiWords>,
+    /// Whether this command's searches ask the meaning of a question too, when the person turned that on (find,
+    /// context and eval do; a prompt hook does not).
+    pub meaning: std::cell::Cell<bool>,
+    /// The embedder, opened at the first question that needs it.
+    pub(crate) model: std::cell::RefCell<Option<crate::vectors::Model>>,
+    /// What the meaning search said of the notes of the last search, by note id.
+    pub(crate) meant: std::cell::RefCell<HashMap<i64, crate::vectors::Meant>>,
+    pub(crate) vectors_attached: std::cell::Cell<bool>,
 }
 
 impl Library {
@@ -260,6 +268,10 @@ impl Library {
             total: Default::default(),
             listed: Default::default(),
             cutter: None,
+            meaning: Default::default(),
+            model: Default::default(),
+            meant: Default::default(),
+            vectors_attached: Default::default(),
         })
     }
 

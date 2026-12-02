@@ -14,5 +14,6 @@ mod reading;
 mod recall;
 mod routes;
 mod scale;
+mod vectors;
 mod vocabularies;
 mod writing;

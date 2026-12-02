@@ -384,9 +384,22 @@ impl Library {
         out
     }
 
+    /// (score, note), best first: the words' search, joined with the meaning search when that is on for this
+    /// command and has found notes (src/vectors.rs).
+    pub fn search(&self, query: &str, at: &Where, lexicon: Option<&Lexicon>, limit: usize) -> Vec<(f64, Rc<Note>)> {
+        self.meant.borrow_mut().clear();
+        match self.meaning(query, at).filter(|m| !m.is_empty()) {
+            None => self.search_words(query, at, lexicon, limit),
+            Some(meant) => {
+                let words = self.search_words(query, at, lexicon, limit.max(50));
+                self.joined(query, words, meant, limit)
+            }
+        }
+    }
+
     /// (score, note), best first. A name or alias hit leads, then a tag hit, then BM25 over the terms; a word the
     /// dictionary says means the same counts by its tier. A note tagged glossary is not an answer.
-    pub fn search(&self, query: &str, at: &Where, lexicon: Option<&Lexicon>, limit: usize) -> Vec<(f64, Rc<Note>)> {
+    pub fn search_words(&self, query: &str, at: &Where, lexicon: Option<&Lexicon>, limit: usize) -> Vec<(f64, Rc<Note>)> {
         let q = py::squeeze(&query.to_lowercase());
         let split = match lexicon {
             Some(lx) => lx.split(&q),

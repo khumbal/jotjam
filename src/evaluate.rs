@@ -111,6 +111,7 @@ pub fn cmd_eval(args: &[String]) -> Cmd {
         Ok(lib) => lib,
         Err(code) => return Ok(code),
     };
+    lib.meaning.set(true);
     let (lexicon, budget) = (Lexicon::new(&lib), tokens.flatten().unwrap_or(CONTEXT_BUDGET));
     let mut rows: Vec<Row> = Vec::new();
     for (k, question, names) in cases {

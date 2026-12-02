@@ -1,0 +1,76 @@
+name: embed
+
+# The meaning search's model itself on each kind of machine: bge-m3 fetched (once, then cached), its vectors
+# against sentence-transformers' (tests/embed.rs), and what it costs there: opening it, one question, a batch of
+# passages, memory, and a whole `jotjam find` with the meaning search on. The test workflow runs a toy embedder
+# instead; this one runs when the embedder changes, or by hand.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [src/embed.rs, src/vectors.rs, .github/workflows/embed.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  embed:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      MODEL: ${{ github.workspace }}/../bge-m3
+    steps:
+      - uses: actions/checkout@v4
+      - name: The machine
+        run: |
+          uname -a
+          if [ "$RUNNER_OS" = macOS ]; then sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; else nproc; free -g; fi
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-embed-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.MODEL }}
+          key: bge-m3-5617a9f
+      - name: Build
+        run: cargo build --release --locked --bin jotjam --example embed
+      - name: Fetch the model (2.3 GB, once)
+        run: target/release/examples/embed --fetch "$MODEL"
+      - name: Its vectors against sentence-transformers'
+        run: JOTJAM_MODEL_DIR="$MODEL" cargo test --release --locked --test embed
+      - name: What it costs here
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then TIME="/usr/bin/time -l"; else TIME="/usr/bin/time -v"; fi
+          mem() { grep -E "maximum resident set size|Maximum resident set size" "$1" | sed 's/^[[:space:]]*//'; }
+          echo "== one question, the whole process"
+          for i in 1 2 3; do
+            echo "how do I give a buyer their money back" | $TIME target/release/examples/embed "$MODEL" 2> one.txt > /dev/null
+            grep -E "opened|embedded" one.txt; mem one.txt
+          done
+          echo "== 256 passages of about 60-100 tokens"
+          for i in $(seq 256); do
+            echo "Note $i. During a rolling restart of orders-api the payment retry lost its idempotency key, so the PSP took the amount twice for order $i. คำสั่งซื้อที่เข้ามาหลังตัดรอบจะได้ราคาวันถัดไป แก้โดยเก็บ key ไว้ข้ามการรีสตาร์ต"
+          done > passages.txt
+          $TIME target/release/examples/embed "$MODEL" < passages.txt 2> batch.txt > /dev/null
+          grep -E "opened|embedded" batch.txt; mem batch.txt
+      - name: jotjam find with the meaning search on
+        run: |
+          mkdir -p shelf && cd shelf && git init -q
+          printf -- '---\ntitle: double charge after pod restart\n---\n\nDuring a rolling restart the payment retry lost its idempotency key, so the card was charged twice.\n' > double-charge.md
+          printf -- '---\ntitle: refund runbook\n---\n\nHow to give a customer their money back: open the order, press refund, the card gets it in five days.\n' > refund.md
+          git add -A && git -c user.name=ci -c user.email=ci@ci commit -qm notes && cd ..
+          echo "shelf = $PWD/shelf" > shelves
+          export JOTJAM_SHELVES=$PWD/shelves JOTJAM_CACHE=$PWD/cache JOTJAM_MODEL_DIR="$MODEL"
+          target/release/jotjam vectors on
+          for i in 1 2 3; do
+            target/release/jotjam find ลูกค้าโดนหักเงินสองครั้ง > /dev/null
+          done
+          time target/release/jotjam find ลูกค้าโดนหักเงินสองครั้ง
+          test "$(target/release/jotjam find ลูกค้าโดนหักเงินสองครั้ง | head -1 | cut -f1)" = shelf:double-charge.md

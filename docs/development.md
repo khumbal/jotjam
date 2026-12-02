@@ -76,7 +76,10 @@ Every test runs the `jotjam` binary cargo builds (or `$JOTJAM_BIN`) from outside
   hash; `-- --full --golden DIR` keeps every text whole, to compare two builds.
 - `tests/check_index.rs` does the same for the index's tables (`-- --dump DIR` writes the rows).
 - Both run as on one fixed day (`JOTJAM_TODAY`) with the lexicon as it was recorded (`tests/lexicon.md`), so a new
-  line in `library/lexicon.md` changes no record.
+  line in `library/lexicon.md` changes no record, and with no git config of the machine (Apple's git names a new
+  branch `main` at its system level).
+- A case whose notes differ only in case (`a.md`, `A.md`) is marked `.case_sensitive()`: where the temporary
+  folder folds case (macOS by default) it is skipped, said so on the command's line, and its record kept.
 
 ## Releasing
 

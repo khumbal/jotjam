@@ -30,7 +30,7 @@ fn cases(_sample: &Sample) -> Vec<Case> {
     for name in ["catalog", "librarian"] {
         std::fs::write(repo.join("library").join(format!("{name}.md")), format!("# {name}\n")).unwrap();
     }
-    let env = run::environ().with([("GIT_CONFIG_GLOBAL", "/dev/null")]);
+    let env = run::environ().with([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")]);
     run::git(&repo, &["init", "-q"], &env);
     run::git(&repo, &["remote", "add", "origin", "https://example.com/acme/library.git"], &env);
     let r = repo.display();

@@ -17,7 +17,7 @@ pub fn env() -> Dict {
 }
 
 pub fn git(root: impl AsRef<Path>, args: &[&str]) {
-    run::git(root, args, &run::environ().with(env().0).with([("GIT_CONFIG_GLOBAL", "/dev/null")]));
+    run::git(root, args, &run::environ().with(env().0).with([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")]));
 }
 
 pub fn write(root: impl AsRef<Path>, rel: &str, text: impl AsRef<[u8]>) -> PathBuf {

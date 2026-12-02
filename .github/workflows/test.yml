@@ -10,7 +10,12 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # macOS too: its git config, its /var link and a folder that folds case each broke the tests there once
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     env:
       CARGO_PROFILE_RELEASE_LTO: "false"   # a test build needs no link-time optimisation: half the build time
     steps:

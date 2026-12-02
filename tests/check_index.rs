@@ -51,6 +51,7 @@ fn git(root: &Path, args: &[&str]) {
         .args(["-c", "user.name=check", "-c", "user.email=check@jotjam"])
         .args(args)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();
     assert!(done.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&done.stderr));
@@ -250,6 +251,7 @@ fn main() {
                 .env("TZ", "UTC")
                 .env("JOTJAM_TODAY", "2026-11-30")
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env_remove("JOTJAM_FRESH")
                 .output()
                 .unwrap_or_else(|e| panic!("{program}: {e}"));

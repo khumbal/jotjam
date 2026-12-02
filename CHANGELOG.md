@@ -3,6 +3,13 @@
 What changed for someone who uses `jotjam`, newest first. Versions follow [semantic versioning](https://semver.org/):
 before 1.0, any version may change a command's output or the index (which rebuilds itself); this file says when.
 
+## Unreleased
+
+- The MCP tools are named as the commands, without the server's name: `context`, `find`, `show`, `related`, `recent`,
+  `terms`, `dict`, `add` (were `jotjam_context` …). A client already puts the server in front (`mcp__jotjam__context`,
+  `jotjam-context`), so the old names said `jotjam` twice. An agent setting or allowlist that names a tool needs the new
+  name.
+
 ## 0.0.1 — 2026-11-30
 
 The first version meant for others to use.

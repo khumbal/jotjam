@@ -149,17 +149,17 @@ fn call(name: &str, a: &Map<String, Value>) -> Result<(Vec<String>, bool), Strin
         if truthy(a.get(key)) { Ok(vec![s(flag), int_of(&a[key])?]) } else { Ok(Vec::new()) }
     };
     let argv: Vec<String> = match name {
-        "jotjam_context" => [vec![s("context")], scope, number("budget", "--budget")?, vec![s("--"), text_of(a, "question")]].concat(),
-        "jotjam_find" => [vec![s("find"), s("--json")], scope, vec![s("--"), text_of(a, "query")]].concat(),
-        "jotjam_show" => {
+        "context" => [vec![s("context")], scope, number("budget", "--budget")?, vec![s("--"), text_of(a, "question")]].concat(),
+        "find" => [vec![s("find"), s("--json")], scope, vec![s("--"), text_of(a, "query")]].concat(),
+        "show" => {
             let section = if truthy(a.get("section")) { vec![s("--section"), text_of(a, "section")] } else { Vec::new() };
             [vec![s("show")], section, vec![s("--"), text_of(a, "note")]].concat()
         }
-        "jotjam_related" => vec![s("related"), s("--json"), s("--"), text_of(a, "note")],
-        "jotjam_recent" => [vec![s("recent"), s("--json")], scope, number("days", "--days")?].concat(),
-        "jotjam_terms" => [vec![s("terms"), s("--json")], scope].concat(),
-        "jotjam_dict" => vec![s("dict"), s("--"), text_of(a, "word")],
-        "jotjam_add" if tools().iter().any(|t| t["name"] == "jotjam_add") => {
+        "related" => vec![s("related"), s("--json"), s("--"), text_of(a, "note")],
+        "recent" => [vec![s("recent"), s("--json")], scope, number("days", "--days")?].concat(),
+        "terms" => [vec![s("terms"), s("--json")], scope].concat(),
+        "dict" => vec![s("dict"), s("--"), text_of(a, "word")],
+        "add" if tools().iter().any(|t| t["name"] == "add") => {
             let (code, out, err) = run_captured(&[s("add"), s("--source"), text_of(a, "source"), s("--"), text_of(a, "note")], &text_of(a, "text"));
             let said = crate::py::strip(&format!("{out}{err}")).to_string();
             return Ok((vec![if said.is_empty() { s(if code == 0 { "committed" } else { "not written" }) } else { said }], code != 0));
@@ -173,7 +173,7 @@ fn call(name: &str, a: &Map<String, Value>) -> Result<(Vec<String>, bool), Strin
         return Ok(([vec![out], said].concat(), false));
     }
     if code == 2 && !err.contains("notes are named") {   // nothing answers: an answer, not a failure
-        let told = if name == "jotjam_context" { out } else { String::new() };   // no answer, yet whom to ask
+        let told = if name == "context" { out } else { String::new() };   // no answer, yet whom to ask
         let empty = SPEC["empty"].get(name).and_then(Value::as_str).unwrap_or("Nothing in the library answers that.");
         return Ok(([vec![if told.is_empty() { s(empty) } else { told }], said].concat(), false));
     }

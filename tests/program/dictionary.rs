@@ -219,7 +219,7 @@ fn test_an_option_a_command_does_not_take_is_refused_not_searched_for() {
     assert_eq!((code, found), (0, vec![json!("work:runbooks/push.md")]));
     assert_eq!(t.jj(&["recall", "--hook", "--jsno"]).stdin("{}").go().0, 0); // a hook never fails
     let got = t.mcp(
-        &[call(1, "jotjam_find", json!({"query": "--force"})), call(2, "jotjam_find", json!({"query": "--json"}))],
+        &[call(1, "find", json!({"query": "--force"})), call(2, "find", json!({"query": "--json"}))],
         &[],
     );
     assert_eq!(parse(got.at(1)["result"]["content"][0]["text"].as_str().unwrap())[0]["ref"], json!("work:runbooks/push.md"));

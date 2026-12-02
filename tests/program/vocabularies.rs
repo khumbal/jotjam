@@ -169,7 +169,7 @@ fn test_a_question_the_library_cannot_answer_still_says_where_to_take_it() {
     assert!(out.contains("<coverage weak=\"yes\">"), "{out}");
     assert_eq!(out.matches("owner: team-p9").count(), 1);
     // over MCP the same block is the answer
-    let got = t.mcp(&[call(1, "jotjam_context", json!({"question": "zzzunknownword", "in": "work:projects/p9"}))], &[]);
+    let got = t.mcp(&[call(1, "context", json!({"question": "zzzunknownword", "in": "work:projects/p9"}))], &[]);
     assert!(json_in("owner: team-p9", &got.at(1)["result"]["content"][0]["text"]));
 }
 

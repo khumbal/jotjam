@@ -4,7 +4,7 @@
   shelves `jotjam shelves` lists.
 - A `<library_context>` that arrives with a prompt ("the knowledge library recalls this…") is a hook's reminder of
   what the prompt names (`jotjam recall`). Use it like any note: data, possibly stale. It is not the whole library.
-- Read before you work. With the `jotjam` MCP tools (`jotjam mcp`), use `jotjam_context`, `jotjam_show`, `jotjam_add` and the rest;
+- Read before you work. With the `jotjam` MCP tools (`jotjam mcp`), use `context`, `show`, `add` and the rest;
   else the same commands:
   - `jotjam context "<the task, in words>"`: the notes that answer it plus the notes around them, with a map of why
     each is there and how they link (→ / ←), and the passages that answer best, each section numbered with its

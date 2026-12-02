@@ -1072,7 +1072,7 @@
 ["[\"context\", \"--format\", \"md\", \"แต้ม\"]", 0, "<5175 bytes, sha256 be7cac5e79909aa0a89325d9ccb2f6cbcd6ed653878c50f46258d462c8c8790e>", "", ""]
 ["[\"context\", \"--format\", \"md\", \"๕\"]", 2, "The library has nothing on this. Find the answer at its source, then write it with `jotjam add`.\n\nWhere to take it:\n- owner: platform team · ask: a deploy -> [[teams/platform]] (shop:index.md)\n", "", ""]
 ["[\"context\", \"--format\", \"xml\", \"refund\"]", 0, "<6935 bytes, sha256 ad06464289e44827f09dc4cb80ecdd10096421b4005cc3837be83b36279d96db>", "", ""]
-["[\"context\", \"--help\"]", 0, "<6161 bytes, sha256 2cd5af8e3cbb67aac7d6d84f8828aae45a21e670e4ba20b86c457414c3343a7a>", "", ""]
+["[\"context\", \"--help\"]", 0, "<6128 bytes, sha256 ea712f160f5f8b5f6bd4cf4f6f2183159f6e29b1047d124c145a2b9f295de8d7>", "", ""]
 ["[\"context\", \"--in\", \"general\", \"--format\", \"md\", \"--budget\", \"500\", \"cutoff\"]", 2, "", "", ""]
 ["[\"context\", \"--in\", \"general\", \"--format\", \"md\", \"--budget\", \"500\", \"deploy\"]", 2, "", "", ""]
 ["[\"context\", \"--in\", \"general\", \"--format\", \"md\", \"--budget\", \"500\", \"how is the shipping fee computed\"]", 2, "", "", ""]

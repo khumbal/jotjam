@@ -38,8 +38,8 @@ finds, cites and grows the shelves registered in ~/.config/jotjam/shelves (or $J
                                         word), short (800); nothing (exit 2) for a text that names nothing it knows
     jotjam recall --hook                the same for Claude Code's UserPromptSubmit hook: its JSON on stdin, the notes as
                                         additionalContext, each note once a session, never a failed prompt
-    jotjam mcp                          serve the library to an agent as MCP tools over stdio (jotjam_context, jotjam_find,
-                                        jotjam_show, jotjam_related, jotjam_recent, jotjam_terms, jotjam_dict, jotjam_add)
+    jotjam mcp                          serve the library to an agent as MCP tools over stdio, named as the commands
+                                        (context, find, show, related, recent, terms, dict, add)
     jotjam index [--rebuild | --quick]  bring the search index in step now, checking every file (it keeps itself in
                                         step on every call; --rebuild builds it again from nothing)
     jotjam lint [--in SHELF[:PATH]]     what would mislead a reader: unreadable frontmatter, ambiguous links, dead

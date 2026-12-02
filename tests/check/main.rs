@@ -77,7 +77,7 @@ fn write_shelf(root: &Path, notes: &[(String, Vec<u8>)], message: &str) {
     for (rel, text) in notes {
         run::write(root, rel, text);
     }
-    let env = run::environ().with([("GIT_CONFIG_GLOBAL", "/dev/null")]);
+    let env = run::environ().with([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")]);
     for args in [&["init", "-q"][..], &["add", "-A"], &["commit", "-qm", message]] {
         let mut all = vec!["-c", "user.name=parity", "-c", "user.email=parity@jotjam"];
         all.extend_from_slice(args);
@@ -238,7 +238,7 @@ impl Context {
                 .map(|line| line.split_once('=').unwrap().1.trim().to_string())
                 .filter(|s| Path::new(s).is_dir())
                 .collect();
-            let git_env = run::environ().with([("GIT_CONFIG_GLOBAL", "/dev/null")]);
+            let git_env = run::environ().with([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")]);
             let mut on_shelves = vec![Obj::Str(registry)];
             on_shelves.extend(run::state(&shelves, &git_env));
             let left = module.left.map(|left| left(&home)).unwrap_or(Obj::None);
@@ -309,8 +309,16 @@ fn key_of(case: &Case) -> Value {
 }
 
 /// Record what jotjam answered, or compare it with what was recorded: a file a command, a line a case (its commands
-/// and stdin, then exit code, stdout, stderr and what it left; a long text as its length and hash).
-fn golden(opts: &Options, results: &[(&str, &Case, Got)], commands: &[String], missing: &[String], tmp: &Path) -> i32 {
+/// and stdin, then exit code, stdout, stderr and what it left; a long text as its length and hash). A skipped case
+/// keeps its record, and is neither compared nor counted gone.
+fn golden(
+    opts: &Options,
+    results: &[(&str, &Case, Got)],
+    skipped: &[(&str, Case)],
+    commands: &[String],
+    missing: &[String],
+    tmp: &Path,
+) -> i32 {
     let (tmp_s, root_s) = (tmp.to_string_lossy().into_owned(), root().to_string_lossy().into_owned());
     let cache = tmp.join("rs").to_string_lossy().into_owned();
     let place = Regex::new(r#"[^\s\x1c-\x1f"'=:]*jotjam-parity-(\w+?)-[A-Za-z0-9_]{8}"#).unwrap(); // a folder a case made for itself
@@ -354,37 +362,54 @@ fn golden(opts: &Options, results: &[(&str, &Case, Got)], commands: &[String], m
                 std::iter::once(exit).chain(texts.iter().map(|x| Value::String(short(x, opts.full)))).collect();
             now.push((key, short, full));
         }
+        let mine: Vec<&Case> = skipped.iter().filter(|(c, _)| c == command).map(|(_, case)| case).collect();
+        let skip: HashSet<String> = mine.iter().map(|case| plain(&py::dumps(&key_of(case)))).collect();
+        // a skipped case takes no turn in the " (again)" numbering, so its key must be one no other case has
+        assert!(
+            skip.len() == mine.len() && skip.iter().all(|k| !seen.contains(k)),
+            "cases/{command}.rs: a .case_sensitive() case needs a key of its own"
+        );
         let file = opts.folder.join(format!("{command}.jsonl"));
+        let mut then: Vec<(String, Vec<Value>)> = Vec::new();
+        // --record rewrites the file whole, so it reads it only for the records of skipped cases
+        if !opts.record || !skip.is_empty() {
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                for line in text.split('\n').filter(|l| !l.is_empty()) {
+                    let Value::Array(mut row) = serde_json::from_str(line).unwrap() else { panic!("{}: not a row", file.display()) };
+                    let key = row.remove(0).as_str().unwrap().to_string();
+                    then.push((key, row));
+                }
+            }
+        }
+        // a skipped case with no record is checked nowhere on this folder
+        let unrecorded: Vec<&String> = skip.iter().filter(|k| !then.iter().any(|(t, _)| t == *k)).collect();
+        for k in unrecorded.iter().take(opts.show) {
+            println!("--- jotjam {k}\n  skipped here, and not recorded: record it on a folder that keeps a.md and A.md apart");
+        }
+        failed += unrecorded.len();
         if opts.record {
             std::fs::create_dir_all(&opts.folder).unwrap();
             if opts.only.is_some() {
                 eprintln!("--record takes every case of a command: no -k");
                 return 2;
             }
-            let mut rows: Vec<&(String, Vec<Value>, Vec<Value>)> = now.iter().collect();
-            rows.sort_by(|a, b| a.0.cmp(&b.0));
+            let kept = then.iter().filter(|(k, _)| skip.contains(k));
+            let mut rows: Vec<(&String, &Vec<Value>)> = now.iter().map(|(k, v, _)| (k, v)).chain(kept.map(|(k, v)| (k, v))).collect();
+            rows.sort_by(|a, b| a.0.cmp(b.0));
             let text: String = rows
                 .iter()
-                .map(|(k, v, _)| {
-                    let mut row = vec![Value::String(k.clone())];
+                .map(|(k, v)| {
+                    let mut row = vec![Value::String((*k).clone())];
                     row.extend(v.iter().cloned());
                     py::dumps(&Value::Array(row)) + "\n"
                 })
                 .collect();
             std::fs::write(&file, text).unwrap();
-            println!("recorded {command:8} {} cases", now.len());
+            println!("recorded {command:8} {} cases{}", rows.len(), skipped_note(skip.len()));
             continue;
         }
-        let mut then: Vec<(String, Vec<Value>)> = Vec::new();
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            for line in text.split('\n').filter(|l| !l.is_empty()) {
-                let Value::Array(mut row) = serde_json::from_str(line).unwrap() else { panic!("{}: not a row", file.display()) };
-                let key = row.remove(0).as_str().unwrap().to_string();
-                then.push((key, row));
-            }
-        }
         let recorded: HashMap<&str, &Vec<Value>> = then.iter().map(|(k, v)| (k.as_str(), v)).collect();
-        let keys: HashSet<&str> = now.iter().map(|(k, _, _)| k.as_str()).collect();
+        let keys: HashSet<&str> = now.iter().map(|(k, _, _)| k.as_str()).chain(skip.iter().map(String::as_str)).collect();
         let differ: Vec<_> = now.iter().filter(|(k, v, _)| recorded.get(k.as_str()).is_some_and(|r| *r != v)).collect();
         let new: Vec<&String> = now.iter().filter(|(k, _, _)| !recorded.contains_key(k.as_str())).map(|(k, _, _)| k).collect();
         let gone: Vec<&String> =
@@ -413,17 +438,23 @@ fn golden(opts: &Options, results: &[(&str, &Case, Got)], commands: &[String], m
             }
         }
         failed += differ.len() + new.len() + gone.len();
-        let bad = !differ.is_empty() || !new.is_empty() || !gone.is_empty();
+        let bad = !differ.is_empty() || !new.is_empty() || !gone.is_empty() || !unrecorded.is_empty();
         println!(
-            "{} {command:8} {}/{} cases{}{}",
+            "{} {command:8} {}/{} cases{}{}{}",
             if bad { "DIFFER" } else { "same  " },
             now.len() - differ.len() - new.len(),
             now.len(),
             if new.is_empty() { String::new() } else { format!(", {} not recorded", new.len()) },
             if gone.is_empty() { String::new() } else { format!(", {} gone", gone.len()) },
+            skipped_note(skip.len()),
         );
     }
     if failed > 0 { 1 } else { 0 }
+}
+
+/// What the summary line says of the cases this folder could not run.
+fn skipped_note(n: usize) -> String {
+    if n == 0 { String::new() } else { format!(", {n} skipped: they need a folder that keeps a.md and A.md apart") }
 }
 
 fn check() -> i32 {
@@ -461,7 +492,9 @@ fn check() -> i32 {
         ("TZ", "UTC"),
         ("JOTJAM_TODAY", DAY),
         ("JOTJAM_LEXICON", root().join("tests").join("lexicon.md").to_string_lossy().as_ref()),
+        // no git config of the machine: Apple's git sets init.defaultBranch=main at its system level
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
         // the same name on every commit, whatever the machine's git knows of its user
         ("GIT_AUTHOR_NAME", "parity"),
         ("GIT_AUTHOR_EMAIL", "parity@jotjam"),
@@ -487,7 +520,12 @@ fn check() -> i32 {
         .collect();
     drop(db);
     let sample = sample::Sample::new(notes);
+    // a folder that folds case (macOS's by default) makes `a.md` and `A.md` one file: the cases that need two are
+    // skipped there, their records kept
+    std::fs::write(tmp.join(".fold-probe"), "").unwrap();
+    let folds_case = tmp.join(".FOLD-PROBE").exists();
     let mut todo: Vec<Todo> = Vec::new();
+    let mut skipped: Vec<(&str, Case)> = Vec::new();
     let mut missing = Vec::new();
     for c in &commands {
         let Some((command, module)) = modules.iter().find(|(name, _)| *name == c.as_str()) else {
@@ -513,7 +551,11 @@ fn check() -> i32 {
                     Stdin::Each(texts) => texts.concat(),
                 };
             if opts.only.as_ref().is_none_or(|only| said.contains(only.as_str())) {
-                todo.push(Todo { command, case, module });
+                if case.case_sensitive && folds_case {
+                    skipped.push((command, case));
+                } else {
+                    todo.push(Todo { command, case, module });
+                }
             }
         }
     }
@@ -534,7 +576,7 @@ fn check() -> i32 {
     });
     let results: Vec<(&str, &Case, Got)> =
         todo.iter().zip(slots).map(|(t, slot)| (t.command, &t.case, slot.into_inner().unwrap().unwrap())).collect();
-    golden(&opts, &results, &commands, &missing, &tmp)
+    golden(&opts, &results, &skipped, &commands, &missing, &tmp)
 }
 
 fn main() {

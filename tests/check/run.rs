@@ -81,6 +81,9 @@ pub fn mkdtemp(prefix: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("{prefix}{name}"));
         if std::fs::create_dir(&path).is_ok() {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap(); // as mkdtemp makes it
+            // the real path: macOS's temporary folder is under /var, a link to /private/var, and jotjam writes a
+            // shelf's real path, so a record would read /private<home>
+            let path = std::fs::canonicalize(&path).unwrap();
             MADE.lock().unwrap().push(path.clone());
             return path;
         }

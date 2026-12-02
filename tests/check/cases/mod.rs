@@ -144,7 +144,8 @@ pub enum Stdin {
 }
 
 /// One case: its commands, what they read on stdin, more environment and files beside the index of their own, the
-/// files it writes in the cache that are compared.
+/// files it writes in the cache that are compared, and whether it needs a folder where two names differing only in
+/// case are two files.
 #[derive(Clone, Debug)]
 pub struct Case {
     pub argv: Argv,
@@ -152,11 +153,18 @@ pub struct Case {
     pub env: Option<Dict>,
     pub cache: Option<Dict>,
     pub written: Option<&'static str>,
+    pub case_sensitive: bool,
 }
 
 impl Case {
     pub fn new(argv: Vec<String>) -> Case {
-        Case { argv: Argv::One(argv), stdin: Stdin::One(String::new()), env: None, cache: None, written: None }
+        Case { argv: Argv::One(argv), stdin: Stdin::One(String::new()), env: None, cache: None, written: None, case_sensitive: false }
+    }
+    /// Runs only where the temporary folder keeps `a` and `A` apart (not macOS's by default); elsewhere it is skipped
+    /// and its record kept.
+    pub fn case_sensitive(mut self) -> Case {
+        self.case_sensitive = true;
+        self
     }
     pub fn steps(argvs: Vec<Vec<String>>) -> Case {
         Case { argv: Argv::Steps(argvs), ..Case::new(vec![]) }

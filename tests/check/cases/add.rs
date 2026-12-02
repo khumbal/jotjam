@@ -189,7 +189,8 @@ fn cases(_sample: &Sample) -> Vec<Case> {
     for folder in ["secret", "blank", "binary", "code", "old", "keys", "cites", "crlf", "nomd", "empty", "nosuch", "good/b.md"] {
         out.push(Case::new(argv!["add", "shop:from", "--from", format!("<home>/drafts/{folder}"), "--source", "r"]));
     }
-    out.push(Case::new(argv!["add", "shop:systems/orders/services", "--from", "<home>/drafts/twin", "--source", "r"]));
+    // twin/orders-api.md and twin/ORDERS-API.md are one file where case folds
+    out.push(Case::new(argv!["add", "shop:systems/orders/services", "--from", "<home>/drafts/twin", "--source", "r"]).case_sensitive());
     out.push(Case::new(argv!["add", "shop:systems/orders/services", "--from", "<home>/drafts/old", "--source", "r"]));
     out.push(Case::new(argv!["add", "shop:teams", "--from", "<home>/drafts/dirty", "--source", "r"]));
     out.push(Case::new(argv!["add", "hooked:in/deep", "--from", "<home>/drafts/good", "--source", "r"]));

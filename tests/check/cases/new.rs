@@ -38,7 +38,7 @@ fn cases(_sample: &Sample) -> Vec<Case> {
     out.push(Case::new(argv!["new", "shop:sub", "README"]));
     out.push(Case::new(argv!["new", "shop:", "index"]));
     out.push(Case::new(argv!["new", "shop:teams", "platform"]));
-    out.push(Case::new(argv!["new", "shop:teams", "Platform"]));
+    out.push(Case::new(argv!["new", "shop:teams", "Platform"]).case_sensitive()); // teams/platform.md is Platform.md where case folds
     out.push(Case::new(argv!["new", "shop:teams/", "  platform  "]));
     out.push(Case::new(argv!["new", "shop:concepts", "order cutoff"]));
     // no shelf, no title; what is no folder or title

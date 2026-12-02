@@ -35,54 +35,54 @@ fn cases(sample: &Sample) -> Vec<Case> {
         out.push(mcp(vec![json!({"jsonrpc": "2.0", "id": "a", "method": "initialize", "params": {"protocolVersion": version}})]));
     }
     out.push(mcp(vec![json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})]).env([("JOTJAM_MCP_WRITE", "off")]));
-    out.push(mcp(vec![call(1, "jotjam_add", json!({"note": "shop:index", "source": "run 1", "text": "x\n"}))]).env([("JOTJAM_MCP_WRITE", "off")]));
+    out.push(mcp(vec![call(1, "add", json!({"note": "shop:index", "source": "run 1", "text": "x\n"}))]).env([("JOTJAM_MCP_WRITE", "off")]));
     // what is not a request
     out.push(mcp(vec![json!("not json\n"), json!("\n"), json!("   \n"), json!("[]\n"), json!("{}\n"), json!("3\n"), json!("\"x\"\n"), json!("null\n"),
                       json!({"jsonrpc": "1.0", "id": 1, "method": "ping"}), json!({"jsonrpc": "2.0", "id": 2, "method": 5}),
                       json!({"jsonrpc": "2.0", "id": 3, "method": "nosuch"}), json!({"jsonrpc": "2.0", "method": "ping"}),
                       json!({"jsonrpc": "2.0", "id": null, "method": "ping"}), json!({"id": 9})]));
     out.push(mcp(vec![json!([{"jsonrpc": "2.0", "id": 1, "method": "ping"}, {"jsonrpc": "2.0", "method": "x"},
-                             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "jotjam_find", "arguments": {"query": "refund"}}}]),
+                             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "find", "arguments": {"query": "refund"}}}]),
                       json!([{"jsonrpc": "2.0", "method": "x"}])]));
     out.push(Case::new(argv!["mcp", "x"]));
     // every tool
     for q in &sample.finds[..20] {
-        out.push(mcp(vec![call(1, "jotjam_find", json!({"query": q})), call(2, "jotjam_context", json!({"question": q, "budget": 600}))]));
+        out.push(mcp(vec![call(1, "find", json!({"query": q})), call(2, "context", json!({"question": q, "budget": 600}))]));
     }
     for scope in sample.scopes {
-        out.push(mcp(vec![call(1, "jotjam_find", json!({"query": "BOM", "in": scope})), call(2, "jotjam_terms", json!({"in": scope})),
-                          call(3, "jotjam_recent", json!({"days": 400, "in": scope})), call(4, "jotjam_context", json!({"question": "BOM", "in": scope}))]));
+        out.push(mcp(vec![call(1, "find", json!({"query": "BOM", "in": scope})), call(2, "terms", json!({"in": scope})),
+                          call(3, "recent", json!({"days": 400, "in": scope})), call(4, "context", json!({"question": "BOM", "in": scope}))]));
     }
     for name in sample.names {
-        out.push(mcp(vec![call(1, "jotjam_show", json!({"note": name})), call(2, "jotjam_related", json!({"note": name})),
-                          call(3, "jotjam_show", json!({"note": name, "section": "1"}))]));
+        out.push(mcp(vec![call(1, "show", json!({"note": name})), call(2, "related", json!({"note": name})),
+                          call(3, "show", json!({"note": name, "section": "1"}))]));
     }
     for word in ["cutoff", "ตัดรอบ", "BOM", "zzz", "--force", ""] {
-        out.push(mcp(vec![call(1, "jotjam_dict", json!({"word": word}))]));
+        out.push(mcp(vec![call(1, "dict", json!({"word": word}))]));
     }
-    out.push(mcp(vec![call(1, "jotjam_recent", json!({})), call(2, "jotjam_recent", json!({"days": 1})), call(3, "jotjam_terms", json!({})),
-                      call(4, "jotjam_find", json!({"query": "--json"})), call(5, "jotjam_context", json!({"question": "zzzunknownword"})),
-                      call(6, "jotjam_context", json!({"question": "zzzunknownword", "in": "shop:projects/p1"}))]));
+    out.push(mcp(vec![call(1, "recent", json!({})), call(2, "recent", json!({"days": 1})), call(3, "terms", json!({})),
+                      call(4, "find", json!({"query": "--json"})), call(5, "context", json!({"question": "zzzunknownword"})),
+                      call(6, "context", json!({"question": "zzzunknownword", "in": "shop:projects/p1"}))]));
     // odd arguments
-    out.push(mcp(vec![call(1, "nosuch", json!({})), call(2, "jotjam_find", json!({})), call(3, "jotjam_context", json!({"question": "refund", "budget": "abc"})),
-                      call(4, "jotjam_context", json!({"question": "refund", "budget": "300"})), call(5, "jotjam_context", json!({"question": "refund", "budget": 3.7})),
-                      call(6, "jotjam_find", json!({"query": 12})), call(7, "jotjam_find", json!({"query": null})), call(8, "jotjam_find", json!({"query": true})),
-                      call(9, "jotjam_show", json!({"note": "orders api", "section": 2})), call(10, "jotjam_recent", json!({"days": "x"})),
+    out.push(mcp(vec![call(1, "nosuch", json!({})), call(2, "find", json!({})), call(3, "context", json!({"question": "refund", "budget": "abc"})),
+                      call(4, "context", json!({"question": "refund", "budget": "300"})), call(5, "context", json!({"question": "refund", "budget": 3.7})),
+                      call(6, "find", json!({"query": 12})), call(7, "find", json!({"query": null})), call(8, "find", json!({"query": true})),
+                      call(9, "show", json!({"note": "orders api", "section": 2})), call(10, "recent", json!({"days": "x"})),
                       json!({"jsonrpc": "2.0", "id": 11, "method": "tools/call"}),
-                      json!({"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "jotjam_find", "arguments": ["x"]}}),
+                      json!({"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "find", "arguments": ["x"]}}),
                       json!({"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": null}})]));
     // writing
-    out.push(mcp(vec![call(1, "jotjam_add", json!({"note": "shop:runbooks/refund", "source": "agent run 7", "text": "Refunds over 10,000 baht wait a day.\n"})),
-                      call(2, "jotjam_find", json!({"query": "wait a day"}))]));
-    out.push(mcp(vec![call(1, "jotjam_add", json!({"note": "shop:notes/new-thing", "source": "agent run 8",
+    out.push(mcp(vec![call(1, "add", json!({"note": "shop:runbooks/refund", "source": "agent run 7", "text": "Refunds over 10,000 baht wait a day.\n"})),
+                      call(2, "find", json!({"query": "wait a day"}))]));
+    out.push(mcp(vec![call(1, "add", json!({"note": "shop:notes/new-thing", "source": "agent run 8",
                                                    "text": "---\ntitle: a new thing\naliases: [NT-1]\n---\nA new note, with X410R in it.\n"})),
-                      call(2, "jotjam_show", json!({"note": "NT-1"}))]));
-    out.push(mcp(vec![call(1, "jotjam_add", json!({"note": "shop:index", "source": "agent run 9", "text": "password: hunter2hunter2\n"})),
-                      call(2, "jotjam_add", json!({"note": "shop:index", "source": "", "text": "x"})), call(3, "jotjam_add", json!({"note": "nosuch:x", "source": "r", "text": "x"})),
-                      call(4, "jotjam_add", json!({"note": "shop:index", "source": "r", "text": "uses ZZ99Q code\n"})), call(5, "jotjam_add", json!({}))]));
+                      call(2, "show", json!({"note": "NT-1"}))]));
+    out.push(mcp(vec![call(1, "add", json!({"note": "shop:index", "source": "agent run 9", "text": "password: hunter2hunter2\n"})),
+                      call(2, "add", json!({"note": "shop:index", "source": "", "text": "x"})), call(3, "add", json!({"note": "nosuch:x", "source": "r", "text": "x"})),
+                      call(4, "add", json!({"note": "shop:index", "source": "r", "text": "uses ZZ99Q code\n"})), call(5, "add", json!({}))]));
     out
 }
 
 pub fn module() -> Module {
-    Module { isolated: true, ..Module::new(cases) } // jotjam_add writes
+    Module { isolated: true, ..Module::new(cases) } // add writes
 }

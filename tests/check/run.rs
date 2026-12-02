@@ -236,7 +236,7 @@ pub type Respond = fn(&str) -> Option<Vec<u8>>;
 /// `respond` types an answer to what was shown since the last one.
 pub fn run_tty(program: &Path, argv: &[String], env: &Dict, stdin: &str, respond: Option<Respond>) -> (i32, String, String) {
     let (mut master, mut slave) = (0, 0);
-    let made = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), std::ptr::null()) };
+    let made = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
     assert_eq!(made, 0, "openpty");
     unsafe {
         // no other case's command may inherit this terminal: its end would come only when that one ends

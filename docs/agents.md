@@ -2,7 +2,7 @@
 
 ## Reading, for an agent
 
-An agent reads the library with `jotjam context` (or the `jotjam_context` tool), made for a model's context:
+An agent reads the library with `jotjam context` (or the `context` tool of the `jotjam` MCP server), made for a model's context:
 
 ```xml
 <library_context question="why are late orders priced wrong" notes="5" budget_tokens="4000">
@@ -70,7 +70,7 @@ of what follows, with nothing to copy into settings:
 
 | part | what the agent gets |
 |---|---|
-| MCP server `jotjam` | the `jotjam_*` tools below (`mcp__plugin_jotjam_jotjam__jotjam_context`, …) |
+| MCP server `jotjam` | the tools below (`mcp__plugin_jotjam_jotjam__context`, …) |
 | `UserPromptSubmit` hook | `jotjam recall --hook`: a note comes to mind when a prompt names its subject |
 | skill `jotjam` (`skills/jotjam/SKILL.md`) | when to read the library, how to take a weak or missing answer, how to write back |
 | subagent `librarian` (`agents/librarian.md`) | reads many notes and returns a short cited answer, so they stay out of the main context; read only |
@@ -86,8 +86,8 @@ uses `AGENTS.md` and the `jotjam mcp` line below instead.
 
 ### MCP
 
-`jotjam mcp` serves the library over stdio as Model Context Protocol tools: `jotjam_context`, `jotjam_find`, `jotjam_show`,
-`jotjam_related`, `jotjam_recent`, `jotjam_terms`, `jotjam_dict`, and `jotjam_add` (append only, secrets refused; `JOTJAM_MCP_WRITE=off`
+`jotjam mcp` serves the library over stdio as Model Context Protocol tools named as the commands: `context`, `find`, `show`,
+`related`, `recent`, `terms`, `dict`, and `add` (append only, secrets refused; `JOTJAM_MCP_WRITE=off`
 leaves it out). It tells the agent at connection how to use them, and each call reads the shelves as they are then. It is tested
 with the official MCP Python SDK's stdio client as well as by raw JSON-RPC.
 For Claude Code, in the project (or user) settings:

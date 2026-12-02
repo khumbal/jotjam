@@ -170,10 +170,10 @@ fn test_jotjam_serves_its_mcp_tools_and_guide() {
     messages.extend([
         hello(json!("new"), &json!("2999-01-01")),
         listing.clone(),
-        call("recent", "jotjam_recent", json!({"days": 1})),
-        call("terms", "jotjam_terms", json!({})),
-        call("related", "jotjam_related", json!({"note": "work:ways-of-working/teams-ask-kinds"})),
-        call("dict", "jotjam_dict", json!({"word": "zebrafish"})),
+        call("recent", "recent", json!({"days": 1})),
+        call("terms", "terms", json!({})),
+        call("related", "related", json!({"note": "work:ways-of-working/teams-ask-kinds"})),
+        call("dict", "dict", json!({"word": "zebrafish"})),
     ]);
     let got = t.mcp(&messages, &[]);
     for (k, version) in versions.iter().enumerate() {
@@ -182,9 +182,9 @@ fn test_jotjam_serves_its_mcp_tools_and_guide() {
     }
     assert_eq!(got.at("new")["result"]["protocolVersion"], versions[0]); // one it has not: its newest
     assert_eq!(got.at("tools")["result"]["tools"], spec["tools"]);
-    assert_eq!(spec["tools"].as_array().unwrap().last().unwrap()["name"], json!("jotjam_add"));
+    assert_eq!(spec["tools"].as_array().unwrap().last().unwrap()["name"], json!("add"));
     for (tool, said) in spec["empty"].as_object().unwrap() {
-        let answer = &got.at(tool.strip_prefix("jotjam_").unwrap_or(tool))["result"];
+        let answer = &got.at(tool.as_str())["result"];
         assert_eq!((answer["isError"].clone(), answer["content"][0]["text"].clone()), (json!(false), said.clone()), "{tool}");
     }
     // JOTJAM_MCP_WRITE=off: the tool that writes is not offered, and not served when called all the same
@@ -192,13 +192,13 @@ fn test_jotjam_serves_its_mcp_tools_and_guide() {
         &[
             hello(json!(1), &versions[0]),
             listing,
-            call("add", "jotjam_add", json!({"note": "work:index", "source": "r", "text": "x"})),
+            call("add", "add", json!({"note": "work:index", "source": "r", "text": "x"})),
         ],
         &[("JOTJAM_MCP_WRITE", "off")],
     );
     assert_eq!(got.at(1)["result"]["instructions"], spec["guide"]);
     let offered: Vec<Value> =
-        spec["tools"].as_array().unwrap().iter().filter(|t| t["name"] != json!("jotjam_add")).cloned().collect();
+        spec["tools"].as_array().unwrap().iter().filter(|t| t["name"] != json!("add")).cloned().collect();
     assert_eq!(got.at("tools")["result"]["tools"], Value::Array(offered));
     assert!(truthy(&got.at("add")["result"]["isError"]));
     assert!(!read(&t.work.join("index.md")).contains("from r"));

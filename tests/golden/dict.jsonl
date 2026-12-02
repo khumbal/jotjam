@@ -17,7 +17,7 @@
 ["[\"dict\", \"--gaps\", \"--gaps\"]", 64, "", "jotjam: usage: jotjam dict --gaps [--days N]\n", ""]
 ["[\"dict\", \"--gaps\", \"--json\"]", 64, "", "jotjam: usage: jotjam dict --gaps [--days N]\n", ""]
 ["[\"dict\", \"--gaps\", \"x\"]", 64, "", "jotjam: usage: jotjam dict --gaps [--days N]\n", ""]
-["[\"dict\", \"--help\"]", 0, "<6570 bytes, sha256 9a3bce27b72e3b4b84188cb5eb412cdd8a3290e5e10c726626c39b7f229cc40c>", "", ""]
+["[\"dict\", \"--help\"]", 0, "<6537 bytes, sha256 9da161599ccc0441f4fc8a94a72a68fea9313f20f984f9a50269aa16be00437a>", "", ""]
 ["[\"dict\", \"--in\", \"shop\", \"cutoff\"]", 64, "", "jotjam: --in is not an option of jotjam dict here; text that starts with -- goes after a lone `--` (jotjam dict … -- --in)\n", ""]
 ["[\"dict\", \"--json\", \"cutoff\"]", 64, "", "jotjam: --json is not an option of jotjam dict here; text that starts with -- goes after a lone `--` (jotjam dict … -- --json)\n", ""]
 ["[\"dict\", \"--json\"]", 64, "", "jotjam: --json is not an option of jotjam dict here; text that starts with -- goes after a lone `--` (jotjam dict … -- --json)\n", ""]

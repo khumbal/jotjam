@@ -13,11 +13,11 @@ fn test_jotjam_mcp_serves_the_library_as_tools() {
                    "params": {"protocolVersion": "2025-06-18", "capabilities": {}}}),
             json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
             json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-            call(3, "jotjam_find", json!({"query": "cutoff"})),
-            call(4, "jotjam_context", json!({"question": "orders_api", "budget": 900})),
-            call(5, "jotjam_show", json!({"note": "work:systems/orders/services/orders-api§0"})),
-            call(6, "jotjam_show", json!({"note": "nowhere at all"})),
-            call(7, "jotjam_find", json!({"query": "zebrafish"})),
+            call(3, "find", json!({"query": "cutoff"})),
+            call(4, "context", json!({"question": "orders_api", "budget": 900})),
+            call(5, "show", json!({"note": "work:systems/orders/services/orders-api§0"})),
+            call(6, "show", json!({"note": "nowhere at all"})),
+            call(7, "find", json!({"query": "zebrafish"})),
             json!({"jsonrpc": "2.0", "id": 8, "method": "no/such"}),
             json!("not json\n"),
         ],
@@ -30,14 +30,14 @@ fn test_jotjam_mcp_serves_the_library_as_tools() {
     assert_eq!(
         names,
         [
-            "jotjam_context",
-            "jotjam_find",
-            "jotjam_show",
-            "jotjam_related",
-            "jotjam_recent",
-            "jotjam_terms",
-            "jotjam_dict",
-            "jotjam_add"
+            "context",
+            "find",
+            "show",
+            "related",
+            "recent",
+            "terms",
+            "dict",
+            "add"
         ]
     );
     let rows = parse(got.at(3)["result"]["content"][0]["text"].as_str().unwrap()); // plain JSON, notes beside it
@@ -56,7 +56,7 @@ fn test_jotjam_mcp_serves_the_library_as_tools() {
 }
 
 #[test]
-fn test_jotjam_mcp_writes_only_by_jotjam_add_and_not_at_all_when_told() {
+fn test_jotjam_mcp_writes_only_by_add_and_not_at_all_when_told() {
     let t = T::new();
     t.git(&t.work, &["init", "-q"]);
     t.git(&t.work, &["add", "-A"]);
@@ -65,11 +65,11 @@ fn test_jotjam_mcp_writes_only_by_jotjam_add_and_not_at_all_when_told() {
         &[
             call(
                 1,
-                "jotjam_add",
+                "add",
                 json!({"note": "work:index", "source": "agent run 7",
                        "text": "The orders api retries 3 times (OrderRetry.java:42)."}),
             ),
-            call(2, "jotjam_add", json!({"note": "work:index", "source": "agent run 8", "text": "password: hunter22x"})),
+            call(2, "add", json!({"note": "work:index", "source": "agent run 8", "text": "password: hunter22x"})),
         ],
         &[],
     );
@@ -80,12 +80,12 @@ fn test_jotjam_mcp_writes_only_by_jotjam_add_and_not_at_all_when_told() {
     let got = t.mcp(
         &[
             json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
-            call(2, "jotjam_add", json!({"note": "work:index", "source": "r", "text": "x"})),
+            call(2, "add", json!({"note": "work:index", "source": "r", "text": "x"})),
         ],
         &[("JOTJAM_MCP_WRITE", "off")],
     );
     let names: Vec<_> = got.at(1)["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].clone()).collect();
-    assert!(!names.contains(&json!("jotjam_add")));
+    assert!(!names.contains(&json!("add")));
     assert!(truthy(&got.at(2)["result"]["isError"]));
 }
 

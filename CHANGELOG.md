@@ -15,6 +15,12 @@ before 1.0, any version may change a command's output or the index (which rebuil
   embedding runs 6–15 passages a second on 4 cores. `jotjam vectors build` embeds what changed; a search embeds a few notes by itself.
 - With the meaning search off, every command answers as before.
 
+### MCP
+- The MCP tools are named as the commands, without the server's name: `context`, `find`, `show`, `related`, `recent`,
+  `terms`, `dict`, `add` (were `jotjam_context` …). A client already puts the server in front (`mcp__jotjam__context`,
+  `jotjam-context`), so the old names said `jotjam` twice. An agent setting or allowlist that names a tool needs the new
+  name.
+
 ## 0.0.1 — 2026-11-30
 
 The first version meant for others to use.

@@ -266,18 +266,28 @@ pub fn run_tty(program: &Path, argv: &[String], env: &Dict, stdin: &str, respond
     }
     let mut child = command.spawn().unwrap_or_else(|e| panic!("{}: {e}", program.display()));
     drop(command);
-    drop(slave);
+    // the slave stays open here until the command has ended and all it wrote is read: macOS throws away what a
+    // terminal still holds when its last slave closes, so the command's last lines would be lost on a slow machine
     let mut file = std::fs::File::from(master);
     if !stdin.is_empty() {
         file.write_all(stdin.as_bytes()).unwrap();
     }
-    let (mut out, mut answered) = (Vec::new(), 0);
+    let (mut out, mut answered, mut idle, mut ended) = (Vec::new(), 0, 0, None);
     let mut buf = vec![0u8; 65536];
     loop {
         let mut poll = libc::pollfd { fd: file.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-        let ready = unsafe { libc::poll(&mut poll, 1, 20_000) };
+        let ready = unsafe { libc::poll(&mut poll, 1, 50) };
         if ready == 0 {
-            break;
+            // nothing more to read: done once the command has ended, or after 20 s of a command that says nothing
+            if ended.is_some() {
+                break;
+            }
+            ended = child.try_wait().unwrap();
+            idle += 50;
+            if idle >= 20_000 {
+                break;
+            }
+            continue;
         }
         if ready < 0 {
             if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
@@ -289,13 +299,18 @@ pub fn run_tty(program: &Path, argv: &[String], env: &Dict, stdin: &str, respond
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
+        idle = 0;
         out.extend_from_slice(&buf[..n]);
         if let Some(answer) = respond.and_then(|r| r(&String::from_utf8_lossy(&out[answered..]))) {
             answered = out.len();
             file.write_all(&answer).unwrap();
         }
     }
-    let status = child.wait().unwrap();
+    drop(slave);
+    let status = match ended {
+        Some(status) => status,
+        None => child.wait().unwrap(),
+    };
     (code(status), String::from_utf8_lossy(&out).replace("\r\n", "\n"), String::new())
 }
 

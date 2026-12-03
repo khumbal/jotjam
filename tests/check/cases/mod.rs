@@ -28,14 +28,12 @@ use std::path::Path;
 
 pub mod writing;
 
-pub mod accept;
 pub mod add;
 pub mod atlas;
 pub mod context;
 pub mod dict;
 pub mod eval;
 pub mod find;
-pub mod inbox;
 pub mod index;
 pub mod init;
 pub mod links;
@@ -43,10 +41,8 @@ pub mod lint;
 pub mod map;
 pub mod mcp;
 pub mod new;
-pub mod propose;
 pub mod recall;
 pub mod recent;
-pub mod reject;
 pub mod related;
 pub mod shelves;
 pub mod show;
@@ -56,14 +52,12 @@ pub mod tree;
 /// Every command with cases, by its name.
 pub fn all() -> Vec<(&'static str, Module)> {
     vec![
-        ("accept", accept::module()),
         ("add", add::module()),
         ("atlas", atlas::module()),
         ("context", context::module()),
         ("dict", dict::module()),
         ("eval", eval::module()),
         ("find", find::module()),
-        ("inbox", inbox::module()),
         ("index", index::module()),
         ("init", init::module()),
         ("links", links::module()),
@@ -71,10 +65,8 @@ pub fn all() -> Vec<(&'static str, Module)> {
         ("map", map::module()),
         ("mcp", mcp::module()),
         ("new", new::module()),
-        ("propose", propose::module()),
         ("recall", recall::module()),
         ("recent", recent::module()),
-        ("reject", reject::module()),
         ("related", related::module()),
         ("shelves", shelves::module()),
         ("show", show::module()),

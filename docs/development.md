@@ -25,7 +25,8 @@ every answer and every row of the index was the same; the records of that are no
 | `read` | `shelves`, `find`, `related`, `show`, `dict`, `terms`, `recent`, `links` |
 | `lint` | `jotjam lint` |
 | `pages` | `map`, `atlas`, `tree`, as text and HTML (`src/pages/` has the page's CSS and scripts) |
-| `write` | `add`, `new`, `init`, `propose`, `inbox`, `accept`, `reject` |
+| `write` | `add`, `review`, `new`, `init` |
+| `review` | the verdicts of `_reviews/reviews.jsonl`: which still hold, which entries wait for one |
 | `mcp` | `jotjam mcp` (the tools are listed in `src/mcp_tools.json`) |
 | `embed` | a text as a vector of its meaning: bge-m3 fetched once, pinned and checked, run on the CPU by its own forward pass over the memory-mapped weights |
 | `vectors` | `jotjam vectors`: each note's passages embedded into `vectors.sqlite`, the meaning search, and how it joins the word search |

@@ -37,7 +37,9 @@ fn test_jotjam_mcp_serves_the_library_as_tools() {
             "recent",
             "terms",
             "dict",
-            "add"
+            "add",
+            "pending",
+            "review"
         ]
     );
     let rows = parse(got.at(3)["result"]["content"][0]["text"].as_str().unwrap()); // plain JSON, notes beside it
@@ -53,6 +55,38 @@ fn test_jotjam_mcp_serves_the_library_as_tools() {
     assert!(!json_in("\n ", &got.at(3)["result"]["content"][0]["text"])); // compact JSON: tokens cost
     assert_eq!(got.at(8)["error"]["code"], json!(-32601));
     assert_eq!(got.at(serde_json::Value::Null)["error"]["code"], json!(-32700));
+}
+
+#[test]
+fn test_jotjam_mcp_lists_the_entries_waiting_and_records_a_review() {
+    let t = T::new();
+    t.committed();
+    let text = "The orders api retries 3 times (OrderRetry#retry at abc1234).";
+    let got = t.mcp(&[call(1, "add", json!({"note": "work:index", "source": "agent run 7", "text": text}))], &[]);
+    assert!(!truthy(&got.at(1)["result"]["isError"]), "{}", got.at(1));
+    let n = t.entry_of("work:index", "agent run 7");
+    let entry = format!("work:index.md§{n}");
+    let review = |id: u64, source: &str, evidence: &str| {
+        call(id, "review", json!({"entry": entry, "verdict": "checked", "source": source, "evidence": evidence}))
+    };
+    let got = t.mcp(
+        &[
+            call(1, "pending", json!({"in": "work"})),
+            review(2, "agent run 7", "opened OrderRetry#retry at abc1234: 3"),
+            review(3, "copilot rev", "opened OrderRetry#retry at abc1234: 3"),
+            call(4, "pending", json!({"in": "work"})),
+        ],
+        &[],
+    );
+    let pending = parse(got.at(1)["result"]["content"][0]["text"].as_str().unwrap());
+    assert_eq!(pending[0]["entry"], json!(entry));
+    assert_eq!(pending[0]["source"], json!("agent run 7"));
+    assert!(truthy(&got.at(2)["result"]["isError"])); // its own writer
+    assert!(!truthy(&got.at(3)["result"]["isError"]), "{}", got.at(3));
+    assert!(json_in("Every entry in that scope has been reviewed.", &got.at(4)["result"]["content"][0]["text"]));
+    assert!(t.out(&["show", "work:index"]).contains("review=\"checked\""));
+    let got = t.mcp(&[review(1, "copilot rev 2", "x")], &[("JOTJAM_MCP_WRITE", "off")]);
+    assert!(truthy(&got.at(1)["result"]["isError"]));
 }
 
 #[test]

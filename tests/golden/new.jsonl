@@ -24,7 +24,7 @@
 ["[\"new\", \"shop:concepts\", \"\"]", 0, "shop:concepts/note.md\n", "", "<10995 bytes, sha256 8940ba850b0536988aad3020fa8c1abbd6c8b00432ef24785076e038f6b7b31e>"]
 ["[\"new\", \"shop:concepts\", \"--\", \"--title\"]", 0, "shop:concepts/title.md\n", "", "<11004 bytes, sha256 7af75b0049c16990bd3a70962f1f10462c50a44d647d3b8843bc9ce876f6a424>"]
 ["[\"new\", \"shop:concepts\", \"--bogus\"]", 64, "jotjam: --bogus is not an option of jotjam new here; text that starts with -- goes after a lone `--` (jotjam new … -- --bogus)\n", "", "<10872 bytes, sha256 b65e5ad8b70521289987eb34142dce054994c9ff84084e7894a27defd14b08c7>"]
-["[\"new\", \"shop:concepts\", \"--help\"]", 0, "<6537 bytes, sha256 9da161599ccc0441f4fc8a94a72a68fea9313f20f984f9a50269aa16be00437a>", "", "<10872 bytes, sha256 b65e5ad8b70521289987eb34142dce054994c9ff84084e7894a27defd14b08c7>"]
+["[\"new\", \"shop:concepts\", \"--help\"]", 0, "<6704 bytes, sha256 14c9c580276fab1ee38e7ca9b53b8adfeab445f43008e412a73cf4efb0a0154c>", "", "<10872 bytes, sha256 b65e5ad8b70521289987eb34142dce054994c9ff84084e7894a27defd14b08c7>"]
 ["[\"new\", \"shop:concepts\", \"a new idea\"]", 0, "shop:concepts/a-new-idea.md\n", "", "<11017 bytes, sha256 5e4f9e90f7275105de46372d50ea78f8286245e3511411c4a206ae9eb81caa7a>"]
 ["[\"new\", \"shop:concepts\", \"a\", \"--\", \"b\", \"--c\"]", 0, "shop:concepts/a-b---c.md\n", "", "<11008 bytes, sha256 52d9f3e754a89c65ff67d4a22f4f20bbe976e068e194868359a0290582922dc3>"]
 ["[\"new\", \"shop:concepts\", \"a\", \"--force\", \"b\"]", 64, "jotjam: --force is not an option of jotjam new here; text that starts with -- goes after a lone `--` (jotjam new … -- --force)\n", "", "<10872 bytes, sha256 b65e5ad8b70521289987eb34142dce054994c9ff84084e7894a27defd14b08c7>"]

@@ -33,12 +33,12 @@ fn test_the_repo_is_a_claude_code_plugin_whose_parts_name_what_jotjam_has() {
     let listed = splitlines(&usage).into_iter().filter(|line| line.starts_with("    jotjam ")).collect::<Vec<_>>().join("\n");
     let named = regex::Regex::new(r"\bjotjam ([a-z]+)").unwrap();
     let commands: HashSet<String> = named.captures_iter(&listed).map(|c| c[1].to_string()).collect();
-    for command in ["find", "context", "add", "accept", "reject", "mcp"] {
+    for command in ["find", "context", "add", "review", "mcp"] {
         assert!(commands.contains(command), "{commands:?}");
     }
     assert_eq!(t.run(&["nosuchcommand"]), (64, usage.clone()));
     let cited = regex::Regex::new(r"`jotjam ([a-z]+)").unwrap();
-    for rel in ["skills/jotjam/SKILL.md", "agents/librarian.md"] {
+    for rel in ["skills/jotjam/SKILL.md", "agents/librarian.md", "agents/reviewer.md"] {
         let text = read(&root.join(rel));
         assert!(text.starts_with("---\nname: "), "{rel}");
         for command in cited.captures_iter(&text) {
@@ -174,6 +174,7 @@ fn test_jotjam_serves_its_mcp_tools_and_guide() {
         call("terms", "terms", json!({})),
         call("related", "related", json!({"note": "work:ways-of-working/teams-ask-kinds"})),
         call("dict", "dict", json!({"word": "zebrafish"})),
+        call("pending", "pending", json!({})),
     ]);
     let got = t.mcp(&messages, &[]);
     for (k, version) in versions.iter().enumerate() {
@@ -182,12 +183,11 @@ fn test_jotjam_serves_its_mcp_tools_and_guide() {
     }
     assert_eq!(got.at("new")["result"]["protocolVersion"], versions[0]); // one it has not: its newest
     assert_eq!(got.at("tools")["result"]["tools"], spec["tools"]);
-    assert_eq!(spec["tools"].as_array().unwrap().last().unwrap()["name"], json!("add"));
     for (tool, said) in spec["empty"].as_object().unwrap() {
         let answer = &got.at(tool.as_str())["result"];
         assert_eq!((answer["isError"].clone(), answer["content"][0]["text"].clone()), (json!(false), said.clone()), "{tool}");
     }
-    // JOTJAM_MCP_WRITE=off: the tool that writes is not offered, and not served when called all the same
+    // JOTJAM_MCP_WRITE=off: the tools that write are not offered, and not served when called all the same
     let got = t.mcp(
         &[
             hello(json!(1), &versions[0]),
@@ -198,7 +198,7 @@ fn test_jotjam_serves_its_mcp_tools_and_guide() {
     );
     assert_eq!(got.at(1)["result"]["instructions"], spec["guide"]);
     let offered: Vec<Value> =
-        spec["tools"].as_array().unwrap().iter().filter(|t| t["name"] != json!("add")).cloned().collect();
+        spec["tools"].as_array().unwrap().iter().filter(|t| !["add", "review"].contains(&t["name"].as_str().unwrap())).cloned().collect();
     assert_eq!(got.at("tools")["result"]["tools"], Value::Array(offered));
     assert!(truthy(&got.at("add")["result"]["isError"]));
     assert!(!read(&t.work.join("index.md")).contains("from r"));
@@ -217,7 +217,8 @@ fn test_init_makes_an_empty_registered_shelf_for_the_owner_only() {
     assert!(t.shelf_names().contains(&"team-x".to_string()));
     assert!(t.base.join("team-x/.git").is_dir());
     assert!(read(&t.base.join("team-x/glossary.md")).contains("tags: [glossary]"));
-    assert!(read(&t.base.join("team-x/.gitignore")).contains("_inbox/"));
+    assert!(read(&t.base.join("team-x/.gitignore")).contains(".DS_Store"));
+    assert!(!read(&t.base.join("team-x/.gitignore")).contains("_reviews")); // the verdicts are committed
     assert_eq!(t.jj(&["init", "team-x", &ps(&t.base.join("other"))]).tty().go().0, 1);
     assert_eq!(t.jj(&["init", "Bad Name", &ps(&t.base.join("bad"))]).tty().go().0, 64);
 }

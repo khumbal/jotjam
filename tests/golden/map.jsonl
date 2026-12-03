@@ -178,7 +178,7 @@
 ["[\"map\", \"--format\", \"text\", \"writing an email\"]", 0, "writing an email\tgeneral:methods/email.md\tas_of 2026-02-01\nsimilar text (3)\n  shop:projects/p2/notes/export.md\tcsv export\tas_of 2026-11-15\tsimilar text\n  shop:concepts/order-cutoff.md\torder cutoff\tas_of 2026-06-01\tsimilar text\n  shop:cases/settlement-rejected.md\tsettlement file rejected\tas_of 2026-11-25\tsimilar text\n", "", ""]
 ["[\"map\", \"--format\", \"text\", \"ค\"]", 2, "", "jotjam: 0 notes are named 'ค'\n", ""]
 ["[\"map\", \"--format\"]", 64, "", "jotjam: usage: jotjam map [--json] [--format text|mermaid|html] <note>\n", ""]
-["[\"map\", \"--help\"]", 0, "<6537 bytes, sha256 9da161599ccc0441f4fc8a94a72a68fea9313f20f984f9a50269aa16be00437a>", "", ""]
+["[\"map\", \"--help\"]", 0, "<6704 bytes, sha256 14c9c580276fab1ee38e7ca9b53b8adfeab445f43008e412a73cf4efb0a0154c>", "", ""]
 ["[\"map\", \"--in\", \"shop\", \"orders api\"]", 64, "", "jotjam: --in is not an option of jotjam map here; text that starts with -- goes after a lone `--` (jotjam map … -- --in)\n", ""]
 ["[\"map\", \"--jsno\", \"x\"]", 64, "", "jotjam: --jsno is not an option of jotjam map here; text that starts with -- goes after a lone `--` (jotjam map … -- --jsno)\n", ""]
 ["[\"map\", \"--json\", \"  orders api  \"]", 0, "<3293 bytes, sha256 e085b00cecbe90646eb9424f9a87373a968ce87f5f1f98353adfdba76cca11a3>", "", ""]

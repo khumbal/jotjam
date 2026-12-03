@@ -74,6 +74,7 @@ of what follows, with nothing to copy into settings:
 | `UserPromptSubmit` hook | `jotjam recall --hook`: a note comes to mind when a prompt names its subject |
 | skill `jotjam` (`skills/jotjam/SKILL.md`) | when to read the library, how to take a weak or missing answer, how to write back |
 | subagent `librarian` (`agents/librarian.md`) | reads many notes and returns a short cited answer, so they stay out of the main context; read only |
+| subagent `reviewer` (`agents/reviewer.md`) | takes the entries waiting for a review, opens their sources and records a verdict with `jotjam review`; never changes a note |
 | `bin/jotjam` | on the Bash tool's `PATH` as `jotjam`; with no `jotjam` installed it fetches the program from the releases once |
 
 The hook never holds a prompt up: it spends at most `JOTJAM_HOOK_SYNC` seconds (3) bringing the index in step with
@@ -87,8 +88,8 @@ uses `AGENTS.md` and the `jotjam mcp` line below instead.
 ### MCP
 
 `jotjam mcp` serves the library over stdio as Model Context Protocol tools named as the commands: `context`, `find`, `show`,
-`related`, `recent`, `terms`, `dict`, and `add` (append only, secrets refused; `JOTJAM_MCP_WRITE=off`
-leaves it out). It tells the agent at connection how to use them, and each call reads the shelves as they are then. It is tested
+`related`, `recent`, `terms`, `dict`, `pending`, and the two that write: `add` (append only, secrets refused) and
+`review` (a verdict on another agent's entry); `JOTJAM_MCP_WRITE=off` leaves those two out. It tells the agent at connection how to use them, and each call reads the shelves as they are then. It is tested
 with the official MCP Python SDK's stdio client as well as by raw JSON-RPC.
 For Claude Code, in the project (or user) settings:
 

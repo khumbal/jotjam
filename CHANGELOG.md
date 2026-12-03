@@ -20,6 +20,19 @@ before 1.0, any version may change a command's output or the index (which rebuil
   `terms`, `dict`, `add` (were `jotjam_context` …). A client already puts the server in front (`mcp__jotjam__context`,
   `jotjam-context`), so the old names said `jotjam` twice. An agent setting or allowlist that names a tool needs the new
   name.
+- New tools `pending` and `review`: the entries waiting for a review, and a verdict on one.
+
+### Writing
+- **Agents write first; another agent reviews later.** `jotjam review <shelf:path§n> --verdict
+  checked|wrong|unverifiable --source S` records a verdict on an entry (a dated `<date> · from <writer>` section and
+  those under it), the evidence on stdin, as one committed line of the shelf's `_reviews/reviews.jsonl`; the note
+  never changes. `jotjam review --pending` lists the entries no review has spoken of, oldest first. A writer cannot
+  review its own entry; a verdict lapses when its §n no longer opens the same entry.
+- `context` and `show` mark each reviewed section `review="…"`; an entry reviewed `wrong` is left out of `context`
+  (with its "where to read") and named in `<omitted>`.
+- `jotjam add` refuses text that leaves a code fence open.
+- **Removed:** `propose`, `inbox`, `accept` and `reject`. Proposals left in a shelf's `_inbox/` are not read any more
+  and not deleted; a new shelf's `.gitignore` no longer lists `_inbox/`.
 
 ## 0.0.1 — 2026-11-30
 

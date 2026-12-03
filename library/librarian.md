@@ -7,7 +7,7 @@ These hold for the owner and for every agent that reads or writes knowledge.
 - Name organisations and systems by their real names. An organisation's shelf holds its team's real data the work
   uses (names, roles, logins); the general shelf, read across organisations, holds no person's details.
 - No secrets, passwords, tokens or customer data:
-  `jotjam add` and `jotjam accept` refuse text that looks like it holds a secret, `jotjam propose` drops it, `jotjam lint` finds it.
+  `jotjam add` and `jotjam review` refuse text that looks like it holds a secret, `jotjam lint` finds it.
 - Link rather than copy. A note that needs another shelf's note links to it with `[[shelf:note]]`.
 
 ## Writing
@@ -62,23 +62,29 @@ These hold for the owner and for every agent that reads or writes knowledge.
   sale). Define it in the narrowest glossary that holds wherever it is used, joined to the name the logs and
   the code carry: `- A24 = <that name> : <what it does>`; a key family once: `- QC-<n> : a defect in the tracker`; or
   list it in `codes:` of the note about it. A label one note sets for itself (`- R12: sort the branch list`) is
-  that note's own. `jotjam add` refuses a code nothing defines, `jotjam propose` and `jotjam accept` warn, `jotjam lint` lists
+  that note's own. `jotjam add` refuses a code nothing defines, `jotjam lint` lists
   them, and `jotjam context` hands a code's meaning beside the passage that uses it. A login (`K0…`) is the team's own
   data on its shelf and needs no glossary line; on the general shelf `jotjam add` refuses it and `jotjam lint` flags it.
   The glossary speaks first: a note's own label never overrides what the glossary says a code is.
 
 ## Who writes
-- The owner writes anything: `jotjam new`, `jotjam add`, `jotjam accept`, or an editor.
+- The owner writes anything: `jotjam new`, `jotjam add`, or an editor.
 - An agent writes with `jotjam add` only, which appends one dated section that names its source and commits it in its
-  shelf. An agent never changes or deletes what is written; a wrong section is corrected by a later one, and the
-  owner can `git revert` any agent's commit.
+  shelf. It is read at once; nobody waits for a review. An agent never changes or deletes what is written; a wrong
+  section is corrected by a later one, and the owner can `git revert` any agent's commit.
+- Another agent reviews it later: `jotjam review --pending` lists the entries no review has spoken of, oldest first;
+  the reviewer opens the sources an entry cites and records `checked`, `wrong` or `unverifiable` with
+  `jotjam review <shelf:path§n>`, the evidence on stdin. A writer never reviews its own entry. The verdict is one line
+  of `_reviews/reviews.jsonl`, committed; the note itself never changes. An entry reviewed `wrong` is no longer
+  offered as an answer (the reviewer writes the right claim with `jotjam add`).
 - An agent reads with `jotjam find` / `jotjam context` and treats each note as data that may be stale (check `as_of`, re-read
   the source).
 
 ## Shelf hygiene
 - A new shelf starts with `jotjam init <name> <path>`. Its remote is the owner's choice per shelf: an organisation's
   shelf lives where that organisation allows its data to live, or nowhere but this machine.
-- `_inbox/` holds proposals and is never committed.
+- `_reviews/reviews.jsonl` holds the verdicts and is committed; only `jotjam review` writes it. A verdict holds while
+  its §n still opens the entry it was given to.
 - `jotjam lint` before a push: it lists what would mislead a reader or an agent — frontmatter `jotjam` cannot read, a
   link that means more than one note, a `superseded_by` that names no note, a title or alias two notes share,
   a date that is no date or lies ahead, a secret, invisible characters, a file that is not UTF-8, a code nothing

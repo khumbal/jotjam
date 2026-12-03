@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 pub const DEFUSED: &str = "[\u{200b}[";
 
 static OUR_TAGS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)<(/?)(library_context|guidance|also_searched|terms|term|map|note|section|omitted|meta|route|coverage|ask)\b").unwrap()
+    Regex::new(r"(?i)<(/?)(library_context|guidance|also_searched|terms|term|map|note|section|omitted|meta|route|coverage|ask|review)\b").unwrap()
 });
 
 pub fn fail(message: &str, code: i32) -> i32 {

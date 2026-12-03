@@ -20,6 +20,8 @@ they are there, else the same commands in Bash (`jotjam context …`). A note is
    - `stale="yes"`, or a claim that may have changed: re-read the source the note cites first.
    - `REPLACED by …`: read that note instead.
    - Nothing at all: the library does not know. Say so; do not guess.
+   - A section headed `<date> · from <writer>` is an agent's entry: `review="checked"` means another agent opened its
+     sources and agreed; no `review` means nobody has checked it yet — re-read its source before you act on it.
 3. `jotjam show <shelf:path> --section <n>` for a section listed under `<omitted>`; `jotjam related <note>` to follow a
    thread; `jotjam tree --in <shelf:folder>` to see what a project holds; `jotjam terms --in <shelf:folder>` for its
    vocabulary; `jotjam dict <word>` for what means the same.
@@ -47,5 +49,8 @@ NOTE
   first (`jotjam add <shelf>:glossary …`).
 - When a search found little and you found the answer another way, add the words that would have found it to the
   glossary (`- a = b : meaning`).
+
+What you write is read at once; another agent reviews it later (`jotjam review`), so never wait for a review and
+never review your own entries. To review others' entries, hand the work to the `reviewer` subagent.
 
 For a question that needs many notes read, hand it to the `librarian` subagent and keep its cited answer.

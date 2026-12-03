@@ -12,6 +12,8 @@ use std::sync::LazyLock;
 static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(#{1,4})[ \t]+(.+?)[ \t]*$").unwrap());
 static FENCE_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]*(`{3,}|~{3,})").unwrap());
 static LINE_NO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":\d+(?:-\d+)?$").unwrap());
+/// The heading line `jotjam add` writes (`SECTION_LINE` of analyze.rs): it opens an entry.
+static ENTRY_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^## \d{4}-\d{2}-\d{2} · from (.*)$").unwrap());
 
 /// A part of a note as an agent cites it: §n, its heading, its first and last line in the file, its text.
 #[derive(Clone, Debug)]
@@ -20,6 +22,30 @@ pub struct Section {
     pub heading: String,
     pub lines: (usize, usize),
     pub text: String,
+    /// The §n of the entry (a dated `## <date> · from <source>` and every section up to the next one) this section
+    /// is part of; None for what comes before the first entry (a note's own header and text).
+    pub entry: Option<usize>,
+}
+
+/// The writer an entry's heading names (`2026-12-03 · from claude run 7` → `claude run 7`).
+pub fn entry_source(heading: &str) -> &str {
+    heading.split_once(" · from ").map_or("", |(_, source)| source.trim())
+}
+
+/// True when a text leaves a code fence open: every heading after it, in this text or appended later, would be read
+/// as code by `Note::sections` and as a heading by the index.
+pub fn open_fence(text: &str) -> bool {
+    let mut fence: Option<char> = None;
+    for line in text.split('\n') {
+        if let Some(m) = FENCE_LINE.captures(line).map(|c| c[1].chars().next().unwrap()) {
+            fence = match fence {
+                Some(f) if f == m => None,
+                Some(f) => Some(f),
+                None => Some(m),
+            };
+        }
+    }
+    fence.is_some()
 }
 
 pub struct Note {
@@ -127,9 +153,10 @@ impl Note {
                 heading: String,
                 first: usize,
                 lines: Vec<&'a str>,
+                entry: Option<usize>,
             }
             let mut out: Vec<Part> = Vec::new();
-            let mut cur = Part { n: 0, heading: String::new(), first: start, lines: Vec::new() };
+            let mut cur = Part { n: 0, heading: String::new(), first: start, lines: Vec::new(), entry: None };
             let mut fence: Option<char> = None;
             for (k, line) in lines.iter().enumerate() {
                 let mark = FENCE_LINE.captures(line).map(|c| c[1].chars().next().unwrap());
@@ -143,7 +170,8 @@ impl Note {
                 let heading = if fence.is_some() || mark.is_some() { None } else { HEADING.captures(line) };
                 if let Some(h) = heading {
                     let n = out.len() + 1;
-                    out.push(std::mem::replace(&mut cur, Part { n, heading: h[2].to_string(), first: start + k, lines: Vec::new() }));
+                    let entry = if ENTRY_LINE.is_match(line) { Some(n) } else { cur.entry };
+                    out.push(std::mem::replace(&mut cur, Part { n, heading: h[2].to_string(), first: start + k, lines: Vec::new(), entry }));
                 }
                 cur.lines.push(line);
             }
@@ -162,7 +190,7 @@ impl Note {
                 while last > first && py::strip(lines[last - start]).is_empty() {
                     last -= 1;
                 }
-                secs.push(Section { n: sec.n, heading: sec.heading, lines: (first, last), text: body });
+                secs.push(Section { n: sec.n, heading: sec.heading, lines: (first, last), text: body, entry: sec.entry });
             }
             secs
         })

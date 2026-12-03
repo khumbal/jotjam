@@ -1,4 +1,4 @@
-//! Writing: add, new, init, propose, inbox, accept, reject — append only, screened, committed in the shelf.
+//! Writing: add, review, new, init — append only, screened, committed in the shelf.
 //! As `kb/write.py`: the same words said, the same files written, the same git commands in the same order.
 //!
 //! Where the Python kb would stop on an error it does not expect (a traceback, exit 1), this jotjam says the error in
@@ -12,18 +12,18 @@ use crate::index::Library;
 use crate::lint::secrets_in;
 use crate::note::Note;
 use crate::py;
+use crate::review;
 use crate::text::phrase;
 use regex::Regex;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-const INBOX: &str = "_inbox";
 /// Who owns a subject, where it is fixed, whom to ask about what: `ROUTE` of jotjam/context.py, kept here until the
 /// context is ported.
 const ROUTE: [&str; 3] = ["owner", "fix_in", "ask"];
@@ -46,8 +46,6 @@ fn fancy(pattern: &str) -> fancy_regex::Regex {
     fancy_regex::RegexBuilder::new(pattern).backtrack_limit(usize::MAX).build().unwrap()
 }
 
-static BLOCK: LazyLock<fancy_regex::Regex> = LazyLock::new(|| fancy(r"(?sm)^(`{3,})vault[^\n]*\n(.*?)^\1[ \t]*$"));
-static PROPOSAL_ID: LazyLock<Regex> = LazyLock::new(|| re(r"^\d{8}-\d{6}-\d+(?:-\d+)?$"));
 // a code line cite; a BRD or spec (.md) is cited by heading, which no pattern can tell from a bare line number
 static CODE_CITE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"[{W}-]+\.(?:{CODE_EXT}):\d+(?:-\d+)?")));
 // a symbol beside it: #method, method(…), Class.method / Class::method, a camelCase method, `a.dotted.key`;
@@ -293,26 +291,6 @@ fn git_on(root: &Path, words: &[&str], rels: &[String]) -> Git {
     git(root, &words.iter().copied().chain(rels.iter().map(String::as_str)).collect::<Vec<_>>())
 }
 
-/// Now, here, as 20261130-101500.
-fn stamp() -> String {
-    unsafe {
-        // the exact clock: time() reads a coarse one, which just after a second begins may still say the one before
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as libc::time_t;
-        let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&now, &mut tm);
-        format!("{:04}{:02}{:02}-{:02}{:02}{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
-    }
-}
-
-/// `secrets.token_hex(2)`.
-fn nonce() -> String {
-    let mut raw = [0u8; 2];
-    if fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut raw)).is_err() {
-        die("no random bytes for a nonce");
-    }
-    format!("{:02x}{:02x}", raw[0], raw[1])
-}
-
 // --- the shelves and the index of this run
 
 /// The registered shelves, and the index: opened (and brought in step) when a command first asks for it.
@@ -372,23 +350,6 @@ fn agent_run() -> bool {
     set("CLAUDECODE") || set("BRIDGE_HOP") || !unsafe { libc::isatty(0) == 1 && libc::isatty(1) == 1 }
 }
 
-/// The owner in their own terminal, typing a nonce. It stops an agent's run by accident; an agent that can write
-/// files can still edit a shelf directly — the trust boundary the README states.
-fn by_user() -> bool {
-    if agent_run() {
-        eprintln!("jotjam: writing to the library is the owner's, in their own terminal");
-        return false;
-    }
-    let nonce = nonce();
-    let _ = std::io::stdout().flush();
-    eprint!("type {nonce} to confirm: ");   // Python's input() asks on stderr when it reads a terminal
-    let mut line = Vec::new();
-    if std::io::stdin().lock().read_until(b'\n', &mut line).unwrap_or(0) == 0 {
-        return false;   // the terminal closed: Python stops on EOFError, with the same exit code
-    }
-    py::strip(&String::from_utf8_lossy(&line)) == nonce
-}
-
 pub fn cmd_init(args: &[String]) -> i32 {
     if args.len() != 2 || !is_shelf_name(&args[0]) {
         return fail("usage: jotjam init <name: a-z 0-9 -> <path>", 64);
@@ -415,7 +376,7 @@ pub fn cmd_init(args: &[String]) -> i32 {
     }
     let today = today();
     let files = [
-        (".gitignore", format!("{INBOX}/\n.DS_Store\n.obsidian/workspace*.json\n")),
+        (".gitignore", ".DS_Store\n.obsidian/workspace*.json\n".to_string()),
         (".gitattributes", "* text=auto eol=lf\n".to_string()),
         (
             "index.md",
@@ -520,135 +481,9 @@ fn target_of(w: &Writer, note: &str) -> Option<Target> {
     (note_path(root, &path) && !path.exists()).then(|| Target { shelf: shelf.unwrap_or_default().to_string(), note: None, path })
 }
 
-/// The shelf's `_inbox/`, a real folder inside it that git ignores; None when it is anything else.
-fn inbox_of(w: &Writer, shelf: &str, make: bool) -> Option<PathBuf> {
-    let root = w.root(shelf);
-    let inbox = root.join(INBOX);
-    if make && !inbox.exists() && !is_symlink(&inbox) {
-        if let Err(e) = fs::create_dir(&inbox) {
-            die(&os_error(&e, Some(&inbox)));
-        }
-    }
-    if is_symlink(&inbox) || !inbox.is_dir() || resolve(&inbox).parent() != Some(resolve(root).as_path()) {
-        return None;
-    }
-    let ignore = inbox.join(".gitignore");
-    if make && !ignore.exists() {
-        if let Err(e) = fs::write(&ignore, "*\n") {
-            die(&os_error(&e, Some(&ignore)));
-        }
-    }
-    Some(inbox)
-}
-
-/// Each ```vault block: a `note:` header (shelf:path, file name, title or alias), a `---` line, the text.
-pub fn cmd_propose(args: &[String]) -> i32 {
-    let source = match args.iter().position(|a| a == "--source") {
-        Some(i) if i + 1 < args.len() => py::squeeze(&clean(&args[i + 1])),
-        _ => String::new(),
-    };
-    if source.is_empty() {
-        return fail("usage: jotjam propose --source <run / peer / date>", 64);
-    }
-    let w = Writer::new();
-    let stamp = stamp();
-    let mut stored = 0;
-    let text = clean(&read_stdin());
-    let blocks: Vec<&str> = BLOCK.captures_iter(&text).flatten().map(|c| c.get(2).map_or("", |m| m.as_str())).collect();
-    for (k, block) in blocks.into_iter().enumerate() {
-        let n = k + 1;
-        let (head, body) = match block.split_once("\n---\n") {
-            Some((head, body)) => (head, Some(body)),
-            None => (block, None),
-        };
-        let (meta, _) = parse(&format!("---\n{head}\n---\n"));
-        let note = py::squeeze(&meta.text_or_empty("note"));
-        let target = if note.is_empty() { None } else { target_of(&w, &note) };
-        let (Some(body), Some(target)) = (body.filter(|b| !py::strip(b).is_empty()), target) else {
-            eprintln!("jotjam: block {n} needs `note:` naming one note (or shelf:path for a new one), a `---` line and the text — skipped");
-            continue;
-        };
-        if let Some((line, what)) = secrets_in(body).first() {
-            eprintln!("jotjam: block {n} line {line} looks like {what} — skipped: a secret never enters the library");
-            continue;
-        }
-        let shelf = target.shelf.as_str();
-        // kept for the owner, who sees it again at accept: an agent's block is not lost for it
-        if let Some(unclear) = unexplained(&w, shelf, &target.path, target.note.as_deref(), body, None, &format!("block {n}")) {
-            eprintln!("jotjam: {unclear}");
-        }
-        let Some(inbox) = inbox_of(&w, shelf, true) else {
-            eprintln!("jotjam: {shelf}'s {INBOX} is not a plain folder inside it — block {n} skipped");
-            continue;
-        };
-        let rel = rel_of(w.root(shelf), &target.path);
-        let text = py::strip(&body.replace(DEFUSED, "[[")).to_string();
-        let text = format!("---\nnote: {shelf}:{rel}\nsource: {source}\nproposed: {stamp}\n---\n\n{text}\n");
-        let mut clash = 0;
-        let pid = loop {
-            let pid = if clash == 0 { format!("{stamp}-{n}") } else { format!("{stamp}-{n}-{clash}") };
-            let file = inbox.join(format!("{pid}.md"));
-            match OpenOptions::new().write(true).create_new(true).open(&file) {
-                Ok(mut f) => {
-                    if let Err(e) = f.write_all(text.as_bytes()) {
-                        die(&os_error(&e, None));
-                    }
-                    break pid;
-                }
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => clash += 1,
-                Err(e) => die(&os_error(&e, Some(&file))),
-            }
-        };
-        println!("{shelf}:{pid}");
-        stored += 1;
-    }
-    if stored > 0 { 0 } else { 2 }
-}
-
-/// (shelf, file) of an id from `jotjam inbox`; nothing else under any spelling.
-fn proposal(w: &Writer, args: &[String]) -> Option<(String, PathBuf)> {
-    if args.len() != 1 {
-        return None;
-    }
-    let (shelf, pid) = w.split_ref(&args[0]);
-    let shelf = shelf.filter(|_| PROPOSAL_ID.is_match(pid))?;
-    let p = inbox_of(w, shelf, false)?.join(format!("{pid}.md"));
-    (p.is_file() && !is_symlink(&p)).then(|| (shelf.to_string(), p))
-}
-
 /// A line of the text that looks like a section heading jotjam writes is kept as text, never read as one.
 fn unforged(body: &str) -> String {
     SECTION.replace_all(body, "\\${0}").into_owned()
-}
-
-/// note, source and text of a proposal file, cleaned for the owner's terminal.
-fn read_proposal(p: &Path) -> (String, String, String) {
-    let (meta, body) = parse(&read_text(p));
-    let one = |key: &str| py::strip(&clean(&meta.list(key).join(" "))).to_string();
-    (one("note"), one("source"), unforged(py::strip(&clean(&body))))
-}
-
-/// The first line of a text, at most `most` characters of it.
-fn first_line(body: &str, most: usize) -> &str {
-    py::first_chars(py::splitlines(body).first().copied().unwrap_or(""), most)
-}
-
-pub fn cmd_inbox(_args: &[String]) -> i32 {
-    let w = Writer::new();
-    for (name, _) in &w.shelves {
-        let Some(folder) = inbox_of(&w, name, false) else { continue };
-        let mut found: Vec<PathBuf> = match fs::read_dir(&folder) {
-            Ok(inside) => inside.flatten().map(|e| e.path()).filter(|p| name_of(p).ends_with(".md")).collect(),
-            Err(_) => Vec::new(),
-        };
-        found.retain(|p| p.is_file() && !is_symlink(p));
-        found.sort();
-        for p in found {
-            let (note, source, body) = read_proposal(&p);
-            println!("{name}:{}\t{note}\tfrom {source}\t{}", stem_of(&p), first_line(&body, 80));
-        }
-    }
-    0
 }
 
 /// None when the shelf is a git repo of its own, else why not (a commit must never land in a parent repo).
@@ -726,25 +561,30 @@ struct Item {
 fn record(w: &Writer, shelf: &str, items: &[Item], source: &str, subject: &str) -> Option<String> {
     let root = w.root(shelf);
     let rels: Vec<String> = items.iter().map(|item| rel_of(root, &item.path)).collect();
+    let _lock = match locked(root, &rels) {
+        Ok(lock) => lock,
+        Err(e) => return Some(e),
+    };
+    write_sections(root, shelf, &rels, items, source, subject)
+}
+
+/// The shelf's write lock, held until the returned file is dropped, once the files about to be written have no
+/// change of their own (so the commit that follows is only this one); else why not.
+fn locked(root: &Path, rels: &[String]) -> Result<fs::File, String> {
     let at = git(root, &["rev-parse", "--path-format=absolute", "--git-path", "jotjam.lock"]);
     if !at.ok {
-        return Some(at.said());
+        return Err(at.said());
     }
     let file = PathBuf::from(py::strip(&at.stdout));
-    let lock = match OpenOptions::new().append(true).create(true).open(&file) {
-        Ok(lock) => lock,
-        Err(e) => return Some(os_error(&e, Some(&file))),
-    };
-    if let Err(e) = lock.lock() {
-        return Some(os_error(&e, None));
-    }
-    let pending = git_on(root, &["status", "--porcelain", "-z", "--no-renames", "--"], &rels);
+    let lock = OpenOptions::new().append(true).create(true).open(&file).map_err(|e| os_error(&e, Some(&file)))?;
+    lock.lock().map_err(|e| os_error(&e, None))?;
+    let pending = git_on(root, &["status", "--porcelain", "-z", "--no-renames", "--"], rels);
     let dirty = !pending.stdout.trim_matches('\0').is_empty();
     if !pending.ok || dirty {
         let first = if dirty { pending.stdout.split('\0').next().unwrap_or("").chars().skip(3).collect() } else { rels[0].clone() };
-        return Some(format!("{first} has changes not committed yet: commit or drop them first, so this commit is only its own"));
+        return Err(format!("{first} has changes not committed yet: commit or drop them first, so this commit is only its own"));
     }
-    write_sections(root, shelf, &rels, items, source, subject)
+    Ok(lock)
 }
 
 fn write_sections(root: &Path, shelf: &str, rels: &[String], items: &[Item], source: &str, subject: &str) -> Option<String> {
@@ -920,6 +760,10 @@ fn add_item(w: &Writer, name: &str, text: &str, what: &str) -> Result<(String, I
         let at = if what == "the text" { "on stdin".to_string() } else { format!("in {what}") };
         return Err((format!("jotjam add: no text {at}"), 64));
     }
+    // an open fence would hide every entry after this one from the reader, and from its review
+    if crate::note::open_fence(&body) {
+        return Err((format!("{what}: a code fence (``` or ~~~) is left open: close it"), 1));
+    }
     let Some(Target { shelf, note, path }) = target_of(w, name) else {
         return Err((format!("{name} names no single note, nor a free shelf:path: name one by shelf:path"), 64));
     };
@@ -1073,54 +917,152 @@ pub fn cmd_add(args: &[String]) -> Result<i32, Usage> {
     Ok(0)
 }
 
-pub fn cmd_accept(args: &[String]) -> i32 {
+const REVIEW_USAGE: &str = "usage: jotjam review <shelf:path§n> --verdict checked|wrong|unverifiable --source <run>   \
+                            (the evidence on stdin)\n       jotjam review --pending [--in SHELF[:PATH]] [--limit N] [--json]";
+
+/// A reviewer's verdict on an entry an agent wrote, with what it opened and found, as one line of the shelf's ledger,
+/// committed; or, with `--pending`, the entries no review has spoken of yet, oldest first.
+pub fn cmd_review(args: &[String]) -> Result<i32, Usage> {
+    let (queue, args) = crate::common::flag(args, "--pending");
+    if queue {
+        return Ok(review_queue(&args));
+    }
+    let (verdict, args) = option(&args, "--verdict");
+    let (source, args) = option(&args, "--source");
+    let source = py::squeeze(&clean(&source.unwrap_or_default()));
+    let verdict = verdict.unwrap_or_default();
+    let name = py::strip(&free_text(&args)?).to_string();
+    let at = name.rsplit_once('§').and_then(|(note, n)| n.parse::<usize>().ok().map(|n| (note.to_string(), n)));
+    let (Some((name, n)), false) = (at, source.is_empty()) else { return Ok(fail(REVIEW_USAGE, 64)) };
+    if !review::VERDICTS.contains(&verdict.as_str()) {
+        return Ok(fail(REVIEW_USAGE, 64));
+    }
+    let evidence = py::strip(&clean(&read_stdin())).to_string();
+    if evidence.is_empty() {
+        return Ok(fail("jotjam review: no evidence on stdin — what was opened (the source, at which commit) and what it says", 64));
+    }
     let w = Writer::new();
-    let Some((shelf, p)) = proposal(&w, args) else {
-        return fail("usage: jotjam accept <shelf:id from jotjam inbox>", 64);
+    let Some(Target { shelf, note: Some(note), .. }) = target_of(&w, &name) else {
+        return Ok(fail(&format!("{name} names no single note: a review is of a note that is there"), 64));
     };
-    let (target_name, source, body) = read_proposal(&p);
-    let source = if source.is_empty() { "a proposal".to_string() } else { source };
-    let Some(Target { note, path, .. }) = target_of(&w, &target_name).filter(|t| t.shelf == shelf) else {
-        return fail(&format!("{target_name} names no single note of {shelf}, nor a free path in it: fix the proposal"), 64);
+    let Some(sec) = note.sections().iter().find(|s| s.n == n && s.entry == Some(n)) else {
+        return Ok(fail(&format!("{}§{n} is not an entry (a `## <date> · from <source>` heading)", note.ref_), 64));
     };
-    if let Some(why) = own_repo(&w, &shelf).or_else(|| screened(&w, &body, &shelf, &args[0])) {
-        return fail(&format!("{why} — reject it, or take the secret out of the proposal file first"), 1);
+    if crate::note::entry_source(&sec.heading).to_lowercase() == source.to_lowercase() {
+        return Ok(fail(&format!("{}§{n} is from {source}: an entry is reviewed by another than its writer", note.ref_), 1));
     }
-    let rel = rel_of(w.root(&shelf), &path);
-    println!("{shelf}:{} -> {shelf}:{rel}{} · from {source}\n\n{body}\n", stem_of(&p), if note.is_some() { "" } else { " (new note)" });
-    let (meta, _) = split_header(&body);
-    // the owner's call: accept it as it is, or reject and ask for the meanings first
-    if let Some(unclear) = unexplained(&w, &shelf, &path, note.as_deref(), &body, meta.as_ref(), "warning") {
-        println!("jotjam: {unclear}\n");
+    let why = own_repo(&w, &shelf)
+        .or_else(|| screened(&w, &format!("{evidence}\n{source}"), &shelf, "the evidence"))
+        .or_else(|| unexplained(&w, &shelf, &note.path, Some(&note), &evidence, None, "the evidence"));
+    if let Some(why) = why {
+        return Ok(fail(&why, 1));
     }
-    if !by_user() {
-        return 1;
+    let root = w.root(&shelf);
+    let v = review::Verdict {
+        date: today(),
+        note: note.rel.clone(),
+        n,
+        entry: sec.heading.clone(),
+        verdict,
+        source,
+        evidence,
+    };
+    match record_verdict(root, &v) {
+        Err(error) => Ok(fail(&format!("not committed, nothing changed — {error}"), 1)),
+        Ok(false) => {
+            println!("already recorded {shelf}:{}§{n} {}", v.note, v.verdict);
+            Ok(0)
+        }
+        Ok(true) => {
+            println!("recorded {shelf}:{}§{n} {}", v.note, v.verdict);
+            push_if_alone(&w, &shelf);
+            Ok(0)
+        }
     }
-    let header = if note.is_some() { None } else { Some(header_of(None, &path)) };
-    let subject = stem_of(&path);
-    if let Some(error) = record(&w, &shelf, &[Item { note, path, body, header }], &source, &subject) {
-        return fail(&format!("not committed, nothing changed — {error}"), 1);
-    }
-    if let Err(e) = fs::remove_file(&p) {
-        die(&os_error(&e, Some(&p)));
-    }
-    println!("committed {shelf}:{rel}");
-    push_if_alone(&w, &shelf);
-    0
 }
 
-pub fn cmd_reject(args: &[String]) -> i32 {
-    let w = Writer::new();
-    let Some((_, p)) = proposal(&w, args) else {
-        return fail("usage: jotjam reject <shelf:id from jotjam inbox>", 64);
+/// Append a verdict to the shelf's ledger and commit that file alone; on any failure the ledger is put back. False
+/// when the entry's last verdict is already this one from this reviewer (a reviewer run again after a lost answer).
+/// The note reviewed must have no changes not committed: the verdict is of the text as committed.
+fn record_verdict(root: &Path, v: &review::Verdict) -> Result<bool, String> {
+    let rels = vec![review::LEDGER.to_string()];
+    let _lock = locked(root, &[review::LEDGER.to_string(), v.note.clone()])?;
+    let path = review::ledger_of(root);
+    let before = fs::read(&path).ok();
+    // read here, under the lock: another reviewer may have written since this run began
+    let said = String::from_utf8_lossy(before.as_deref().unwrap_or_default()).into_owned();
+    let last = said.lines().rev().filter_map(review::Verdict::parse).find(|o| o.note == v.note && o.n == v.n && o.entry == v.entry);
+    if last.is_some_and(|o| o.verdict == v.verdict && o.source == v.source) {
+        return Ok(false);
+    }
+    let write = || -> Result<Git, String> {
+        if let Some(dir) = path.parent() {
+            mkdirs(dir)?;
+        }
+        let mut f = OpenOptions::new().append(true).create(true).open(&path).map_err(|e| os_error(&e, Some(&path)))?;
+        let gap = if before.as_ref().is_some_and(|b| !b.is_empty() && !b.ends_with(b"\n")) { "\n" } else { "" };
+        f.write_all(format!("{gap}{}\n", v.line()).as_bytes()).map_err(|e| os_error(&e, None))?;
+        let added = git_on(root, &["add", "--"], &rels);
+        if !added.ok {
+            return Ok(added);
+        }
+        let subject = format!("docs(reviews): {} {}§{} from {}", v.verdict, v.note, v.n, v.source);
+        Ok(git_on(root, &["commit", "-m", &subject, "--"], &rels))
     };
-    let (note, source, body) = read_proposal(&p);
-    println!("drop {} -> {note} · from {source}\n\n{}\n", args[0], first_line(&body, 200));
-    if !by_user() {
-        return 1;
+    let error = match write() {
+        Ok(done) if done.ok => return Ok(true),
+        Ok(done) => done.said(),
+        Err(e) => e,
+    };
+    let undone = match &before {
+        Some(data) => fs::write(&path, data),
+        None => fs::remove_file(&path),
+    };
+    git_on(root, &["reset", "-q", "--"], &rels);
+    match undone {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(os_error(&e, Some(&path))),
+        _ => Err(error),
     }
-    if let Err(e) = fs::remove_file(&p) {
-        die(&os_error(&e, Some(&p)));
+}
+
+/// The entries no review has spoken of, oldest first: date, shelf:path§n, writer, first line.
+fn review_queue(args: &[String]) -> i32 {
+    let (as_json, args) = crate::common::flag(args, "--json");
+    let (at, args) = crate::common::scoped(&args);
+    let Ok(at) = at else { return crate::common::bad_in() };
+    let (limit, args) = option(&args, "--limit");
+    let limit = match limit.as_deref().map(str::parse::<usize>) {
+        None => 20,
+        Some(Ok(n)) if n > 0 => n,
+        _ => return fail(REVIEW_USAGE, 64),
+    };
+    if !args.is_empty() {
+        return fail(REVIEW_USAGE, 64);
     }
-    0
+    let lib = match crate::read::library() {
+        Ok(lib) => lib,
+        Err(code) => return code,
+    };
+    let mut rows: Vec<(String, String, String, String)> = Vec::new();
+    for note in lib.all(&at) {
+        let Some((_, root)) = lib.shelves.iter().find(|(name, _)| *name == note.shelf) else { continue };
+        for (n, heading) in review::pending(root, &note) {
+            let date = heading.split(' ').next().unwrap_or("").to_string();
+            let first = note.sections().iter().filter(|s| s.entry == Some(n)).flat_map(|s| py::splitlines(&s.text))
+                .map(py::strip).find(|l| !l.is_empty()).unwrap_or("").to_string();
+            rows.push((date, format!("{}§{n}", note.ref_), crate::note::entry_source(&heading).to_string(), first));
+        }
+    }
+    rows.sort();
+    rows.truncate(limit);
+    if as_json {
+        crate::common::emit_json(&serde_json::Value::Array(
+            rows.iter().map(|(date, at, source, first)| serde_json::json!({"date": date, "entry": at, "source": source, "first_line": first})).collect(),
+        ));
+    } else {
+        for (date, at, source, first) in &rows {
+            println!("{}", clean(&format!("{date}\t{at}\tfrom {source}\t{}", py::first_chars(first, 100))));
+        }
+    }
+    if rows.is_empty() { 2 } else { 0 }
 }

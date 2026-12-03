@@ -164,6 +164,13 @@ fn call(name: &str, a: &Map<String, Value>) -> Result<(Vec<String>, bool), Strin
             let said = crate::py::strip(&format!("{out}{err}")).to_string();
             return Ok((vec![if said.is_empty() { s(if code == 0 { "committed" } else { "not written" }) } else { said }], code != 0));
         }
+        "pending" => [vec![s("review"), s("--pending"), s("--json")], scope, number("limit", "--limit")?].concat(),
+        "review" if tools().iter().any(|t| t["name"] == "review") => {
+            let argv = [s("review"), s("--verdict"), text_of(a, "verdict"), s("--source"), text_of(a, "source"), s("--"), text_of(a, "entry")];
+            let (code, out, err) = run_captured(&argv, &text_of(a, "evidence"));
+            let said = crate::py::strip(&format!("{out}{err}")).to_string();
+            return Ok((vec![if said.is_empty() { s(if code == 0 { "recorded" } else { "not recorded" }) } else { said }], code != 0));
+        }
         _ => return Ok((vec![format!("no tool named {name}")], true)),
     };
     let (code, out, err) = run_captured(&argv, "");

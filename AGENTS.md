@@ -78,5 +78,11 @@
   - When a search found little and you found the answer another way, add the words that would have found it to
     the glossary. `jotjam dict --gaps` lists what searches lacked; `jotjam dict <word>` shows a word's pairs and where they
     come from. A pair that is wrong: `jotjam add <shelf>:glossary <<< "- a != b"`.
+- What you write is read at once and reviewed later by another agent; never wait for it. To review:
+  `jotjam review --pending [--in <shelf>]` lists the entries no review has spoken of, oldest first. Open the sources
+  an entry cites (at the commit it names, else the branch head), then
+  `jotjam review <shelf:path§n> --verdict checked|wrong|unverifiable --source "<you, which run>"`, the evidence on
+  stdin (what you opened, where, what it says). Never review an entry you wrote. After `wrong`, write the right claim
+  with `jotjam add`. `agents/reviewer.md` is the whole procedure.
 - Shelve by `library/catalog.md` and follow `library/librarian.md`: the narrowest shelf and folder, no secrets or
   customer data. Organisations and systems go by their real names.

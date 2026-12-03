@@ -257,6 +257,7 @@ pub fn cmd_show(args: &[String]) -> Cmd {
     };
     let secs: Vec<_> =
         n.sections().iter().filter(|sec| picks.as_ref().is_none_or(|p| p.contains(&Some(sec.n as u64)))).collect();
+    let verdicts = crate::review::of(&lib, n);
     if picks.is_some() && secs.is_empty() {
         let has = n.sections().iter().map(|sec| sec.n.to_string()).collect::<Vec<_>>().join(", ");
         return Ok(fail(&format!("{} has sections {has}", n.ref_), 2));
@@ -277,7 +278,13 @@ pub fn cmd_show(args: &[String]) -> Cmd {
             .collect();
         let secs: Vec<Value> = secs
             .iter()
-            .map(|sec| json!({"n": sec.n, "heading": sec.heading, "lines": [sec.lines.0, sec.lines.1], "text": sec.text}))
+            .map(|sec| {
+                let mut one = json!({"n": sec.n, "heading": sec.heading, "lines": [sec.lines.0, sec.lines.1], "text": sec.text});
+                if let Some(v) = crate::review::status(&verdicts, sec) {
+                    one["review"] = json!({"verdict": v.verdict, "by": v.source, "date": v.date, "evidence": v.evidence});
+                }
+                one
+            })
             .collect();
         emit_json(&note_json(n, vec![("meta", Value::Object(meta)), ("sections", Value::Array(secs))]));
         return Ok(0);
@@ -298,8 +305,15 @@ pub fn cmd_show(args: &[String]) -> Cmd {
     }
     for sec in secs {
         let heading = if sec.heading.is_empty() { String::new() } else { format!(" heading=\"{}\"", attr(&sec.heading)) };
-        out.push(format!("<section n=\"{}\"{heading} lines=\"{}-{}\">\n{}\n</section>", sec.n, sec.lines.0, sec.lines.1,
+        let v = crate::review::status(&verdicts, sec);
+        let review = v.map(|v| format!(" review=\"{}\"", attr(&v.verdict))).unwrap_or_default();
+        out.push(format!("<section n=\"{}\"{heading} lines=\"{}-{}\"{review}>\n{}\n</section>", sec.n, sec.lines.0, sec.lines.1,
                          neutral(&clean(&sec.text))));
+        // the verdict itself, with what the reviewer found, once: under the entry's own heading
+        if let Some(v) = v.filter(|_| sec.entry == Some(sec.n)) {
+            out.push(format!("<review verdict=\"{}\" by=\"{}\" date=\"{}\">{}</review>", attr(&v.verdict), attr(&v.source),
+                             attr(&v.date), neutral(&clean(&v.evidence))));
+        }
     }
     out.push("</note>".into());
     println!("{}", out.join("\n"));

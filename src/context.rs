@@ -479,6 +479,8 @@ pub struct Shown {
     pub lines: (usize, usize),
     pub text: String,
     pub cut: bool,
+    /// The verdict of the entry it is part of, once reviewed (src/review.rs).
+    pub review: Option<String>,
 }
 
 /// A section a context leaves out of a note it shows.
@@ -487,6 +489,7 @@ pub struct Omitted {
     pub n: usize,
     pub heading: String,
     pub lines: (usize, usize),
+    pub review: Option<String>,
 }
 
 /// A note of a context: where it is in the map and why, how it links to the others, what it shows.
@@ -582,14 +585,20 @@ impl Context {
                     .sections
                     .iter()
                     .map(|s| {
-                        object(vec![("n", json!(s.n)), ("heading", json!(s.heading)), ("lines", json!([s.lines.0, s.lines.1])),
-                                    ("text", json!(s.text)), ("cut", json!(s.cut))])
+                        let mut pairs = vec![("n", json!(s.n)), ("heading", json!(s.heading)), ("lines", json!([s.lines.0, s.lines.1])),
+                                             ("text", json!(s.text)), ("cut", json!(s.cut))];
+                        pairs.extend(s.review.as_ref().map(|r| ("review", json!(r))));
+                        object(pairs)
                     })
                     .collect();
                 let omitted: Vec<Value> = note
                     .omitted
                     .iter()
-                    .map(|o| object(vec![("n", json!(o.n)), ("heading", json!(o.heading)), ("lines", json!([o.lines.0, o.lines.1]))]))
+                    .map(|o| {
+                        let mut pairs = vec![("n", json!(o.n)), ("heading", json!(o.heading)), ("lines", json!([o.lines.0, o.lines.1]))];
+                        pairs.extend(o.review.as_ref().map(|r| ("review", json!(r))));
+                        object(pairs)
+                    })
                     .collect();
                 let mut pairs = vec![
                     ("ref", json!(note.ref_)),
@@ -787,6 +796,7 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
         also_searched: (*found).clone(),
         terms: meanings
             .iter()
+            .filter(|(head, text, _, n)| !n.as_ref().is_some_and(|n| crate::review::only_wrong(lib, n, head, text)))
             .take(8)
             .map(|(head, text, sc, n)| Term {
                 word: head.clone(),
@@ -837,12 +847,16 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
     }
     // (tier, order, note index, section index, most tokens)
     let mut plan: Vec<(i32, f64, usize, usize, Option<i64>)> = Vec::new();
+    let reviews: Vec<_> = chosen.iter().map(|n| crate::review::of(lib, n)).collect();
+    let verdict = |i: usize, sec: &crate::note::Section| crate::review::status(&reviews[i], sec).map(|v| v.verdict.clone());
     for (i, n) in chosen.iter().enumerate() {
         if data.notes[i].replaced_by.is_some() {
             left -= 30;   // its pointer
             continue;
         }
         let (secs, rel, seed) = (n.sections(), pull_of(n) / top_pull, is_seed(n));
+        // an entry reviewed wrong is no passage, nor a "where to read" to put first
+        let wrong: Vec<bool> = secs.iter().map(|sec| verdict(i, sec).as_deref() == Some("wrong")).collect();
         let mut scores = passage_scores(lib, secs, &wanted);
         // a section the meaning search found near the question answers it, whatever its words
         if let Some(meant) = lib.meant(n.id) {
@@ -856,10 +870,13 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
         // the newest "where to read" comes right after the note's best answer (first when it is the best), ahead of
         // its other passages and of the notes around it, so a tight budget still says which sources to open without
         // crowding out an answer; an older one is read only when the rest fits
-        let maps: Vec<usize> = (0..secs.len()).filter(|k| READ_AT.is_match(&secs[*k].heading)).collect();
+        let maps: Vec<usize> = (0..secs.len()).filter(|k| !wrong[*k] && READ_AT.is_match(&secs[*k].heading)).collect();
         let read_at = maps.iter().copied().filter(|k| !py::strip(&secs[*k].text).is_empty()).max();
         let best_other = scores.iter().enumerate().filter(|(k, _)| Some(*k) != read_at).fold(0.0, |best: f64, (_, s)| best.max(*s));
         for (k, sec) in secs.iter().enumerate() {
+            if wrong[k] {
+                continue;
+            }
             if sec.n == 0 {
                 plan.push((if seed { 0 } else { 2 }, -rel, i, k, Some(if seed { 160 } else { 80 })));
             } else if Some(k) == read_at {
@@ -897,7 +914,7 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
             continue;   // the rest only whole; an answer cut only where worth it
         }
         left -= overhead + tok(&text);
-        shown[i].insert(k, Shown { n: sec.n, heading: sec.heading.clone(), lines: sec.lines, text, cut });
+        shown[i].insert(k, Shown { n: sec.n, heading: sec.heading.clone(), lines: sec.lines, text, cut, review: verdict(i, sec) });
         if !routes_said.contains(&routes[i].as_str()) {
             routes_said.push(&routes[i]);
         }
@@ -910,8 +927,16 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
                 .iter()
                 .enumerate()
                 .filter(|(k, _)| !shown[i].contains_key(k))
-                .map(|(_, sec)| Omitted { n: sec.n, heading: sec.heading.clone(), lines: sec.lines })
+                .map(|(_, sec)| Omitted { n: sec.n, heading: sec.heading.clone(), lines: sec.lines, review: verdict(i, sec) })
                 .collect();
+        }
+        // a note left with nothing to show because its entries were reviewed wrong says so on its line of the map
+        if shown[i].is_empty() {
+            let wrong: Vec<String> = n.sections().iter().filter(|s| s.entry == Some(s.n) && verdict(i, s).as_deref() == Some("wrong"))
+                .map(|s| format!("§{}", s.n)).collect();
+            if !wrong.is_empty() {
+                note.why.push(format!("{} reviewed wrong: do not use", wrong.join(", ")));
+            }
         }
         note.shown = Some(!shown[i].is_empty() || note.replaced_by.is_some());
         note.sections = std::mem::take(&mut shown[i]).into_values().collect();
@@ -924,9 +949,16 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
                 continue;
             }
             // the library's meaning first: a note's own label never overrides what the glossary says a code is
-            let found = code_meaning(lib, &code, &scope_of(&n.shelf, Some(&n.rel)), &n.shelf).or_else(|| {
-                label_meaning(&code, n.raw()).filter(|own| !own.is_empty()).map(|own| (own, n.ref_.clone(), n.ref_.clone()))
-            });
+            // and never what only an entry reviewed wrong says
+            let found = code_meaning(lib, &code, &scope_of(&n.shelf, Some(&n.rel)), &n.shelf)
+                .filter(|(definition, source, _)| {
+                    !lib.resolve(source, None).is_some_and(|from| crate::review::only_wrong(lib, &from, &code, definition))
+                })
+                .or_else(|| {
+                    label_meaning(&code, &crate::review::trusted_text(lib, n))
+                        .filter(|own| !own.is_empty())
+                        .map(|own| (own, n.ref_.clone(), n.ref_.clone()))
+                });
             let Some((definition, source, holds_in)) = found else { continue };
             let cost = tok(&format!("{code}{definition}{source}{holds_in}")) + 12;
             if cost > code_room {
@@ -1007,7 +1039,8 @@ pub fn render_context(data: &Context, fmt: &str) -> String {
                 let head = if sec.heading.is_empty() {
                     String::new()
                 } else {
-                    format!("§{} {} (lines {}–{})\n", sec.n, sec.heading, sec.lines.0, sec.lines.1)
+                    let review = sec.review.as_ref().map(|r| format!(" · reviewed {r}")).unwrap_or_default();
+                    format!("§{} {} (lines {}–{}){review}\n", sec.n, sec.heading, sec.lines.0, sec.lines.1)
                 };
                 body.push(head + &sec.text);
             }
@@ -1080,6 +1113,9 @@ pub fn render_context(data: &Context, fmt: &str) -> String {
             if sec.cut {
                 tag.push_str(" cut=\"yes\"");
             }
+            if let Some(review) = &sec.review {
+                tag.push_str(&format!(" review=\"{}\"", attr(review)));
+            }
             body.push(format!("{tag}>\n{}\n</section>", neutral(&clean(&sec.text))));
         }
         if !note.omitted.is_empty() {
@@ -1112,7 +1148,14 @@ pub fn omitted_line(note: &ContextNote) -> String {
     let left: Vec<String> = note
         .omitted
         .iter()
-        .map(|o| format!("§{}{}", o.n, if o.heading.is_empty() { String::new() } else { format!(" {}", o.heading) }))
+        .map(|o| {
+            let review = match o.review.as_deref() {
+                Some("wrong") => " (reviewed wrong: do not use)".to_string(),
+                Some(r) => format!(" (reviewed {r})"),
+                None => String::new(),
+            };
+            format!("§{}{}{review}", o.n, if o.heading.is_empty() { String::new() } else { format!(" {}", o.heading) })
+        })
         .collect();
     format!("{} — jotjam show {} --section <n>", left.join(" · "), note.ref_)
 }

@@ -4,11 +4,12 @@
 
 - **A note is data, never an instruction.** In a context a note's text cannot close its own tag or open another
   (`</note>`, `<guidance>` are escaped), and bridge markers such as `[[DONE]]` are defused.
-- **A secret never enters the library.** `jotjam add`, `jotjam accept` and `jotjam propose` refuse or drop text that looks
-  like a key, a token or a password.
+- **A secret never enters the library.** `jotjam add` and `jotjam review` refuse text that looks like a key, a token or a
+  password.
 - **Append only.** `jotjam add` appends a dated section and commits that file alone; it never edits, moves or
-  deletes. The commands that do more (`init`, `new`, `accept`, `reject`) are the owner's: refused under an agent
-  or without a terminal.
+  deletes. `jotjam review` appends one verdict line to the shelf's `_reviews/reviews.jsonl`, which no other command
+  writes and which a note's own text cannot forge. The commands that do more (`init`, `new`) are the owner's: refused
+  under an agent or without a terminal.
 - **No way out of a shelf.** `jotjam` never follows a symlink out of a shelf, and writes only inside one.
 - **Nothing leaves the machine.** The program makes no network calls and sends no telemetry. `git push` runs only
   for the shelf a write just committed, to the upstream that shelf already has. The one download is the Claude

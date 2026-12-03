@@ -1,4 +1,4 @@
-//! jotjam init: a new empty shelf, a git repo, registered — by the owner in a terminal (no terminal: inbox.rs).
+//! jotjam init: a new empty shelf, a git repo, registered — by the owner in a terminal (no terminal: tests/program/agent.rs).
 
 use super::writing;
 use super::{Case, Module};

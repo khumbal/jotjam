@@ -20,6 +20,7 @@ mod pages;
 mod py;
 mod read;
 mod recall;
+mod review;
 mod search;
 mod text;
 mod thai;
@@ -58,7 +59,7 @@ fn cmd_index(args: &[String]) -> i32 {
 }
 
 /// Every command, by name.
-const COMMANDS: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "new", "init", "propose", "inbox", "accept", "reject", "vectors"];
+const COMMANDS: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "review", "new", "init", "vectors"];
 fn main() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);   // `jotjam find … | head`: the reader has what it wanted
@@ -88,12 +89,9 @@ fn main() {
         "recall" => recall::cmd_recall(rest),
         "eval" => evaluate::cmd_eval(rest),
         "add" => write::cmd_add(rest),
+        "review" => write::cmd_review(rest),
         "new" => write::cmd_new(rest),
         "init" => Ok(write::cmd_init(rest)),
-        "propose" => Ok(write::cmd_propose(rest)),
-        "inbox" => Ok(write::cmd_inbox(rest)),
-        "accept" => Ok(write::cmd_accept(rest)),
-        "reject" => Ok(write::cmd_reject(rest)),
         "vectors" => Ok(vectors::cmd_vectors(rest)),
         "--version" | "-V" => {
             println!("jotjam {}", env!("CARGO_PKG_VERSION"));

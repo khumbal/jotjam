@@ -134,7 +134,8 @@ Any markdown editor opens a shelf, Obsidian included: notes are files with a sma
 | anything with a shell | the commands themselves; [`AGENTS.md`](AGENTS.md) is the instruction file to give it |
 
 The MCP tools, named as the commands (the client puts the server's name in front, `mcp__jotjam__context`): `context`,
-`find`, `show`, `related`, `recent`, `terms`, `dict`, and `add` (leave it out with `JOTJAM_MCP_WRITE=off`). More in
+`find`, `show`, `related`, `recent`, `terms`, `dict`, `pending`, `add` and `review` (leave the last two out with
+`JOTJAM_MCP_WRITE=off`). More in
 [docs/agents.md](docs/agents.md).
 
 ## How it works

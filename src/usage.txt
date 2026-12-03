@@ -39,7 +39,7 @@ finds, cites and grows the shelves registered in ~/.config/jotjam/shelves (or $J
     jotjam recall --hook                the same for Claude Code's UserPromptSubmit hook: its JSON on stdin, the notes as
                                         additionalContext, each note once a session, never a failed prompt
     jotjam mcp                          serve the library to an agent as MCP tools over stdio, named as the commands
-                                        (context, find, show, related, recent, terms, dict, add)
+                                        (context, find, show, related, recent, terms, dict, pending, add, review)
     jotjam index [--rebuild | --quick]  bring the search index in step now, checking every file (it keeps itself in
                                         step on every call; --rebuild builds it again from nothing)
     jotjam vectors [on | off | build | status]   the meaning search, off until turned on: `on` downloads its model
@@ -53,10 +53,11 @@ finds, cites and grows the shelves registered in ~/.config/jotjam/shelves (or $J
                                         a frontmatter block of title, aliases, codes, tags, sources, owner, fix_in, ask
     jotjam add <shelf[:folder]> --from DIR --source S   every .md under DIR as that note under shelf[:folder], all
                                         checked before any is written, in one commit
+    jotjam review <shelf:path§n> --verdict checked|wrong|unverifiable --source S   another agent's verdict on an
+                                        entry (a dated section and those under it), stdin the evidence: one line of
+                                        the shelf's _reviews/reviews.jsonl, committed; never by the entry's writer
+    jotjam review --pending [--in …] [--limit N] [--json]   the entries no review has spoken of, oldest first
     jotjam new <shelf:folder> <title>   a new note with the frontmatter skeleton (the owner, in a terminal)
-    jotjam propose --source S           store the ```vault blocks read on stdin as proposals in <shelf>/_inbox/
-    jotjam inbox                        the proposals waiting, as shelf:id
-    jotjam accept <shelf:id> | jotjam reject <shelf:id>   the owner's word on one proposal (in a terminal, typed nonce)
 
 A note is named by its path (`org-a:systems/orders/index`), file name, title or alias; a link to another shelf
 names it (`[[org-a:orders-api]]`). Notes are only appended to: a dated section, committed in its shelf alone and

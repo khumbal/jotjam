@@ -9,8 +9,8 @@ stays on this machine, like the shelves without a remote. Delete it any time; th
 
 Every command brings it in step first, reading only what changed:
 
-- a shelf that is a git repo of its own: `git diff` from the commit the index last saw (so `jotjam add` and `accept`
-  show at once), and `git status` for what is not committed: on every call while a shelf has under 50,000 notes,
+- a shelf that is a git repo of its own: `git diff` from the commit the index last saw (so what `jotjam add` writes
+  shows at once), and `git status` for what is not committed: on every call while a shelf has under 50,000 notes,
   at most every `JOTJAM_FRESH` seconds (60) above that. `jotjam index` checks every file now. A big shelf's `git status`
   is quicker with `git config core.untrackedCache true` (`jotjam init` sets it) and, on macOS and Windows,
   `git config core.fsmonitor true`.

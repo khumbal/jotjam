@@ -23,18 +23,22 @@ jotjam vectors on                              # the meaning search: download it
 jotjam vectors [build | off]                   # how far it is / embed what changed / stop using it (docs/search.md)
 echo "Retries (OrderRetry#retry, origin/main 1a2b3c4)" | jotjam add orders-api --source "claude run 0042"  # agents write so
 jotjam new org-a:systems/orders/services "orders api"     # a new note with the frontmatter skeleton
-some-agent-run | jotjam propose --source "run 20261123-0042"   # ```vault blocks → <shelf>/_inbox/ for review
-jotjam inbox                                   # proposals waiting, as shelf:id
-jotjam accept org-a:<id>  /  jotjam reject org-a:<id>   # the owner only, in their own terminal
+jotjam review --pending --in org-a               # entries no review has spoken of, oldest first
+echo "opened OrderRetry#retry at 1a2b3c4: 3" | jotjam review org-a:systems/orders/services/orders-api.md§4 \
+  --verdict checked --source "copilot review 0043"   # another agent's verdict: checked | wrong | unverifiable
 ```
 
 Agents write with `jotjam add`, append only: one dated section naming its source, committed in its shelf alone, so any
-agent's commit can be reverted on its own. The other writes (`init`, `new`, `accept`, `reject`) are the owner's: `jotjam`
-refuses them under Claude Code (`CLAUDECODE`), a bridged run (`BRIDGE_HOP`) or without a terminal, and accept / reject
-need a typed nonce. These rules bind agents that write through `jotjam`; an agent allowed to write files can still edit a
-shelf directly, so keep the shelves out of agents' file-write permissions. `jotjam` never follows a symlink out of a shelf.
-Text that looks like it holds a secret (a key, a token, `password: …`) is refused by `add` and `accept` and
-dropped by `propose`.
-`add` and `accept` write one note at a time per shelf, refuse a note with changes not yet committed, commit only in a
+agent's commit can be reverted on its own. What an agent writes is read at once and reviewed later by another agent
+with `jotjam review`: the verdict is one line of the shelf's `_reviews/reviews.jsonl`, committed, never a change to the
+note. `review` refuses the entry's own writer, a §n that opens no entry, and evidence that is empty or holds a
+secret; the same verdict from the same reviewer again is recorded once. Readers see the verdict as `review="…"` on
+each section of the entry; an entry reviewed `wrong` is left out of `context` and `recall` and named in `<omitted>`.
+The other writes (`init`, `new`) are the owner's: `jotjam` refuses them under Claude Code (`CLAUDECODE`), a bridged run
+(`BRIDGE_HOP`) or without a terminal. These rules bind agents that write through `jotjam`; an agent allowed to write
+files can still edit a shelf directly, so keep the shelves out of agents' file-write permissions. `jotjam` never follows
+a symlink out of a shelf. Text that looks like it holds a secret (a key, a token, `password: …`) is refused by `add` and
+`review`, and `add` refuses text that leaves a code fence open (it would hide every entry after it).
+`add` and `review` write one note at a time per shelf, refuse a note with changes not yet committed, commit only in a
 shelf that is a git repo of its own, put every byte back when the commit fails, and push only when their commit is the
 one commit ahead of the shelf's upstream.

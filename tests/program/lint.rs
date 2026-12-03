@@ -265,37 +265,6 @@ fn test_ordinary_prose_about_passwords_is_not_a_secret() {
 }
 
 #[test]
-fn test_a_secret_is_never_proposed_nor_accepted() {
-    let t = T::new();
-    let answer = "```vault\nnote: work:index\n---\nlogin with password: hunter2\n```\n\
-                  ```vault\nnote: work:index\n---\nfine\n```\n";
-    let (code, out) = t.jj(&["propose", "--source", "r"]).stdin(answer).go();
-    assert_eq!((code, out.split_whitespace().count()), (0, 1));
-    let inbox: String = glob_end(&t.work.join("_inbox"), ".md").iter().map(|p| read(p)).collect();
-    assert!(!inbox.contains("hunter2"));
-    t.git(&t.work, &["init", "-q"]);
-    let pid = t.proposal("work:index");
-    write(&t.work.join("_inbox/20261123-010000-1.md"), "---\nnote: work:index\nsource: hand\n---\n\nAKIAABCDEFGHIJKLMNOP\n");
-    let (code, out) = t.jj(&["accept", &pid]).tty().answer(NONCE).go();
-    assert_eq!(code, 1);
-    assert!(!out.contains("to confirm"), "{out}"); // refused before the owner is asked
-    assert!(!read(&t.work.join("index.md")).contains("AKIA"));
-}
-
-#[test]
-fn test_accept_warns_of_an_ambiguous_link_before_the_owner_says_yes() {
-    let t = T::new();
-    t.git(&t.work, &["init", "-q"]);
-    let pid = t.proposal("work:index");
-    write(&t.work.join("_inbox/20261123-010000-1.md"), "---\nnote: work:index\nsource: r\n---\n\nsee [[orders api]]\n");
-    note(&t.work, "systems/orders/index.md", "---\ntitle: orders\naliases: [orders api]\n---\n\nx\n");
-    let (code, out) = t.jj(&["accept", &pid]).tty().answer(typed("no")).go();
-    assert_eq!(code, 1);
-    assert!(out.contains("[[orders api]] means 2 notes"), "{out}");
-    assert!(out.find("means 2 notes").unwrap() < out.find("to confirm").unwrap());
-}
-
-#[test]
 fn test_an_agent_cannot_add_a_secret_but_may_add_an_ambiguous_link_with_a_warning() {
     let t = T::new();
     t.git(&t.work, &["init", "-q"]);

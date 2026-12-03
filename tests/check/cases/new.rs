@@ -1,4 +1,4 @@
-//! jotjam new: a note with the frontmatter skeleton, made by the owner in a terminal (no terminal: inbox.rs).
+//! jotjam new: a note with the frontmatter skeleton, made by the owner in a terminal (no terminal: tests/program/writing.rs).
 
 use super::writing;
 use super::{Case, Module};

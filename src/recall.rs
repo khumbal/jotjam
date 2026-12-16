@@ -1,7 +1,7 @@
 //! Recall: the notes a prompt names, for a person or as a prompt hook. As `kb/recall.py`.
 
 use crate::base::has_thai;
-use crate::codes::identifiers;
+use crate::codes::{identifiers, listing};
 use crate::common::{emit_json, fail, flag, free_text, is_reference, option, scoped};
 use crate::context::{budget_of, build_context, render_context, Context, RECALL_LAST, RECALL_ROUTE};
 use crate::index::{index_path, sync_by, Library, SYNC_LATE};
@@ -10,7 +10,7 @@ use crate::note::as_list;
 use crate::py;
 use crate::read::{library, Cmd};
 use crate::search::{quoted, Where};
-use crate::text::{lower_str, norm, units};
+use crate::text::{lower_str, norm, phrase, units};
 use indexmap::IndexMap;
 use regex::Regex;
 use rusqlite::types::Value as Sql;
@@ -34,6 +34,10 @@ const RECALL_WORDS: usize = 40;
 const RECALL_DAYS: u64 = 7;
 /// Times as many notes may hold a word a prompt names when the rest are notes that gather.
 const RECALL_GATHER: i64 = 3;
+/// Names many notes hold that are looked up to see which notes hold them all: a pasted log names dozens.
+const RECALL_TOGETHER: usize = 4;
+/// Digits of an error code written as a number (4001733, 901200004): shorter is a count, longer an id or a time.
+const NUMBER_CODE: std::ops::RangeInclusive<usize> = 5..=10;
 /// Notes that name many things' words by design.
 const GATHERS: [&str; 5] = ["system", "service", "flow", "symptom", "team"];
 
@@ -56,13 +60,19 @@ fn is_upper(w: &str) -> bool {
 /// nothing in particular), the first RECALL_WORDS of them. A map's names (a shelf, a project) name a place, not a
 /// thing, and are left out. A note that gathers many things by design (a system, a flow, a symptom, a team) names
 /// the identifiers of all of them, so it does not count against an identifier's few: up to RECALL_GATHER times as
-/// many notes may hold one when the rest are those. A word of the dictionary counts every note.
+/// many notes may hold one when the rest are those. A word of the dictionary counts every note. When nothing is
+/// named so and the text has two or more identifiers that many notes hold (a host leg, an environment), they name
+/// together the notes that hold them all, when those are few. A number names nothing by itself: an error code
+/// written as one (4001733) names the notes whose header lists it in `codes`.
 pub fn mentions(lib: &Library, lexicon: &Lexicon, text: &str) -> IndexMap<String, BTreeSet<i64>> {
     let cap = 3.max((lib.df_total() / 50).min(25));
     let mut out: IndexMap<String, BTreeSet<i64>> = IndexMap::new();
+    let mut common: Vec<(String, Vec<Vec<String>>)> = Vec::new();
     let (mut tried, mut looked): (HashSet<String>, usize) = (HashSet::new(), 0);
     let words: Vec<(String, bool)> =
         lexicon.matched(text).into_iter().map(|w| (w, true)).chain(identifiers(text).into_iter().map(|w| (w, false))).collect();
+    // written as a program or a tracker writes it, whether or not a glossary also defines it
+    let coded: HashSet<String> = identifiers(text).iter().map(|w| lower_str(w)).collect();
     let mut rows_of: HashMap<String, Vec<(String, i64)>> = HashMap::new();
     for (w, _) in &words {
         rows_of.entry(lower_str(w)).or_insert_with_key(|low| {
@@ -79,6 +89,9 @@ pub fn mentions(lib: &Library, lexicon: &Lexicon, text: &str) -> IndexMap<String
         .collect();
     for (w, known) in &words {
         let low = lower_str(w);
+        if *known && coded.contains(&low) && lib.ids("select 1 from syn where word = ? limit 1", &[Sql::Text(low.clone())]).is_empty() {
+            continue;   // known only as one side of a pair a text wrote, `U120R (ซื้อ)`: read below as the identifier it is
+        }
         if !tried.insert(low.clone()) {
             continue;
         }
@@ -91,7 +104,11 @@ pub fn mentions(lib: &Library, lexicon: &Lexicon, text: &str) -> IndexMap<String
         let us = units(&lexicon.split(w));
         let most = if *known { cap } else { cap * RECALL_GATHER };
         if us.is_empty() || (us.len() == 1 && us[0].len() == 1 && !(1..=most).contains(&lib.df(&us[0][0]))) {
-            continue;   // one term no note or many notes hold (counted exactly; a Thai run's words only bound it)
+            // one term no note or many notes hold (counted exactly; a Thai run's words only bound it)
+            if coded.contains(&low) && !us.is_empty() && lib.df(&us[0][0]) > most && common.len() < RECALL_TOGETHER {
+                common.push((w.clone(), us));
+            }
+            continue;
         }
         if us.iter().any(|u| u.len() == 1 && !has_thai(&u[0]) && lib.df(&u[0]) == 0) {
             continue;   // a part no note holds (a uuid, a request id): every part must match, so nothing would
@@ -104,7 +121,52 @@ pub fn mentions(lib: &Library, lexicon: &Lexicon, text: &str) -> IndexMap<String
         let gathers = |i: &i64| lib.note(*i).is_some_and(|n| GATHERS.iter().any(|t| n.tags.contains(*t)));
         if (1..=most).contains(&(ids.len() as i64)) && (*known || ids.keys().filter(|&i| !gathers(i)).count() as i64 <= cap) {
             out.insert(w.clone(), ids.keys().copied().collect());
+        } else if coded.contains(&low) && !ids.is_empty() && common.len() < RECALL_TOGETHER {
+            common.push((w.clone(), us));
         }
+    }
+    if out.is_empty() && common.len() > 1 {
+        // one search for the notes that hold every one of them, read one past the most that may
+        let every: Vec<Vec<String>> = common.iter().flat_map(|(_, us)| us.iter().cloned()).collect();
+        let all: BTreeSet<i64> = lib.lexical(&every, &None, (cap * RECALL_GATHER + 1) as usize, true).into_keys().collect();
+        if (1..=cap * RECALL_GATHER).contains(&(all.len() as i64)) {
+            out.extend(common.into_iter().map(|(w, _)| (w, all.clone())));
+        }
+    }
+    for n in numbers(text) {
+        if lib.df(&n) == 0 {
+            continue;   // no note holds it (a pid, a time): the headers are not read for it
+        }
+        let ids = listing(lib, &phrase(&n));
+        if (1..=cap * RECALL_GATHER).contains(&(ids.len() as i64)) {
+            out.entry(n).or_insert_with(|| ids.into_iter().collect());
+        }
+    }
+    out
+}
+
+/// The numbers of a text long enough to be an error code, each once: digits with no letter, `_`, `-`, `!`, `/` or `#` against
+/// them and no digit across a `.` or `,` (never a part of an id, a date, a version or an amount; a sentence's own
+/// full stop or comma after one is no part of it).
+fn numbers(text: &str) -> Vec<String> {
+    let glued = |near: Option<char>, next: Option<char>| match near {
+        Some('.' | ',') => next.is_some_and(|c| c.is_ascii_digit()),
+        Some(c) => c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '!' | '/' | '#'),   // !784 is an MR, a/784/b a path
+        None => false,
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut from = 0;
+    while let Some(k) = text[from..].find(|c: char| c.is_ascii_digit()) {
+        let a = from + k;
+        let b = a + text[a..].find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len() - a);
+        let (mut before, mut after) = (text[..a].chars().rev(), text[b..].chars());
+        if NUMBER_CODE.contains(&(b - a)) && !glued(before.next(), before.next()) && !glued(after.next(), after.next()) {
+            let n = text[a..b].to_string();
+            if !out.contains(&n) {
+                out.push(n);
+            }
+        }
+        from = b;
     }
     out
 }

@@ -20,6 +20,10 @@ before 1.0, any version may change a command's output or the index (which rebuil
     search is active and returned zero semantic hits.
   - File-aware recall: `jotjam recall --files <path,...>` and `jotjam recall --hook-tool` (`PostToolUse`/`PreToolUse`)
     surface decisions and cases referencing files being read or edited, once per note per session.
+- `jotjam recall` (and the prompt hook) brings up more of what a report names: an error code written as a number
+  (`4001733`) names the notes whose header lists it in `codes`, and two or more identifiers that many notes hold
+  (a host leg and an environment) name together the few notes that hold them all. One such identifier alone, or
+  a number no header lists, still recalls nothing.
 - **The meaning search**, off until `jotjam vectors on`: notes found by what they mean, not only by their words,
   between Thai and English too. It runs bge-m3 on this machine (downloaded once, 2.3 GB, pinned and checked) and
   keeps each note's vectors in `vectors.sqlite` beside the index. `find`, `context` and `eval` put the notes it

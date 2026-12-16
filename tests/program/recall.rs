@@ -213,3 +213,62 @@ fn test_the_recall_record_keeps_a_week_and_counts_the_notes_it_named() {
     assert!(!(stale.exists() || part.exists()));
     assert_eq!(parse(&read(&folder.join("a____b.json"))), json!(["work:cases/doc-id.md"]));
 }
+
+#[test]
+fn test_an_error_code_written_as_a_number_names_the_notes_whose_header_lists_it() {
+    let t = T::new();
+    note(
+        &t.work,
+        "symptoms/short-balance.md",
+        "---\ntitle: sell refused for a short balance\ntags: [symptom]\ncodes: [\"4001733\"]\n---\n\nThe popup says the balance is short.\n",
+    );
+    note(&t.work, "cases/total.md", "---\ntitle: a day's total\n---\n\nThe batch wrote 5550001 rows; one failed with 4001733.\n");
+    for prompt in ["popup 4001733 ขึ้นตอนกดถัดไป", "ทำไมได้4001733ตอนขาย", "error (4001733)", "it answered 4001733.", "4001733, again"] {
+        let (code, out) = t.run(&["recall", prompt]);
+        assert_eq!(code, 0, "{prompt}");
+        assert!(out.contains("1. sell refused for a short balance — work:symptoms/short-balance.md"), "{prompt}");
+        assert!(!out.contains("work:cases/total.md"), "{prompt}"); // it holds the number, no header lists it there
+    }
+    for prompt in [
+        "the batch wrote 5550001 rows", // a number no header lists
+        "ยอด 4001733.50 บาท",            // a part of an amount
+        "ref-4001733",                  // a part of an id
+        "fix ตาม !4001733",              // an MR
+        "orders/4001733/items",         // a path
+        "run 14001733000 failed",       // a longer number
+        "4001733x",
+    ] {
+        assert_eq!(t.run(&["recall", prompt]), pair(2, ""), "{prompt}");
+    }
+}
+
+#[test]
+fn test_two_names_many_notes_hold_name_together_the_few_notes_that_hold_both() {
+    let t = T::new();
+    for k in 0..10 {
+        note(&t.work, &format!("cases/leg-{k}.md"), &format!("---\ntitle: leg case {k}\n---\n\nTX120R was sent.\n"));
+        note(&t.work, &format!("cases/env-{k}.md"), &format!("---\ntitle: env case {k}\n---\n\nSeen on ENV2B.\n"));
+    }
+    note(&t.work, "cases/resend.md", "---\ntitle: the resend guard\n---\n\nTX120R is sent again once on ENV2B.\n");
+    for prompt in ["TX120R again", "deploy ENV2B"] {
+        assert_eq!(t.run(&["recall", prompt]), pair(2, ""), "{prompt}"); // one name most notes hold names nothing
+    }
+    let (code, out) = t.run(&["recall", "TX120R fails on ENV2B"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("1. the resend guard — work:cases/resend.md"), "{out}");
+    assert!(!out.contains("work:cases/leg-"), "{out}");
+    for k in 0..10 {
+        note(&t.work, &format!("cases/both-{k}.md"), &format!("---\ntitle: both {k}\n---\n\nTX120R on ENV2B.\n"));
+    }
+    assert_eq!(t.run(&["recall", "TX120R fails on ENV2B"]), pair(2, "")); // 11 hold both: too many to name one
+}
+
+#[test]
+fn test_a_code_a_text_only_pairs_with_a_word_is_still_read_as_the_identifier_it_is() {
+    let t = T::new();
+    // `TX120R (ซื้อ)` makes the code one side of a pair: the dictionary matches it, yet no glossary or note names it
+    note(&t.work, "cases/buy-leg.md", "---\ntitle: the buy leg\n---\n\nTX120R (ซื้อ) is sent once the order is paid.\n");
+    let (code, out) = t.run(&["recall", "TX120R again"]);
+    assert_eq!(code, 0, "{}", t.err());
+    assert!(out.contains("1. the buy leg — work:cases/buy-leg.md"), "{out}");
+}

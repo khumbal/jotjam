@@ -117,6 +117,21 @@ pub fn label_meaning(code: &str, text: &str) -> Option<String> {
     Some(py::first_chars(&py::squeeze(said), 200).to_string())
 }
 
+/// The notes whose header lists `word` (as `phrase` writes it) among its `codes`, in the library's order.
+pub fn listing(lib: &Library, word: &str) -> Vec<i64> {
+    if lib.listed.borrow().is_none() {
+        // only the notes whose header lists codes are read: a library of a million notes has a few hundred
+        let mut listed: HashMap<String, Vec<i64>> = HashMap::new();
+        for n in lib.ordered(lib.notes(lib.ids("select id from note where meta like '%\"codes\"%'", &[]))) {
+            for c in as_list(&n.meta, "codes") {
+                listed.entry(phrase(&c)).or_default().push(n.id);
+            }
+        }
+        *lib.listed.borrow_mut() = Some(listed);
+    }
+    lib.listed.borrow().as_ref().and_then(|m| m.get(word).cloned()).unwrap_or_default()
+}
+
 /// (definition, source ref, where it holds) the library gives `code` where `scope` reads, else None: a glossary
 /// line that holds there, a family line (`- QC-<n> : …`), the same in the common lexicon, or a note named by it
 /// or listing it in `codes:` on the same shelf or the general one.
@@ -147,18 +162,8 @@ pub fn code_meaning(lib: &Library, code: &str, scope: &str, shelf: &str) -> Opti
             }
         }
     }
-    if lib.listed.borrow().is_none() {
-        // only the notes whose header lists codes are read: a library of a million notes has a few hundred
-        let mut listed: HashMap<String, Vec<i64>> = HashMap::new();
-        for n in lib.ordered(lib.notes(lib.ids("select id from note where meta like '%\"codes\"%'", &[]))) {
-            for c in as_list(&n.meta, "codes") {
-                listed.entry(phrase(&c)).or_default().push(n.id);
-            }
-        }
-        *lib.listed.borrow_mut() = Some(listed);
-    }
-    let ids = lib.listed.borrow().as_ref().and_then(|m| m.get(&word).cloned()).unwrap_or_default();
-    ids.into_iter()
+    listing(lib, &word)
+        .into_iter()
         .filter_map(|i| lib.note(i))
         .find(|n| n.shelf == shelf || n.shelf == "general")
         .map(|n| (n.title.clone(), n.ref_.clone(), scope_of(&n.shelf, Some("glossary.md"))))

@@ -39,7 +39,17 @@ fn test_jotjam_mcp_serves_the_library_as_tools() {
             "dict",
             "add",
             "pending",
-            "review"
+            "review",
+            "shelves",
+            "tree",
+            "atlas",
+            "links",
+            "map",
+            "path",
+            "impact",
+            "chain",
+            "graph",
+            "suggest_links"
         ]
     );
     let rows = parse(got.at(3)["result"]["content"][0]["text"].as_str().unwrap()); // plain JSON, notes beside it

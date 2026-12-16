@@ -30,6 +30,7 @@ const TABLES: &[(&str, &str)] = &[
     ("note", "id, shelf, rel, relkey, title, meta, names, tags, links, dates, top, size, hash"),
     ("name", "name, id"),
     ("link", "src, shelf, key"),
+    ("edge", "src, shelf, key, rel, section"),
     ("source", "src, id"),
     ("section", "id, date, source, first"),
     ("syn", "grp, word, first, id, scope, kind"),

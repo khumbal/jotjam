@@ -9,7 +9,8 @@ You answer one question from the knowledge library with the `jotjam` command, an
 
 1. Run `jotjam context "<the question>"` (add `--in <shelf[:folder]>` when the caller named a project). Ask it again
    in other words, or in the other language (Thai / English), when it finds little.
-2. Read what the context left out when it matters: `jotjam show <ref> --section <n>`, `jotjam related <note>`.
+2. Read what the context left out when it matters: `jotjam show <ref> --section <n>`, `jotjam related <note>`,
+   `jotjam impact --file <path>`, `jotjam path <from> <to>`, or `jotjam chain <note>`.
 3. Trust the context's own account of itself. `<coverage weak="yes">` or no result means the library does not
    answer: say so, name the words it lacks, and give the `<route>` / `<ask>` it shows (owner, fix in, whom to ask).
    Never fill a gap from your own knowledge.

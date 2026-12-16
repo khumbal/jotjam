@@ -87,9 +87,14 @@ uses `AGENTS.md` and the `jotjam mcp` line below instead.
 
 ### MCP
 
-`jotjam mcp` serves the library over stdio as Model Context Protocol tools named as the commands: `context`, `find`, `show`,
-`related`, `recent`, `terms`, `dict`, `pending`, and the two that write: `add` (append only, secrets refused) and
-`review` (a verdict on another agent's entry); `JOTJAM_MCP_WRITE=off` leaves those two out. It tells the agent at connection how to use them, and each call reads the shelves as they are then. It is tested
+`jotjam mcp` serves the library over stdio as Model Context Protocol tools and resources, holding one warm `Library`
+(and loaded meaning-search model, when enabled) in-process across the session while syncing incrementally with git
+and invalidating in-memory caches whenever another process writes to the index. Tools are named as the commands:
+`context` (`format: xml|md|json`), `find`, `show`, `related`, `recent`, `terms`, `dict`, `shelves`, `links`, `map`,
+`tree`, `atlas`, `path`, `impact`, `chain`, `graph`, `suggest_links`, `pending`, and the two that write: `add`
+(append only, secrets refused) and `review` (a verdict on another agent's entry); `JOTJAM_MCP_WRITE=off` leaves those
+two out. Read-only resources are exposed at `jotjam://shelves`, `jotjam://atlas`, and `jotjam://recent`. It tells the
+agent at connection how to use them, and each call reads the shelves as they are then. It is tested
 with the official MCP Python SDK's stdio client as well as by raw JSON-RPC.
 For Claude Code, in the project (or user) settings:
 
@@ -122,6 +127,10 @@ As a Claude Code hook, in a project's `.claude/settings.local.json`:
 ```json
 {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "jotjam recall --hook", "timeout": 10}]}]}}
 ```
+
+For file-aware recall on `Read`/`Edit`/`Write` (`PostToolUse` / `PreToolUse`), use `jotjam recall --hook-tool` (or
+`jotjam recall --files <path>[,<path>...]`), which resolves notes referencing those code files (from `sources`,
+`fix_in`, and `Where to read` / `อ่านที่ไหน`) and reminds each session once per note.
 
 The hook reminds each session of a note once, keeping a record in the index's folder for 7 days. It never fails a
 prompt: on an error or a wrong option it says nothing on stdout (why, on stderr). Two prompts of one session

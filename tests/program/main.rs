@@ -8,6 +8,7 @@ mod fixture;
 mod agent;
 mod dictionary;
 mod finding;
+mod graph;
 mod lint;
 mod mcp;
 mod reading;

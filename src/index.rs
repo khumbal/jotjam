@@ -1,7 +1,7 @@
 //! The index: every shelf's notes in one SQLite file, kept in step with the files by git. The file is the one the
 //! Python kb reads and writes (the same tables, the same rows), so either program can keep it.
 
-use crate::analyze::{analyze, Analysis, Outcome, REF_VERSION};
+use crate::analyze::{analyze, Analysis, Outcome, CODE_VERSION, REF_VERSION};
 use crate::base::{self, is_note_rel, is_shelf_name, note_path, shelves, walk, Stat};
 use crate::py;
 use crate::text::{glossary_entries, phrase, terms};
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-pub const INDEX_VERSION: &str = "4";
+pub const INDEX_VERSION: &str = "5";
 pub const ANALYZER: &str = "jotjam";
 pub const ANALYZER_VERSION: &str = "2";
 
@@ -55,6 +55,10 @@ create index if not exists name_id on name(id);
 create table if not exists link(src integer, shelf text, key text);
 create index if not exists link_key on link(key);
 create index if not exists link_src on link(src);
+create table if not exists edge(src integer, shelf text, key text, rel text, section integer);
+create index if not exists edge_key on edge(key);
+create index if not exists edge_src on edge(src);
+create index if not exists edge_rel on edge(rel);
 create table if not exists source(src text, id integer);
 create index if not exists source_src on source(src);
 create index if not exists source_id on source(id);
@@ -83,8 +87,8 @@ create index if not exists derived_id on derived(id);
 ";
 const FTS: &str = "create virtual table if not exists fts using fts5(names, tags, body, words, \
                    tokenize=\"ascii tokenchars '_.-'\", content='', contentless_delete=1)";
-const TABLES: [&str; 13] =
-    ["note", "name", "link", "source", "section", "syn", "thai", "derived", "fts", "shelf", "pair", "block", "define"];
+const TABLES: [&str; 14] =
+    ["note", "name", "link", "edge", "source", "section", "syn", "thai", "derived", "fts", "shelf", "pair", "block", "define"];
 
 pub type Res<T> = Result<T, String>;
 
@@ -228,6 +232,8 @@ pub struct Library {
     /// What the meaning search said of the notes of the last search, by note id.
     pub(crate) meant: std::cell::RefCell<HashMap<i64, crate::vectors::Meant>>,
     pub(crate) vectors_attached: std::cell::Cell<bool>,
+    /// Cached packed vectors per scope key for warm in-process MCP sessions; cleared on sync/freshen.
+    pub(crate) vec_cache: std::cell::RefCell<HashMap<String, Vec<(i64, usize, Vec<u8>)>>>,
 }
 
 impl Library {
@@ -272,7 +278,18 @@ impl Library {
             model: Default::default(),
             meant: Default::default(),
             vectors_attached: Default::default(),
+            vec_cache: Default::default(),
         })
+    }
+
+    /// Clear in-memory query caches (notes, df, codes, packed vectors) while keeping the loaded embedding model warm.
+    pub fn clear_caches(&self) {
+        self.cache.borrow_mut().clear();
+        self.vocab.borrow_mut().clear();
+        self.total.set(None);
+        *self.listed.borrow_mut() = None;
+        self.vec_cache.borrow_mut().clear();
+        self.meant.borrow_mut().clear();
     }
 
     /// The index, waited for while another program holds it (JOTJAM_INDEX_WAIT seconds, 30; each try also waits
@@ -394,8 +411,16 @@ impl Library {
             let pending: Vec<PathBuf> = plans.iter().flat_map(|p| p.todo.iter().map(|rel| p.root.join(rel))).collect();
             self.cutter = Some(crate::thai::ThaiWords::new(&self.library_words(&pending)));
         }
+        let changed_any = plans.iter().any(|p| !p.todo.is_empty() || !p.gone.is_empty());
         for plan in plans {
             self.apply(plan)?;
+        }
+        if changed_any {
+            self.cache.borrow_mut().clear();
+            self.vocab.borrow_mut().clear();
+            self.total.set(None);
+            self.listed.borrow_mut().take();
+            self.vec_cache.borrow_mut().clear();
         }
         if bulk {
             eprintln!("jotjam: indexing: the tables' indexes");
@@ -713,6 +738,16 @@ impl Library {
                 }
             }
         }
+        for e in &d.edges {
+            let key = py::remove_suffix(&py::strip(&e.target).to_lowercase(), ".md").to_string();
+            run("insert into edge values (?, ?, ?, ?, ?)", params![i, "", key, e.rel, e.section as i64])?;
+            if let Some((head, rest)) = key.split_once(':') {
+                if is_shelf_name(head) {
+                    run("insert into edge values (?, ?, ?, ?, ?)",
+                        params![i, head, py::remove_suffix(py::strip(rest), ".md"), e.rel, e.section as i64])?;
+                }
+            }
+        }
         for s in &d.sources {
             run("insert into source values (?, ?)", params![s, i])?;
         }
@@ -744,6 +779,12 @@ impl Library {
         for v in &d.refs {
             run("insert into derived values (?, ?, ?, ?)", params![i, "ref", REF_VERSION, v])?;
         }
+        for v in &d.code_files {
+            run("insert into derived values (?, ?, ?, ?)", params![i, "code_file", CODE_VERSION, v])?;
+        }
+        for v in &d.symbols {
+            run("insert into derived values (?, ?, ?, ?)", params![i, "symbol", CODE_VERSION, v])?;
+        }
         Ok(())
     }
 
@@ -757,8 +798,8 @@ impl Library {
 
     fn forget(&self, i: i64) -> Res<()> {
         sql(self.db.execute("delete from fts where rowid = ?", [i]))?;
-        for (table, key) in [("note", "id"), ("name", "id"), ("link", "src"), ("source", "id"), ("section", "id"),
-            ("syn", "id"), ("derived", "id"), ("pair", "id"), ("block", "id"), ("define", "id")] {
+        for (table, key) in [("note", "id"), ("name", "id"), ("link", "src"), ("edge", "src"), ("source", "id"),
+            ("section", "id"), ("syn", "id"), ("derived", "id"), ("pair", "id"), ("block", "id"), ("define", "id")] {
             sql(self.db.prepare_cached(&format!("delete from {table} where {key} = ?")).and_then(|mut st| st.execute([i])))?;
         }
         Ok(())

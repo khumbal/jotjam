@@ -529,6 +529,7 @@ pub struct Context {
     pub terms: Vec<Term>,
     pub coverage: Option<Coverage>,
     pub ask: Vec<Ask>,
+    pub relations: Vec<(usize, String, usize)>,
     pub notes: Vec<ContextNote>,
 }
 
@@ -621,7 +622,7 @@ impl Context {
                 object(pairs)
             })
             .collect();
-        object(vec![
+        let mut pairs = vec![
             ("question", json!(self.question)),
             ("budget_tokens", json!(self.budget_tokens)),
             ("guidance", json!(self.guidance)),
@@ -630,7 +631,16 @@ impl Context {
             ("coverage", coverage),
             ("ask", Value::Array(ask)),
             ("notes", Value::Array(notes)),
-        ])
+        ];
+        if !self.relations.is_empty() {
+            let rels: Vec<Value> = self
+                .relations
+                .iter()
+                .map(|(a, r, b)| object(vec![("from", json!(a)), ("rel", json!(r)), ("to", json!(b))]))
+                .collect();
+            pairs.push(("relations", Value::Array(rels)));
+        }
+        object(pairs)
     }
 }
 
@@ -649,6 +659,7 @@ pub fn unknown_context(lib: &Library, question: &str, at: &Where, budget: i64) -
         terms: Vec::new(),
         coverage: Some(Coverage { found: Vec::new(), missing: Vec::new(), share: 0.0, weak: true }),
         ask,
+        relations: Vec::new(),
         notes: Vec::new(),
     })
 }
@@ -690,7 +701,23 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
     let found_ = match found_ {
         Some(found) => found,
         None => {
-            let found = lib.search(question, at, Some(&lexicon), 8);
+            let mut found = lib.search(question, at, Some(&lexicon), 8);
+            // also check if the question mentions a code file path directly
+            let g_probe = Graph::new(lib);
+            let mut have_ids: HashSet<i64> = found.iter().map(|(_, n)| n.id).collect();
+            let top_sc = found.first().map(|(s, _)| *s).unwrap_or(10.0);
+            for tok in py::split_ws(question) {
+                let cleaned = tok.trim_matches(|c: char| matches!(c, '`' | '\'' | '"' | '(' | ')' | ',' | ';' | '?'));
+                if cleaned.contains('.') && (cleaned.contains('/') || cleaned.ends_with(".ts") || cleaned.ends_with(".tsx")
+                    || cleaned.ends_with(".rs") || cleaned.ends_with(".py") || cleaned.ends_with(".java") || cleaned.ends_with(".go"))
+                {
+                    for n in g_probe.notes_for_file(cleaned, at) {
+                        if have_ids.insert(n.id) {
+                            found.insert(0, (top_sc * 1.05, n));
+                        }
+                    }
+                }
+            }
             if log {
                 log_gap(question, found.len().min(3));
             }
@@ -732,13 +759,19 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
     let (cover, each) = if words.is_empty() {
         (None, Vec::new())
     } else {
-        let (cover, each) = coverage_of(lib, &lexicon, &words, &seed_order);
+        let (mut cover, each) = coverage_of(lib, &lexicon, &words, &seed_order);
+        // When meaning search is active for this scope and returned zero notes above the semantic floor,
+        // any missing substantive question word signals likely OOD noise (exact code/keyword matches have no missing words).
+        let meaning_active = lib.meaning.get() && crate::vectors::turned_on() && lib.has_vectors(at);
+        if meaning_active && seed_order.iter().all(|n| lib.meant(n.id).is_none()) && !cover.missing.is_empty() {
+            cover.weak = true;
+        }
         (Some(cover), each)
     };
     for (k, (score, n)) in seeds.iter().enumerate() {
         pull.entry(n.id).or_insert_with(|| (n.clone(), 0.0)).1 += 10.0 * score / top;
         let mut said = "answers the question".to_string();
-        if cover.is_some() && each[k].0 < COVER_WEAK {
+        if cover.as_ref().is_some_and(|c| c.weak) || (cover.is_some() && each[k].0 < COVER_WEAK) {
             said = if each[k].1.is_empty() {
                 "matches weakly".to_string()
             } else {
@@ -747,12 +780,25 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
         }
         reasons.insert(n.id, vec![(-1, said, None)]);
     }
+    let mut has_typed_edges = false;
     for (score, n) in seeds {
+        if g.out_typed(n).iter().any(|e| e.rel != "links_to" && e.rel != "superseded_by") {
+            has_typed_edges = true;
+        }
         for (m, w, rs) in g.related(n, 0).into_iter().take(12) {
             pull.entry(m.id).or_insert_with(|| (m.clone(), 0.0)).1 += w * score / top;
             for r in rs.into_iter().take(2) {
                 let rank = REASON_RANK.iter().find(|(prefix, _)| r.starts_with(prefix)).map(|(_, k)| *k).unwrap_or(5);
                 reasons.entry(m.id).or_default().push((rank, r, Some(n.clone())));
+            }
+        }
+    }
+    if has_typed_edges {
+        let ppr_seeds: Vec<(i64, f64)> = seeds.iter().map(|(sc, n)| (n.id, (*sc / top).max(0.1))).collect();
+        for (m, ppr_sc) in g.ppr(&ppr_seeds, 8, 0.5).into_iter().take(4) {
+            if !pull.contains_key(&m.id) {
+                pull.insert(m.id, (m.clone(), 0.6 * ppr_sc));
+                reasons.entry(m.id).or_default().push((3, "multi-hop graph".into(), None));
             }
         }
     }
@@ -807,19 +853,32 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
             .collect(),
         coverage: cover,
         ask: Vec::new(),
+        relations: Vec::new(),
         notes: Vec::new(),
     };
+    let mut typed_rels: Vec<(usize, String, usize)> = Vec::new();
+    let mut seen_rels: HashSet<(usize, String, usize)> = HashSet::new();
     for n in &chosen {
-        let old = g.successor(n);
+        let old = g.latest_successor(n);
         let as_of = n.as_of();
         let days = age_days(&as_of);
+        let from_idx = number[&n.id];
+        for e in g.out_typed(n) {
+            if e.rel != "links_to" && e.rel != "superseded_by" {
+                if let Some(&to_idx) = number.get(&e.target.id) {
+                    if seen_rels.insert((from_idx, e.rel.clone(), to_idx)) {
+                        typed_rels.push((from_idx, e.rel, to_idx));
+                    }
+                }
+            }
+        }
         data.notes.push(ContextNote {
             ref_: n.ref_.clone(),
             title: n.title.clone(),
             as_of,
             age_days: days,
             stale: days.is_some_and(|d| d > stale_days()),
-            n: number[&n.id],
+            n: from_idx,
             why: why(n),
             replaced_by: old.map(|o| o.ref_.clone()),
             links_out: g.out(n).iter().filter_map(|m| number.get(&m.id).copied()).collect(),
@@ -830,6 +889,7 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
             shown: None,
         });
     }
+    data.relations = typed_rels;
     let routes: Vec<String> = data.notes.iter().map(|note| route_line(&note.route)).collect();
     if data.coverage.as_ref().is_some_and(|c| c.weak) {
         // not answered: where the scope says to take the question
@@ -858,6 +918,17 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
         // an entry reviewed wrong is no passage, nor a "where to read" to put first
         let wrong: Vec<bool> = secs.iter().map(|sec| verdict(i, sec).as_deref() == Some("wrong")).collect();
         let mut scores = passage_scores(lib, secs, &wanted);
+        // when a note holds multiple dated append-only entries, favour the newest entry slightly so later rounds win ties
+        let entry_ids: HashSet<usize> = secs.iter().filter_map(|s| s.entry).collect();
+        if entry_ids.len() >= 2 {
+            if let Some(&latest_entry) = entry_ids.iter().max() {
+                for (k, sec) in secs.iter().enumerate() {
+                    if sec.entry == Some(latest_entry) && scores[k] > 0.0 {
+                        scores[k] *= 1.15;
+                    }
+                }
+            }
+        }
         // a section the meaning search found near the question answers it, whatever its words
         if let Some(meant) = lib.meant(n.id) {
             let floor = crate::vectors::Model::floor();
@@ -1081,6 +1152,10 @@ pub fn render_context(data: &Context, fmt: &str) -> String {
         out.push("</terms>".to_string());
     }
     out.push(format!("<map>\n{}\n</map>", data.notes.iter().map(|note| neutral(&clean(&map_line(note)))).collect::<Vec<_>>().join("\n")));
+    if !data.relations.is_empty() {
+        let rel_lines: Vec<String> = data.relations.iter().map(|(a, r, b)| format!("{a} --{r}--> {b}")).collect();
+        out.push(format!("<relations>{}</relations>", neutral(&clean(&rel_lines.join("; ")))));
+    }
     for note in &notes {
         let ties = ties_of(note);
         let mut head = format!("<note n=\"{}\" ref=\"{}\" title=\"{}\" as_of=\"{}\"", note.n, attr(&note.ref_), attr(&note.title), attr(&note.as_of));

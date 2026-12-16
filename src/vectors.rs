@@ -350,7 +350,7 @@ impl Library {
         )
     }
 
-    fn has_vectors(&self, at: &Where) -> bool {
+    pub(crate) fn has_vectors(&self, at: &Where) -> bool {
         let (sql, mut args) = scope_sql(at, "note.");
         let shelf = match at {
             Some((shelf, _)) => {
@@ -418,8 +418,18 @@ impl Library {
         };
         if !missing.is_empty() {
             self.freshen(&missing);
+            self.vec_cache.borrow_mut().clear();
         }
-        let stored = self.stored_vectors(at);
+        let scope_key = crate::search::where_scope(at);
+        let cached = self.vec_cache.borrow().get(&scope_key).cloned();
+        let stored = match cached {
+            Some(v) => v,
+            None => {
+                let v = self.stored_vectors(at);
+                self.vec_cache.borrow_mut().insert(scope_key, v.clone());
+                v
+            }
+        };
         let floor = Model::floor();
         let mut found: HashMap<i64, Meant> = HashMap::new();
         for (id, k, packed) in &stored {
@@ -455,10 +465,24 @@ impl Library {
                 out.push((s + 100.0, n.clone()));
             }
         }
+        // Bounded lexical-agreement tie-breaker: when two meaning hits lie close (within BGE_MARGIN),
+        // prefer the one that also matched BM25 terms/aliases rather than discarding lexical signal.
+        let top_bm25 = words.iter().map(|(s, _)| *s).fold(0.0, f64::max);
+        let bm25_by_id: HashMap<i64, f64> = if top_bm25 > 0.0 {
+            words.iter().map(|(s, n)| (n.id, (*s / top_bm25).clamp(0.0, 1.0))).collect()
+        } else {
+            HashMap::new()
+        };
+        let bonus_cap = 0.03;
         let mut by_meaning: Vec<(bool, f64, Rc<Note>)> = meant
             .iter()
             .filter(|(id, _)| !taken.contains(id))
-            .filter_map(|(id, m)| self.note(*id).filter(|n| is_answer(n)).map(|n| (n.tags.contains("moc"), m.best, n)))
+            .filter_map(|(id, m)| {
+                self.note(*id).filter(|n| is_answer(n)).map(|n| {
+                    let bonus = bonus_cap * bm25_by_id.get(id).copied().unwrap_or(0.0);
+                    (n.tags.contains("moc"), m.best + bonus, n)
+                })
+            })
             .collect();
         by_meaning.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)).then_with(|| a.2.ref_.cmp(&b.2.ref_)));
         let mut least = f64::INFINITY;

@@ -23,6 +23,15 @@
      "budget": {
       "type": "integer",
       "description": "Tokens to fill, about (default 4000)."
+     },
+     "format": {
+      "type": "string",
+      "enum": [
+       "xml",
+       "md",
+       "json"
+      ],
+      "description": "Output format (default xml)."
      }
     },
     "required": [
@@ -236,6 +245,214 @@
     "readOnlyHint": false,
     "destructiveHint": false,
     "idempotentHint": true
+   }
+  },
+  {
+   "name": "shelves",
+   "description": "Registered shelves, their paths, note counts and git remotes, as JSON.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "tree",
+   "description": "Folders of a scope with the notes in each, as JSON — see what a project holds before searching it.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "in": {
+      "type": "string",
+      "description": "SHELF or SHELF:folder."
+     },
+     "depth": {
+      "type": "integer",
+      "description": "Folder depth."
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "atlas",
+   "description": "Health of the library by folder (notes with no links, stale/undated, missing owner/fix_in, lint problems), as JSON.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "in": {
+      "type": "string",
+      "description": "SHELF or SHELF:folder."
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "links",
+   "description": "Typed outgoing links, incoming backlinks, and unresolved links of a note, as JSON.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "note": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "note"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "map",
+   "description": "Mind map of one note and the notes tied to it grouped by kind of tie, as JSON.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "note": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "note"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "path",
+   "description": "Shortest typed relationship path between two notes (following typed edges and shared code files), as JSON.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "from": {
+      "type": "string",
+      "description": "Starting note (ref, title, or alias)."
+     },
+     "to": {
+      "type": "string",
+      "description": "Target note (ref, title, or alias)."
+     },
+     "max_hops": {
+      "type": "integer",
+      "description": "Maximum hops to search (default 4, max 8)."
+     }
+    },
+    "required": [
+     "from",
+     "to"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "impact",
+   "description": "Blast radius of a note, code file(s), or code symbol: governing decisions & rules, affected systems/flows, known cases/symptoms, conflicts, and routes, as JSON.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "note": {
+      "type": "string",
+      "description": "Note to analyze impact for."
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Code file paths (full or repo-relative) to find governing decisions, rules and cases for."
+     },
+     "symbol": {
+      "type": "string",
+      "description": "Code symbol (Class#method, Class.method, or identifier)."
+     },
+     "in": {
+      "type": "string",
+      "description": "Optional SHELF or SHELF:folder scope."
+     },
+     "depth": {
+      "type": "integer",
+      "description": "Traversal depth (default 2, max 4)."
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "chain",
+   "description": "Transitive supersession lineage of a note (oldest to active truth) with dated entry counts and review verdicts, as JSON.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "note": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "note"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "graph",
+   "description": "Typed knowledge subgraph for a scope: nodes (with tags and code_files), typed edges, unresolved links, and orphan notes, as JSON.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "in": {
+      "type": "string",
+      "description": "SHELF or SHELF:folder."
+     },
+     "tag": {
+      "type": "string",
+      "description": "Filter nodes by tag (e.g. decision, rule, system)."
+     },
+     "rel": {
+      "type": "string",
+      "description": "Filter edges by relation type (e.g. depends_on, governed_by, backed_by, affects)."
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
+  },
+  {
+   "name": "suggest_links",
+   "description": "Discover likely missing links between unlinked notes based on shared code files, symbols, codes, and key terms, with suggested relation predicates, as JSON.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "in": {
+      "type": "string",
+      "description": "SHELF or SHELF:folder."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "Maximum suggestions (default 20)."
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true
    }
   }
  ],

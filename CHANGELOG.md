@@ -6,16 +6,38 @@ before 1.0, any version may change a command's output or the index (which rebuil
 ## Unreleased
 
 ### Reading
+- **Typed knowledge graph & code-entity impact (index version 5):**
+  - Frontmatter relation keys (`depends_on`, `calls`, `governed_by`, `constrained_by`, `backed_by`, `evidence`,
+    `affects`, `implements`, `supersedes`, `superseded_by`, `conflicts_with`, `relates_to`) and inline
+    `predicate:: [[target]]` links are indexed in an `edge` table with section numbers; code files and symbols from
+    `sources`, `fix_in`, and `Where to read` / `อ่านที่ไหน` are indexed in `derived`.
+  - New graph commands: `jotjam path <from> <to>`, `jotjam impact [<note> | --file <path> | --symbol <sym>]`,
+    `jotjam chain <note>` (transitive `superseded_by` resolution), `jotjam graph [--in ...] [--tag ...] [--rel ...]`,
+    and `jotjam suggest-links [--in ...]`.
+  - `jotjam context` surfaces `<relations>` for typed links between chosen notes, uses 1-step Personalized PageRank
+    when typed links are present, resolves direct code-file mentions and transitive replacements, slightly favours the
+    newest dated entry in multi-entry notes, and marks partial lexical overlap (`missing` words) weak when meaning
+    search is active and returned zero semantic hits.
+  - File-aware recall: `jotjam recall --files <path,...>` and `jotjam recall --hook-tool` (`PostToolUse`/`PreToolUse`)
+    surface decisions and cases referencing files being read or edited, once per note per session.
 - **The meaning search**, off until `jotjam vectors on`: notes found by what they mean, not only by their words,
   between Thai and English too. It runs bge-m3 on this machine (downloaded once, 2.3 GB, pinned and checked) and
   keeps each note's vectors in `vectors.sqlite` beside the index. `find`, `context` and `eval` put the notes it
-  finds above a floor of similarity first, then the rest of the word search; a question the library cannot answer
+  finds above a floor of similarity first, then the rest of the word search (with a bounded lexical-agreement
+  tie-breaker); a question the library cannot answer
   finds no more than before. On a set of 72 Thai and English questions the right note came first for 59 of 64
-  (37 by the words alone), and `jotjam eval` passed 70 of 72 (37). It costs about a second a command, and
+  (37 by the words alone), and `jotjam eval` passed 70 of 72 (37). It costs about a second cold or ~150 ms warm
+  inside `jotjam mcp`, and
   embedding runs 6–15 passages a second on 4 cores. `jotjam vectors build` embeds what changed; a search embeds a few notes by itself.
 - With the meaning search off, every command answers as before.
 
 ### MCP
+- **Warm in-process MCP server:** `jotjam mcp` keeps one warm `Library`, packed vector cache, and loaded embedding
+  model across the session, syncing incrementally with git and invalidating caches automatically via SQLite
+  `PRAGMA data_version` when another process modifies the index.
+- Added tools `shelves`, `links`, `map`, `tree`, `atlas`, `path`, `impact`, `chain`, `graph`, `suggest_links`;
+  `context` now accepts `format: "xml" | "md" | "json"`; added read-only MCP resources `jotjam://shelves`,
+  `jotjam://atlas`, and `jotjam://recent`.
 - The MCP tools are named as the commands, without the server's name: `context`, `find`, `show`, `related`, `recent`,
   `terms`, `dict`, `add` (were `jotjam_context` …). A client already puts the server in front (`mcp__jotjam__context`,
   `jotjam-context`), so the old names said `jotjam` twice. An agent setting or allowlist that names a tool needs the new

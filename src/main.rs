@@ -11,6 +11,7 @@ mod context;
 mod embed;
 mod evaluate;
 mod graph;
+mod graph_cmd;
 mod index;
 mod lexicon;
 mod lint;
@@ -59,7 +60,7 @@ fn cmd_index(args: &[String]) -> i32 {
 }
 
 /// Every command, by name.
-const COMMANDS: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "review", "new", "init", "vectors"];
+const COMMANDS: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "review", "new", "init", "vectors", "path", "impact", "chain", "graph", "suggest-links"];
 fn main() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);   // `jotjam find … | head`: the reader has what it wanted
@@ -93,6 +94,11 @@ fn main() {
         "new" => write::cmd_new(rest),
         "init" => Ok(write::cmd_init(rest)),
         "vectors" => Ok(vectors::cmd_vectors(rest)),
+        "path" => graph_cmd::cmd_path(rest),
+        "impact" => graph_cmd::cmd_impact(rest),
+        "chain" => graph_cmd::cmd_chain(rest),
+        "graph" => graph_cmd::cmd_graph(rest),
+        "suggest-links" => graph_cmd::cmd_suggest_links(rest),
         "--version" | "-V" => {
             println!("jotjam {}", env!("CARGO_PKG_VERSION"));
             Ok(0)

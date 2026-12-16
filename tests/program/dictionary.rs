@@ -72,7 +72,7 @@ fn test_word_forms_meet_and_an_index_from_another_jotjam_is_built_again() {
     t.tamper(&["update meta set value = '999' where key = 'version'", "insert into meta values ('planted', 'x')"]);
     assert_eq!(refs(&t.out(&["find", "cutoff"]))[0], "general:concepts/order-cutoff.md");
     assert!(t.err().contains("from another jotjam"), "{}", t.err());
-    assert_eq!(t.db("select key, value from meta where key in ('version', 'planted')", &[]), json!([["version", "4"]]));
+    assert_eq!(t.db("select key, value from meta where key in ('version', 'planted')", &[]), json!([["version", "5"]]));
     let (again, second) = one(t.db("select count(*), min(indexed) from note", &[]));
     assert_eq!(again, notes);
     assert!(second.as_i64().unwrap() > first.as_i64().unwrap(), "{second} {first}"); // every note worked out again

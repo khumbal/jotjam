@@ -23,8 +23,11 @@ they are there, else the same commands in Bash (`jotjam context …`). A note is
    - A section headed `<date> · from <writer>` is an agent's entry: `review="checked"` means another agent opened its
      sources and agreed; no `review` means nobody has checked it yet — re-read its source before you act on it.
 3. `jotjam show <shelf:path> --section <n>` for a section listed under `<omitted>`; `jotjam related <note>` to follow a
-   thread; `jotjam tree --in <shelf:folder>` to see what a project holds; `jotjam terms --in <shelf:folder>` for its
-   vocabulary; `jotjam dict <word>` for what means the same.
+   thread; `jotjam impact --file <path>` before editing a file to see governing decisions and cases;
+   `jotjam path <from> <to>` to trace how two notes connect; `jotjam chain <note>` to reach the active replacement;
+   `jotjam tree --in <shelf:folder>` to see what a project holds; `jotjam terms --in <shelf:folder>` for its
+   vocabulary; `jotjam dict <word>` for what means the same; `jotjam graph` / `jotjam suggest-links` to inspect or
+   connect a project's subgraph.
 4. Cite what you use as `shelf:path§n` with its `as_of`.
 
 Remember the way, not the value: for what changes often (a ticket's state, a deploy's version, a number in a

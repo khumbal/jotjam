@@ -19,6 +19,12 @@ finds, cites and grows the shelves registered in ~/.config/jotjam/shelves (or $J
     jotjam links <note>                 what a note links to, and what links to it
     jotjam related <note>               the notes around it, strongest first, and why: links, replacements, shared
                                         sources, shared neighbours, similar text
+    jotjam path <note-a> <note-b> [--max-hops N] [--json]   shortest typed relationship path between two notes
+    jotjam impact (<note> | --file PATH... | --symbol SYM) [--in …] [--depth N] [--json]
+                                        blast radius: governing decisions/rules, affected flows/systems, cases & routes
+    jotjam chain <note> [--json]        transitive supersession lineage (oldest to active truth) with review verdicts
+    jotjam graph [--in …] [--tag T] [--rel R] [--json]   typed subgraph: nodes, edges, unresolved links, orphans
+    jotjam suggest-links [--in …] [--limit N] [--json]   discover missing links from shared code, symbols and terms
     jotjam map [--json] [--format text|mermaid|html] <note>   a mind map: the note at the centre, a branch for each
                                         kind of tie (replacements, links out and in, a shared source or ticket, a
                                         shared neighbour, similar text); html: a page in the cache, a step out too
@@ -38,8 +44,8 @@ finds, cites and grows the shelves registered in ~/.config/jotjam/shelves (or $J
                                         word), short (800); nothing (exit 2) for a text that names nothing it knows
     jotjam recall --hook                the same for Claude Code's UserPromptSubmit hook: its JSON on stdin, the notes as
                                         additionalContext, each note once a session, never a failed prompt
-    jotjam mcp                          serve the library to an agent as MCP tools over stdio, named as the commands
-                                        (context, find, show, related, recent, terms, dict, pending, add, review)
+    jotjam recall --files PATH[,PATH]   notes governing or touching specific code files (`--hook-tool` for Read/Edit hooks)
+    jotjam mcp                          serve the library to an agent as in-process MCP tools & resources over stdio
     jotjam index [--rebuild | --quick]  bring the search index in step now, checking every file (it keeps itself in
                                         step on every call; --rebuild builds it again from nothing)
     jotjam vectors [on | off | build | status]   the meaning search, off until turned on: `on` downloads its model

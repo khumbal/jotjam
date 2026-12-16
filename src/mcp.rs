@@ -1,10 +1,18 @@
-//! The library as tools for an agent (Model Context Protocol, over stdio). As `kb/mcp.py`.
+//! The library as tools and resources for an agent (Model Context Protocol, over stdio).
 //!
-//! The tools, their descriptions and the guide are the Python kb's own, kept in `mcp_tools.json` (a unit test says
-//! when the two drift). A tool call runs this same program as a command and reads what it printed.
+//! Holds one warm `Library` (and its loaded meaning-search model, when enabled) across the session
+//! so `context`, `find`, and graph queries run in-process without reloading the model on every call,
+//! while syncing incrementally with git on each request.
 
-use crate::common::fail;
-use crate::index::INDEX_VERSION;
+use crate::common::{clean, described, fail, log_gap, note_json, round3};
+use crate::context::{budget_of, build_context, render_context, unknown_context, CONTEXT_BUDGET, ROUTE_MOST};
+use crate::graph::Graph;
+use crate::graph_cmd::{run_chain, run_graph, run_impact, run_path, run_suggest_links};
+use crate::index::{Library, INDEX_VERSION};
+use crate::lexicon::Lexicon;
+use crate::pages::map_of;
+use crate::py;
+use crate::search::{where_scope, Where};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, Write};
 use std::process::{Command, Stdio};
@@ -40,6 +48,10 @@ pub fn dumps(value: &Value, out: &mut String) {
         Value::String(s) => crate::py::json_str(s, false, out),
         other => out.push_str(&other.to_string()),
     }
+}
+
+fn to_compact_json(v: &Value) -> String {
+    serde_json::to_string(v).unwrap_or_default()
 }
 
 /// Python's truth of a JSON value.
@@ -116,14 +128,35 @@ fn tools() -> Vec<Value> {
         .collect()
 }
 
+fn resources() -> Value {
+    json!([
+        {
+            "uri": "jotjam://shelves",
+            "name": "Registered shelves",
+            "description": "Every registered knowledge shelf, its path, note count and git remote.",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "jotjam://atlas",
+            "name": "Library health atlas",
+            "description": "Per-folder health metrics: unlinked notes, stale notes, missing owners, and lint problems.",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "jotjam://recent",
+            "name": "Recent library entries",
+            "description": "Dated sections written in the last 7 days, newest first.",
+            "mimeType": "application/json"
+        }
+    ])
+}
+
 /// A jotjam command run as this program, its output read: (exit code, stdout, stderr).
 fn run_captured(argv: &[String], stdin: &str) -> (i32, String, String) {
     let Ok(exe) = std::env::current_exe() else { return (1, String::new(), "jotjam: cannot find itself to run a command".into()) };
     let child = Command::new(exe).args(argv).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let Ok(mut child) = child else { return (1, String::new(), "jotjam: cannot start a command".into()) };
     if let Some(mut pipe) = child.stdin.take() {
-        // a command that leaves before it reads its stdin (`jotjam add` with no source) must not end this server: the
-        // write then fails, with no signal
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
         let _ = pipe.write_all(stdin.as_bytes());
         drop(pipe);
@@ -139,104 +172,463 @@ fn run_captured(argv: &[String], stdin: &str) -> (i32, String, String) {
     }
 }
 
-/// ([texts], is_error) of one tool call: the answer first, then what jotjam said beside it (what the dictionary added,
-/// a note that it was not found), so a JSON answer stays plain JSON.
-fn call(name: &str, a: &Map<String, Value>) -> Result<(Vec<String>, bool), String> {
-    // an agent's text goes after `--`: a question that is or starts like an option (--json, --force) stays text
-    let s = |x: &str| x.to_string();
-    let scope: Vec<String> = if truthy(a.get("in")) { vec![s("--in"), text_of(a, "in")] } else { Vec::new() };
-    let number = |key: &str, flag: &str| -> Result<Vec<String>, String> {
-        if truthy(a.get(key)) { Ok(vec![s(flag), int_of(&a[key])?]) } else { Ok(Vec::new()) }
-    };
-    let argv: Vec<String> = match name {
-        "context" => [vec![s("context")], scope, number("budget", "--budget")?, vec![s("--"), text_of(a, "question")]].concat(),
-        "find" => [vec![s("find"), s("--json")], scope, vec![s("--"), text_of(a, "query")]].concat(),
-        "show" => {
-            let section = if truthy(a.get("section")) { vec![s("--section"), text_of(a, "section")] } else { Vec::new() };
-            [vec![s("show")], section, vec![s("--"), text_of(a, "note")]].concat()
-        }
-        "related" => vec![s("related"), s("--json"), s("--"), text_of(a, "note")],
-        "recent" => [vec![s("recent"), s("--json")], scope, number("days", "--days")?].concat(),
-        "terms" => [vec![s("terms"), s("--json")], scope].concat(),
-        "dict" => vec![s("dict"), s("--"), text_of(a, "word")],
-        "add" if tools().iter().any(|t| t["name"] == "add") => {
-            let (code, out, err) = run_captured(&[s("add"), s("--source"), text_of(a, "source"), s("--"), text_of(a, "note")], &text_of(a, "text"));
-            let said = crate::py::strip(&format!("{out}{err}")).to_string();
-            return Ok((vec![if said.is_empty() { s(if code == 0 { "committed" } else { "not written" }) } else { said }], code != 0));
-        }
-        "pending" => [vec![s("review"), s("--pending"), s("--json")], scope, number("limit", "--limit")?].concat(),
-        "review" if tools().iter().any(|t| t["name"] == "review") => {
-            let argv = [s("review"), s("--verdict"), text_of(a, "verdict"), s("--source"), text_of(a, "source"), s("--"), text_of(a, "entry")];
-            let (code, out, err) = run_captured(&argv, &text_of(a, "evidence"));
-            let said = crate::py::strip(&format!("{out}{err}")).to_string();
-            return Ok((vec![if said.is_empty() { s(if code == 0 { "recorded" } else { "not recorded" }) } else { said }], code != 0));
-        }
-        _ => return Ok((vec![format!("no tool named {name}")], true)),
-    };
-    let (code, out, err) = run_captured(&argv, "");
-    let (out, err) = (crate::py::strip(&out).to_string(), crate::py::strip(&err).to_string());
-    let said: Vec<String> = if err.is_empty() { Vec::new() } else { vec![err.clone()] };
-    if code == 0 {
-        return Ok(([vec![out], said].concat(), false));
+fn parse_scope(a: &Map<String, Value>) -> Result<Where, String> {
+    if !truthy(a.get("in")) {
+        return Ok(None);
     }
-    if code == 2 && !err.contains("notes are named") {   // nothing answers: an answer, not a failure
-        let told = if name == "context" { out } else { String::new() };   // no answer, yet whom to ask
-        let empty = SPEC["empty"].get(name).and_then(Value::as_str).unwrap_or("Nothing in the library answers that.");
-        return Ok(([vec![if told.is_empty() { s(empty) } else { told }], said].concat(), false));
+    let raw = text_of(a, "in");
+    let (shelf, folder) = raw.split_once(':').unwrap_or((&raw, ""));
+    let shelves = crate::base::shelves();
+    if !shelves.iter().any(|(n, _)| n == shelf) {
+        let names: Vec<String> = shelves.into_iter().map(|(n, _)| n).collect();
+        return Err(format!(
+            "jotjam: --in takes a shelf ({}), optionally :folder",
+            if names.is_empty() { "none registered".into() } else { names.join(", ") }
+        ));
     }
-    Ok((if said.is_empty() { vec![if out.is_empty() { format!("jotjam {} failed ({code})", argv[0]) } else { out }] } else { said }, true))
+    Ok(Some((shelf.to_string(), folder.trim_matches('/').to_string())))
 }
 
-/// The answer to one JSON-RPC message (None for a notification).
-fn reply(message: &Value) -> Option<Value> {
-    let asked = message.as_object();
-    let method = asked.and_then(|m| m.get("method")).and_then(Value::as_str);
-    let (Some(m), Some(method)) = (asked.filter(|m| m.get("jsonrpc") == Some(&json!("2.0"))), method) else {
-        let id = asked.and_then(|m| m.get("id")).cloned().unwrap_or(Value::Null);
-        return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32600, "message": "not a JSON-RPC 2.0 request"}}));
-    };
-    let id = m.get("id")?.clone();   // no id: a notification (initialized, cancelled …), no answer
-    let none = Map::new();
-    let params = m.get("params").and_then(Value::as_object).unwrap_or(&none);
-    let result = match method {
-        "initialize" => {
-            let versions = SPEC["versions"].as_array().unwrap();
-            let wanted = params.get("protocolVersion").filter(|v| versions.contains(v)).unwrap_or(&versions[0]);
-            json!({"protocolVersion": wanted, "capabilities": {"tools": {"listChanged": false}},
-                   "serverInfo": {"name": "jotjam", "version": INDEX_VERSION}, "instructions": SPEC["guide"]})
+fn not_one_msg(lib: &Library, name: &str, found: &[std::rc::Rc<crate::note::Note>]) -> String {
+    if found.is_empty() {
+        let near = lib.search(name, &None, Some(&Lexicon::new(lib)), 5);
+        let meant = near.iter().take(5).map(|(_, n)| format!("{} ({})", n.ref_, n.title)).collect::<Vec<_>>().join(", ");
+        format!(
+            "jotjam: 0 notes are named {}{}",
+            py::repr(name),
+            if near.is_empty() { String::new() } else { format!(": did you mean {meant}") }
+        )
+    } else {
+        format!(
+            "jotjam: {} notes are named {}: {}",
+            found.len(),
+            py::repr(name),
+            found.iter().take(8).map(|n| n.ref_.as_str()).collect::<Vec<_>>().join(", ")
+        )
+    }
+}
+
+fn string_list(a: &Map<String, Value>, key: &str) -> Vec<String> {
+    match a.get(key) {
+        Some(Value::Array(items)) => items.iter().map(py_str).map(|s| py::strip(&s).to_string()).filter(|s| !s.is_empty()).collect(),
+        Some(Value::String(s)) => s.split(',').map(|p| py::strip(p).to_string()).filter(|p| !p.is_empty()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+struct Server {
+    lib: Option<Library>,
+    data_version: i64,
+}
+
+impl Server {
+    fn new() -> Self {
+        Self { lib: None, data_version: -1 }
+    }
+
+    fn db_data_version(lib: &Library) -> i64 {
+        lib.db.query_row("pragma data_version", [], |r| r.get(0)).unwrap_or(0)
+    }
+
+    fn library(&mut self) -> Result<&mut Library, String> {
+        if self.lib.is_none() {
+            let mut lib = Library::open()?;
+            lib.sync(false)?;
+            self.data_version = Self::db_data_version(&lib);
+            self.lib = Some(lib);
+        } else if let Some(lib) = self.lib.as_mut() {
+            let dv = Self::db_data_version(lib);
+            if dv != self.data_version {
+                lib.clear_caches();
+                self.data_version = dv;
+            }
+            lib.shelves = crate::base::shelves();
+            lib.sync(false)?;
+            self.data_version = Self::db_data_version(lib);
         }
-        "ping" => json!({}),
-        "tools/list" => json!({"tools": tools()}),
-        "tools/call" => {
-            let name = params.get("name").map(py_str).unwrap_or_else(|| "None".into());
-            let (texts, error) = match params.get("arguments") {
-                Some(args) if truthy(Some(args)) && !args.is_object() => (
-                    vec![format!("jotjam failed: AttributeError: '{}' object has no attribute 'get'", match args {
-                        Value::Array(_) => "list",
-                        Value::String(_) => "str",
-                        Value::Bool(_) => "bool",
-                        Value::Number(n) if n.is_f64() => "float",
-                        _ => "int",
-                    })],
-                    true,
-                ),
-                args => match call(&name, args.and_then(Value::as_object).unwrap_or(&none)) {
-                    Ok(done) => done,
-                    Err(why) => (vec![why], true),   // a tool's failure is the agent's to read, not the session's end
-                },
+        Ok(self.lib.as_mut().unwrap())
+    }
+
+    fn wrap_output(&self, name: &str, code: i32, out: String, err: String) -> (Vec<String>, bool) {
+        let (out, err) = (py::strip(&out).to_string(), py::strip(&err).to_string());
+        let said: Vec<String> = if err.is_empty() { Vec::new() } else { vec![err.clone()] };
+        if code == 0 {
+            return ([vec![out], said].concat(), false);
+        }
+        if code == 2 && !err.contains("notes are named") {
+            let told = if matches!(name, "context" | "path" | "impact" | "graph" | "suggest_links") && !out.is_empty() {
+                out
+            } else {
+                String::new()
             };
-            json!({"content": texts.iter().map(|t| json!({"type": "text", "text": t})).collect::<Vec<_>>(), "isError": error})
+            let empty = SPEC["empty"].get(name).and_then(Value::as_str).unwrap_or("Nothing in the library answers that.");
+            return ([vec![if told.is_empty() { empty.to_string() } else { told }], said].concat(), false);
         }
-        other => return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("no method {other}")}})),
-    };
-    Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+        let body = if said.is_empty() {
+            vec![if out.is_empty() { format!("jotjam {name} failed ({code})") } else { out }]
+        } else {
+            said
+        };
+        (body, true)
+    }
+
+    fn in_process_context(&mut self, a: &Map<String, Value>) -> Result<(Vec<String>, bool), String> {
+        let at = match parse_scope(a) {
+            Ok(at) => at,
+            Err(e) => return Ok((vec![e], true)),
+        };
+        let question = text_of(a, "question");
+        let budget = if truthy(a.get("budget")) {
+            let s = int_of(&a["budget"])?;
+            let Some(b) = budget_of(&s) else {
+                return Ok((vec!["jotjam: usage: jotjam context [--in SHELF[:PATH]] [--budget TOKENS] [--format xml|md] [--json] <text>".into()], true));
+            };
+            b
+        } else {
+            CONTEXT_BUDGET
+        };
+        let fmt = if truthy(a.get("format")) { text_of(a, "format") } else { "xml".into() };
+        if py::strip(&question).is_empty() || !matches!(fmt.as_str(), "xml" | "md" | "json") {
+            return Ok((vec!["jotjam: usage: jotjam context [--in SHELF[:PATH]] [--budget TOKENS] [--format xml|md] [--json] <text>".into()], true));
+        }
+        let lib = match self.library() {
+            Ok(l) => l,
+            Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
+        };
+        lib.meaning.set(true);
+        let data = build_context(lib, &question, &at, budget, None, ROUTE_MOST, true);
+        let known = data.is_some();
+        let Some(data) = data.or_else(|| unknown_context(lib, &question, &at, budget)) else {
+            return Ok(self.wrap_output("context", 2, String::new(), String::new()));
+        };
+        let out = if fmt == "json" { to_compact_json(&data.json()) } else { render_context(&data, &fmt) };
+        Ok(self.wrap_output("context", if known { 0 } else { 2 }, out, String::new()))
+    }
+
+    fn in_process_find(&mut self, a: &Map<String, Value>) -> Result<(Vec<String>, bool), String> {
+        let at = match parse_scope(a) {
+            Ok(at) => at,
+            Err(e) => return Ok((vec![e], true)),
+        };
+        let query = text_of(a, "query");
+        if py::strip(&query).is_empty() {
+            return Ok((vec!["jotjam: usage: jotjam find [--in SHELF[:PATH]] [--json] <text>".into()], true));
+        }
+        let lib = match self.library() {
+            Ok(l) => l,
+            Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
+        };
+        let lexicon = Lexicon::new(lib);
+        let mut notes: Vec<String> = Vec::new();
+        let expanded = lexicon.expand(&query, &where_scope(&at));
+        if !expanded.is_empty() {
+            notes.push(clean(&format!("jotjam: also searched, from the library's dictionary: {}", described(&expanded))));
+        }
+        lib.meaning.set(true);
+        let hits = lib.search(&query, &at, Some(&lexicon), 20);
+        let meant: Vec<&str> = hits.iter().filter(|(_, n)| lib.meant(n.id).is_some()).map(|(_, n)| n.ref_.as_str()).collect();
+        if !meant.is_empty() {
+            let more = if meant.len() > 5 { format!(" and {} more", meant.len() - 5) } else { String::new() };
+            notes.push(clean(&format!("jotjam: found by meaning too: {}{more}", meant[..meant.len().min(5)].join(", "))));
+        }
+        log_gap(&query, hits.len());
+        let out = to_compact_json(&Value::Array(
+            hits.iter().map(|(score, n)| note_json(n, vec![("score", json!(round3(*score)))])).collect(),
+        ));
+        Ok(self.wrap_output("find", if hits.is_empty() { 2 } else { 0 }, out, notes.join("\n")))
+    }
+
+    fn in_process_related(&mut self, a: &Map<String, Value>) -> Result<(Vec<String>, bool), String> {
+        let name = text_of(a, "note");
+        let lib = match self.library() {
+            Ok(l) => l,
+            Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
+        };
+        let found = lib.matches(&name, None);
+        if found.len() != 1 {
+            let err = not_one_msg(lib, &name, &found);
+            return Ok(self.wrap_output("related", 2, String::new(), err));
+        }
+        let mut rows = Graph::new(lib).related(&found[0], 5);
+        rows.truncate(20);
+        let out = to_compact_json(&Value::Array(
+            rows.iter()
+                .map(|(m, w, why)| {
+                    let mut once: Vec<&String> = Vec::new();
+                    for r in why {
+                        if !once.contains(&r) {
+                            once.push(r);
+                        }
+                    }
+                    note_json(m, vec![("weight", json!(round3(*w))), ("why", json!(once))])
+                })
+                .collect(),
+        ));
+        Ok(self.wrap_output("related", if rows.is_empty() { 2 } else { 0 }, out, String::new()))
+    }
+
+    fn in_process_shelves(&mut self) -> Result<(Vec<String>, bool), String> {
+        let lib = match self.library() {
+            Ok(l) => l,
+            Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
+        };
+        let rows: Vec<Value> = lib
+            .shelves
+            .iter()
+            .map(|(name, root)| {
+                let remote = Command::new("git").arg("-C").arg(root).args(["remote", "get-url", "origin"]).output();
+                let remote = remote.map(|o| py::strip(&String::from_utf8_lossy(&o.stdout)).to_string()).unwrap_or_default();
+                json!({
+                    "name": name,
+                    "path": root.to_string_lossy(),
+                    "notes": lib.count(name).unwrap_or(0),
+                    "remote": if remote.is_empty() { Value::Null } else { json!(remote) }
+                })
+            })
+            .collect();
+        Ok(self.wrap_output("shelves", if rows.is_empty() { 2 } else { 0 }, to_compact_json(&Value::Array(rows)), String::new()))
+    }
+
+    fn in_process_links(&mut self, a: &Map<String, Value>) -> Result<(Vec<String>, bool), String> {
+        let name = text_of(a, "note");
+        let lib = match self.library() {
+            Ok(l) => l,
+            Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
+        };
+        let found = lib.matches(&name, None);
+        if found.len() != 1 {
+            return Ok((vec![not_one_msg(lib, &name, &found)], true));
+        }
+        let n = &found[0];
+        let g = Graph::new(lib);
+        let out_edges: Vec<Value> = g
+            .out_typed(n)
+            .into_iter()
+            .map(|e| json!({"ref": e.target.ref_, "title": e.target.title, "rel": e.rel, "section": e.section}))
+            .collect();
+        let back_edges: Vec<Value> = g
+            .back_typed(n, 2000)
+            .into_iter()
+            .map(|(m, rel, sec)| json!({"ref": m.ref_, "title": m.title, "rel": rel, "section": sec}))
+            .collect();
+        let unresolved: Vec<&String> = n.links.iter().filter(|l| lib.resolve(l, Some(&n.shelf)).is_none()).collect();
+        let obj = json!({"ref": n.ref_, "out": out_edges, "back": back_edges, "unresolved": unresolved});
+        Ok((vec![to_compact_json(&obj)], false))
+    }
+
+    fn in_process_map(&mut self, a: &Map<String, Value>) -> Result<(Vec<String>, bool), String> {
+        let name = text_of(a, "note");
+        let lib = match self.library() {
+            Ok(l) => l,
+            Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
+        };
+        let found = lib.matches(&name, None);
+        if found.len() != 1 {
+            return Ok((vec![not_one_msg(lib, &name, &found)], true));
+        }
+        let g = Graph::new(lib);
+        let (m, _) = map_of(lib, &g, &found[0]);
+        Ok((vec![to_compact_json(&m.json())], false))
+    }
+
+    fn call(&mut self, name: &str, a: &Map<String, Value>) -> Result<(Vec<String>, bool), String> {
+        // In-process hot path (warm Library + warm bge-m3 vector model + typed graph engine)
+        match name {
+            "context" => return self.in_process_context(a),
+            "find" => return self.in_process_find(a),
+            "related" => return self.in_process_related(a),
+            "shelves" => return self.in_process_shelves(),
+            "links" => return self.in_process_links(a),
+            "map" => return self.in_process_map(a),
+            "path" => {
+                let from = text_of(a, "from");
+                let to = text_of(a, "to");
+                let max_hops = if truthy(a.get("max_hops")) { int_of(&a["max_hops"])?.parse().unwrap_or(4) } else { 4 };
+                let lib = match self.library() {
+                    Ok(l) => l,
+                    Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
+                };
+                let (code, out, err) = run_path(lib, &from, &to, max_hops, true);
+                return Ok(self.wrap_output("path", code, out, err));
+            }
+            "impact" => {
+                let note = if truthy(a.get("note")) { Some(text_of(a, "note")) } else { None };
+                let files = string_list(a, "files");
+                let symbol = if truthy(a.get("symbol")) { Some(text_of(a, "symbol")) } else { None };
+                let depth = if truthy(a.get("depth")) { int_of(&a["depth"])?.parse().unwrap_or(2) } else { 2 };
+                let at = match parse_scope(a) {
+                    Ok(at) => at,
+                    Err(e) => return Ok((vec![e], true)),
+                };
+                if note.is_none() && files.is_empty() && symbol.is_none() {
+                    return Ok((vec!["impact requires at least one of: note, files, symbol".into()], true));
+                }
+                let lib = match self.library() {
+                    Ok(l) => l,
+                    Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
+                };
+                let (code, out, err) = run_impact(lib, note.as_deref(), &files, symbol.as_deref(), &at, depth, true);
+                return Ok(self.wrap_output("impact", code, out, err));
+            }
+            "chain" => {
+                let note = text_of(a, "note");
+                let lib = match self.library() {
+                    Ok(l) => l,
+                    Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
+                };
+                let (code, out, err) = run_chain(lib, &note, true);
+                return Ok(self.wrap_output("chain", code, out, err));
+            }
+            "graph" => {
+                let at = match parse_scope(a) {
+                    Ok(at) => at,
+                    Err(e) => return Ok((vec![e], true)),
+                };
+                let tag = if truthy(a.get("tag")) { Some(text_of(a, "tag")) } else { None };
+                let rel = if truthy(a.get("rel")) { Some(text_of(a, "rel")) } else { None };
+                let lib = match self.library() {
+                    Ok(l) => l,
+                    Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
+                };
+                let (code, out, err) = run_graph(lib, &at, tag.as_deref(), rel.as_deref(), true);
+                return Ok(self.wrap_output("graph", code, out, err));
+            }
+            "suggest_links" => {
+                let at = match parse_scope(a) {
+                    Ok(at) => at,
+                    Err(e) => return Ok((vec![e], true)),
+                };
+                let limit = if truthy(a.get("limit")) { int_of(&a["limit"])?.parse().unwrap_or(20) } else { 20 };
+                let lib = match self.library() {
+                    Ok(l) => l,
+                    Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
+                };
+                let (code, out, err) = run_suggest_links(lib, &at, limit, true);
+                return Ok(self.wrap_output("suggest_links", code, out, err));
+            }
+            _ => {}
+        }
+        // Remaining CLI-exact tools (fast, no vector load) and isolated write tools
+        let s = |x: &str| x.to_string();
+        let scope: Vec<String> = if truthy(a.get("in")) { vec![s("--in"), text_of(a, "in")] } else { Vec::new() };
+        let number = |key: &str, flag: &str| -> Result<Vec<String>, String> {
+            if truthy(a.get(key)) { Ok(vec![s(flag), int_of(&a[key])?]) } else { Ok(Vec::new()) }
+        };
+        let argv: Vec<String> = match name {
+            "show" => {
+                let section = if truthy(a.get("section")) { vec![s("--section"), text_of(a, "section")] } else { Vec::new() };
+                [vec![s("show")], section, vec![s("--"), text_of(a, "note")]].concat()
+            }
+            "recent" => [vec![s("recent"), s("--json")], scope, number("days", "--days")?].concat(),
+            "terms" => [vec![s("terms"), s("--json")], scope].concat(),
+            "dict" => vec![s("dict"), s("--"), text_of(a, "word")],
+            "tree" => [vec![s("tree"), s("--json")], scope, number("depth", "--depth")?].concat(),
+            "atlas" => [vec![s("atlas"), s("--json")], scope].concat(),
+            "add" if tools().iter().any(|t| t["name"] == "add") => {
+                let (code, out, err) = run_captured(&[s("add"), s("--source"), text_of(a, "source"), s("--"), text_of(a, "note")], &text_of(a, "text"));
+                let said = py::strip(&format!("{out}{err}")).to_string();
+                if let Some(lib) = self.lib.as_ref() {
+                    lib.clear_caches();
+                }
+                return Ok((vec![if said.is_empty() { s(if code == 0 { "committed" } else { "not written" }) } else { said }], code != 0));
+            }
+            "pending" => [vec![s("review"), s("--pending"), s("--json")], scope, number("limit", "--limit")?].concat(),
+            "review" if tools().iter().any(|t| t["name"] == "review") => {
+                let argv = [s("review"), s("--verdict"), text_of(a, "verdict"), s("--source"), text_of(a, "source"), s("--"), text_of(a, "entry")];
+                let (code, out, err) = run_captured(&argv, &text_of(a, "evidence"));
+                let said = py::strip(&format!("{out}{err}")).to_string();
+                if let Some(lib) = self.lib.as_ref() {
+                    lib.clear_caches();
+                }
+                return Ok((vec![if said.is_empty() { s(if code == 0 { "recorded" } else { "not recorded" }) } else { said }], code != 0));
+            }
+            _ => return Ok((vec![format!("no tool named {name}")], true)),
+        };
+        let (code, out, err) = run_captured(&argv, "");
+        Ok(self.wrap_output(name, code, out, err))
+    }
+
+    fn read_resource(&mut self, uri: &str) -> Result<Value, (i32, String)> {
+        match uri {
+            "jotjam://shelves" => {
+                let (texts, _) = self.in_process_shelves().map_err(|e| (-32603, e))?;
+                Ok(json!({"contents": [{"uri": uri, "mimeType": "application/json", "text": texts.first().cloned().unwrap_or_else(|| "[]".into())}]}))
+            }
+            "jotjam://atlas" => {
+                let (_, out, _) = run_captured(&["atlas".into(), "--json".into()], "");
+                let text = py::strip(&out);
+                Ok(json!({"contents": [{"uri": uri, "mimeType": "application/json", "text": if text.is_empty() { "[]" } else { text }}]}))
+            }
+            "jotjam://recent" => {
+                let (_, out, _) = run_captured(&["recent".into(), "--json".into(), "--days".into(), "7".into()], "");
+                let text = py::strip(&out);
+                Ok(json!({"contents": [{"uri": uri, "mimeType": "application/json", "text": if text.is_empty() { "[]" } else { text }}]}))
+            }
+            _ => Err((-32602, format!("unknown resource {uri}"))),
+        }
+    }
+
+    fn reply(&mut self, message: &Value) -> Option<Value> {
+        let asked = message.as_object();
+        let method = asked.and_then(|m| m.get("method")).and_then(Value::as_str);
+        let (Some(m), Some(method)) = (asked.filter(|m| m.get("jsonrpc") == Some(&json!("2.0"))), method) else {
+            let id = asked.and_then(|m| m.get("id")).cloned().unwrap_or(Value::Null);
+            return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32600, "message": "not a JSON-RPC 2.0 request"}}));
+        };
+        let id = m.get("id")?.clone();
+        let none = Map::new();
+        let params = m.get("params").and_then(Value::as_object).unwrap_or(&none);
+        let result = match method {
+            "initialize" => {
+                let versions = SPEC["versions"].as_array().unwrap();
+                let wanted = params.get("protocolVersion").filter(|v| versions.contains(v)).unwrap_or(&versions[0]);
+                json!({"protocolVersion": wanted,
+                       "capabilities": {"tools": {"listChanged": false}, "resources": {"listChanged": false}},
+                       "serverInfo": {"name": "jotjam", "version": INDEX_VERSION},
+                       "instructions": SPEC["guide"]})
+            }
+            "ping" => json!({}),
+            "tools/list" => json!({"tools": tools()}),
+            "resources/list" => json!({"resources": resources()}),
+            "resources/read" => {
+                let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
+                match self.read_resource(uri) {
+                    Ok(res) => res,
+                    Err((code, msg)) => return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": msg}})),
+                }
+            }
+            "tools/call" => {
+                let name = params.get("name").map(py_str).unwrap_or_else(|| "None".into());
+                let (texts, error) = match params.get("arguments") {
+                    Some(args) if truthy(Some(args)) && !args.is_object() => (
+                        vec![format!("jotjam failed: AttributeError: '{}' object has no attribute 'get'", match args {
+                            Value::Array(_) => "list",
+                            Value::String(_) => "str",
+                            Value::Bool(_) => "bool",
+                            Value::Number(n) if n.is_f64() => "float",
+                            _ => "int",
+                        })],
+                        true,
+                    ),
+                    args => match self.call(&name, args.and_then(Value::as_object).unwrap_or(&none)) {
+                        Ok(done) => done,
+                        Err(why) => (vec![why], true),
+                    },
+                };
+                json!({"content": texts.iter().map(|t| json!({"type": "text", "text": t})).collect::<Vec<_>>(), "isError": error})
+            }
+            other => return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("no method {other}")}})),
+        };
+        Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+    }
 }
 
-/// Serve the library to an agent as MCP tools over stdin/stdout (one JSON-RPC message a line), until stdin ends.
+/// Serve the library to an agent as MCP tools and resources over stdin/stdout (one JSON-RPC message a line), until stdin ends.
 pub fn cmd_mcp(args: &[String]) -> i32 {
     if !args.is_empty() {
         return fail("usage: jotjam mcp", 64);
     }
+    let mut server = Server::new();
     let (stdin, stdout) = (std::io::stdin(), std::io::stdout());
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
@@ -246,10 +638,10 @@ pub fn cmd_mcp(args: &[String]) -> i32 {
         let answer = match serde_json::from_str::<Value>(&line) {
             Err(_) => Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "not JSON"}})),
             Ok(Value::Array(batch)) => {
-                let answers: Vec<Value> = batch.iter().filter_map(reply).collect();
+                let answers: Vec<Value> = batch.iter().filter_map(|m| server.reply(m)).collect();
                 if answers.is_empty() { None } else { Some(Value::Array(answers)) }
             }
-            Ok(message) => reply(&message),
+            Ok(message) => server.reply(&message),
         };
         if let Some(answer) = answer {
             let mut out = String::new();

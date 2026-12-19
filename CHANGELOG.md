@@ -21,6 +21,11 @@ before 1.0, any version may change a command's output or the index (which rebuil
     search is active and returned zero semantic hits.
   - File-aware recall: `jotjam recall --files <path,...>` and `jotjam recall --hook-tool` (`PostToolUse`/`PreToolUse`)
     surface decisions and cases referencing files being read or edited, once per note per session.
+- With the meaning search on, a note whose current text has no vectors yet (written since, or a build cut short)
+  keeps the place the word search gave it in `find` and `context`, in place of falling below every note found by
+  meaning and out of the context: a store half built no longer finds less than no store at all.
+- `jotjam context` shows each answering note's best passage before any note's second: one long note no longer
+  leaves the other answers with nothing shown.
 - `jotjam recall` (and the prompt hook) brings up more of what a report names: an error code written as a number
   (`4001733`) names the notes whose header lists it in `codes`, and two or more identifiers that many notes hold
   (a host leg and an environment) name together the few notes that hold them all. One such identifier alone, or

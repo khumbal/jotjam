@@ -15,6 +15,23 @@ static TYPED_LINK: LazyLock<Regex> = LazyLock::new(|| {
 });
 static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(#{1,4})[ \t]+(.+?)[ \t]*$").unwrap());
 static FENCE_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]*(`{3,}|~{3,})").unwrap());
+/// A note's twelve heaviest terms, space-joined: a name's term counts three more; ties by where a term first stood.
+pub(crate) fn top_terms(body_terms: &[String], name_terms: &[String]) -> String {
+    let mut weight: Vec<(&str, u32)> = Vec::new();
+    let mut at: HashMap<&str, usize> = HashMap::new();
+    for (t, add) in body_terms.iter().map(|t| (t, 1)).chain(name_terms.iter().map(|t| (t, 3))) {
+        match at.get(t.as_str()) {
+            Some(&k) => weight[k].1 += add,
+            None => {
+                at.insert(t.as_str(), weight.len());
+                weight.push((t.as_str(), add));
+            }
+        }
+    }
+    weight.sort_by(|a, b| b.1.cmp(&a.1));
+    weight.iter().take(12).map(|(t, _)| *t).collect::<Vec<_>>().join(" ")
+}
+
 /// The heading of a section that points to the sources to open (a symptom's "where to fix" points into the code
 /// too); Python's re.I reads İ and ı as i.
 pub(crate) static READ_AT: LazyLock<Regex> =
@@ -318,20 +335,7 @@ pub fn analyze(rel: &str, full: &Path, known: Option<&str>, cutter: Option<&crat
             .collect::<Vec<_>>()
             .join(" "),
     );
-    // the note's twelve heaviest terms: a name's term counts three more; ties by where a term first stood
-    let mut weight: Vec<(&str, u32)> = Vec::new();
-    let mut at: HashMap<&str, usize> = HashMap::new();
-    for (t, add) in body_terms.iter().map(|t| (t, 1)).chain(name_terms.iter().map(|t| (t, 3))) {
-        match at.get(t.as_str()) {
-            Some(&k) => weight[k].1 += add,
-            None => {
-                at.insert(t.as_str(), weight.len());
-                weight.push((t.as_str(), add));
-            }
-        }
-    }
-    weight.sort_by(|a, b| b.1.cmp(&a.1));
-    let top = weight.iter().take(12).map(|(t, _)| *t).collect::<Vec<_>>().join(" ");
+    let top = top_terms(&body_terms, &name_terms);
     let listed = meta.list("sources");
     let sources = sorted_set(
         listed

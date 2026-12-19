@@ -335,3 +335,28 @@ fn test_curate_audits_duplicates_missing_read_at_malformed_meta_and_mcp() {
     let mcp_c = parse(got.at(1)["result"]["content"][0]["text"].as_str().unwrap());
     assert_eq!(mcp_c["malformed_meta"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn test_curate_does_not_call_two_notes_alike_for_what_their_where_to_read_shares() {
+    let t = T::new();
+    // the same pointers, twice over, outweigh each note's own few words among its heaviest terms
+    let read_at = "### อ่านที่ไหน\n\
+                   - warehouse gateway scheduler listed in backend monorepo upstream branch snapshot\n\
+                   - warehouse gateway scheduler checked in backend monorepo upstream branch snapshot\n";
+    note(
+        &t.work,
+        "projects/c2/decisions/a.md",
+        &format!("---\ntitle: invoices round half up\ntags: [decision]\nas_of: 2026-12-10\n---\n\nTotals keep two decimals.\n\n{read_at}"),
+    );
+    note(
+        &t.work,
+        "projects/c2/decisions/b.md",
+        &format!("---\ntitle: sessions expire overnight\ntags: [decision]\nas_of: 2026-12-11\n---\n\nLogins end at midnight.\n\n{read_at}"),
+    );
+    let (code, out) = t.run(&["curate", "--in", "work:projects/c2", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let c = parse(&out);
+    assert_eq!(c["content_notes"], json!(2));
+    assert_eq!(c["near_duplicates"], json!([]), "{out}");
+    assert_eq!(c["missing_where_to_read"], json!([]), "{out}");
+}

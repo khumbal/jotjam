@@ -1,6 +1,7 @@
 //! Reading for an agent: the passages that answer, their budget, coverage, routes, the tagged block.
 //! As `kb/context.py`.
 
+use crate::analyze::READ_AT;
 use crate::base::has_thai;
 use crate::codes::{code_meaning, codes_in, is_employee, label_meaning};
 use crate::common::{
@@ -16,12 +17,10 @@ use crate::read::{library, Cmd};
 use crate::search::{scope_name, where_scope, Where};
 use crate::text::{find_words, is_stop, lower_str, norm, phrase, run_of, terms, units, STOP_TH};
 use indexmap::IndexMap;
-use regex::Regex;
 use rusqlite::types::Value as Sql;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::LazyLock;
 
 /// Tokens (estimated) for `jotjam context` unless --budget says otherwise.
 pub const CONTEXT_BUDGET: i64 = 4_000;
@@ -159,9 +158,6 @@ impl RouteMost {
 pub const ROUTE_MOST: RouteMost = RouteMost { owner: 2, fix_in: 3, ask: 4 };
 /// A value longer than this is cut; its note has it whole.
 const ROUTE_CHARS: usize = 160;
-// a section that points to the sources to open (a symptom's "where to fix" points into the code too); Python's
-// re.I reads İ and ı as i
-static READ_AT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:where to (?:read|f[iİı]x)|อ่านที่ไหน|แก้ที่ไหน)").unwrap());
 /// A recall's route: the gist, so the note's text still fits.
 pub const RECALL_ROUTE: RouteMost = RouteMost { owner: 2, fix_in: 1, ask: 2 };
 /// A recall shows what a thing is before whom to ask (its route says that).

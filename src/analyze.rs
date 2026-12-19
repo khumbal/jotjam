@@ -15,6 +15,8 @@ static TYPED_LINK: LazyLock<Regex> = LazyLock::new(|| {
 });
 static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(#{1,4})[ \t]+(.+?)[ \t]*$").unwrap());
 static FENCE_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]*(`{3,}|~{3,})").unwrap());
+/// The heading of a section that points to the sources to open (a symptom's "where to fix" points into the code
+/// too); Python's re.I reads İ and ı as i.
 pub(crate) static READ_AT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)(?:where to (?:read|f[iİı]x)|อ่านที่ไหน|แก้ที่ไหน)").unwrap());
 static SECTION_LINE: LazyLock<Regex> =

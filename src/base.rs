@@ -181,6 +181,34 @@ fn unquote(value: &str) -> String {
     v.to_string()
 }
 
+/// The items of an inline list `a, "b, c", d`, cut at the commas outside quotes: a quote opens only at an item's
+/// start and a `\` inside double quotes keeps the next character. A quote that never closes is no quote, so the
+/// text is cut at every comma.
+fn inline_items(inner: &str) -> Vec<&str> {
+    let (mut items, mut from, mut quote, mut at_start) = (Vec::new(), 0, None, true);
+    let mut chars = inner.char_indices();
+    while let Some((k, c)) = chars.next() {
+        match quote {
+            Some('"') if c == '\\' => {
+                chars.next();
+            }
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == ',' => {
+                items.push(&inner[from..k]);
+                (from, at_start) = (k + 1, true);
+            }
+            None if at_start && (c == '"' || c == '\'') => (quote, at_start) = (Some(c), false),
+            None => at_start = at_start && py::is_space(c),
+        }
+    }
+    if quote.is_some() {
+        return inner.split(',').collect();
+    }
+    items.push(&inner[from..]);
+    items
+}
+
 /// Where the frontmatter of `text` (which starts `---\n`) ends: (start of the closing `---` line, the end of that
 /// line before its newline), as `^---[ \t]*$` searched from the fourth character.
 pub fn fence_end(text: &str, from: usize) -> Option<(usize, usize)> {
@@ -237,7 +265,8 @@ pub fn parse(text: &str) -> (Meta, String) {
         }
         let value = py::strip(value);
         let value = if value.starts_with('[') && value.ends_with(']') && value.len() >= 2 {
-            Val::L(value[1..value.len() - 1].split(',').filter(|v| !py::strip(v).is_empty()).map(unquote).collect())
+            let items = inline_items(&value[1..value.len() - 1]);
+            Val::L(items.into_iter().filter(|v| !py::strip(v).is_empty()).map(unquote).collect())
         } else {
             Val::S(unquote(value))
         };

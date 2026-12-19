@@ -34,6 +34,12 @@ fn frontmatter_reads_inline_and_block_lists_quotes_crlf_and_bom() {
     let (meta, _) = parse("---\ntitle: \"a: b #c\"\naliases:\n- \"#BUG-33\"\n- \"say \\\"hi\\\" \\\\ there\"\n- \"[x]\"\n---\n");
     assert_eq!(meta.get("title").cloned(), word("a: b #c"));
     assert_eq!(meta.list("aliases"), ["#BUG-33", "say \"hi\" \\ there", "[x]"]);
+    // a comma inside a quoted item of an inline list does not cut it; a quote that never closes is no quote
+    let (meta, _) = parse(
+        "---\nsources: [\"RULES.md § 2, paragraph 'the lead\\\"s', at main\", 'x, y', it's, z]\naliases: [\"a, b, c]\n---\n",
+    );
+    assert_eq!(meta.list("sources"), ["RULES.md § 2, paragraph 'the lead\"s', at main", "x, y", "it's", "z"]);
+    assert_eq!(meta.list("aliases"), ["\"a", "b", "c"]);
 }
 
 #[test]

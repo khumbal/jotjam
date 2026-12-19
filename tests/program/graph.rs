@@ -124,6 +124,33 @@ fn test_graph_subgraph_and_suggest_links_discover_orphans() {
 }
 
 #[test]
+fn test_suggest_links_counts_neither_a_number_nor_a_term_most_of_the_scope_holds() {
+    let t = T::new();
+    // every note is dated 2026 and says "platform"; only the first two share words of their own
+    let notes = [
+        ("2026-12-01-ledger-close", "ledger close", "The ledger reconciles nightly; reconciles ledger totals."),
+        ("2026-12-02-ledger-audit", "ledger audit", "Auditors reconciles the ledger; reconciles ledger entries."),
+        ("2026-12-03-badge-printing", "badge printing", "Visitors receive laminated cards."),
+        ("2026-12-04-parking-rota", "parking rota", "Spaces rotate weekly among staff."),
+        ("2026-12-05-kitchen-hours", "kitchen hours", "Lunch service ends early on Fridays."),
+    ];
+    for (stem, title, text) in notes {
+        note(
+            &t.work,
+            &format!("projects/c3/decisions/{stem}.md"),
+            &format!("---\ntitle: {title}\ntags: [decision]\nas_of: 2026-12-13\n---\n\nPlatform platform platform. {text}\n"),
+        );
+    }
+    let (code, out) = t.run(&["suggest-links", "--in", "work:projects/c3", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let sug = parse(&out);
+    assert_eq!(sug.as_array().unwrap().len(), 1, "{out}");
+    assert!(sug[0]["from"].as_str().unwrap().contains("ledger"), "{out}");
+    assert!(sug[0]["to"].as_str().unwrap().contains("ledger"), "{out}");
+    assert!(!out.contains("key term: 2026") && !out.contains("key term: platform"), "{out}");
+}
+
+#[test]
 fn test_mcp_exposes_graph_tools_and_resources_in_process() {
     let t = T::new();
     note(

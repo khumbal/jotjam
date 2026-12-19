@@ -844,6 +844,9 @@ impl<'a> Graph<'a> {
                 by_folder.entry(format!("{}:projects/{}", n.shelf, parts[1])).or_default().push(n.id);
             }
         }
+        // a number names no subject, and a term more than half the notes in scope hold is the scope's own word, not
+        // a tie between two of them (a term only two notes hold is always that pair's)
+        by_term.retain(|t, ids| !t.chars().all(char::is_numeric) && (ids.len() <= 2 || ids.len() * 2 <= notes.len()));
         record_group(by_file, 3.0, "shared code file");
         record_group(by_sym, 2.0, "shared symbol");
         record_group(by_code, 2.5, "shared code");

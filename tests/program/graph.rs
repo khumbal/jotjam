@@ -260,3 +260,78 @@ fn test_mcp_warm_cache_invalidates_after_add_and_rejects_bad_scope() {
         got.at(4)
     );
 }
+
+#[test]
+fn test_add_accepts_typed_frontmatter_and_emits_quality_hints() {
+    let t = T::new();
+    note(
+        &t.work,
+        "projects/p1/research/deposit-law.md",
+        "---\ntitle: hotel deposit legal rules\ntags: [research]\nas_of: 2026-12-10\n---\n\n\
+         Security deposit refund deadlines and folio separation rules for guest stays.\n",
+    );
+    t.committed();
+
+    // 1. Typed relation keys (backed_by, affects) are accepted on new note creation and indexed in edge table,
+    // while superseded_by and as_of remain rejected.
+    let body = "---\ntitle: folio deposit policy\ntags: [decision]\nbacked_by:\n- \"[[hotel deposit legal rules]]\"\n---\n\n\
+                Keep deposit outside the main folio and reconcile at checkout.\n\n### อ่านที่ไหน\n- src/lib/folio.ts\n";
+    let (code, _) = t.jj(&["add", "work:projects/p1/decisions/folio-deposit.md", "--source", "test"]).stdin(body).go();
+    assert_eq!(code, 0, "{}", t.err());
+
+    let (p_code, p_out) = t.run(&["path", "folio deposit policy", "hotel deposit legal rules", "--json"]);
+    assert_eq!(p_code, 0, "{p_out}");
+    assert_eq!(parse(&p_out)["hops"][0]["rel"], json!("backed_by"));
+
+    // superseded_by is still owner-only on jotjam add
+    let (bad_code, _) = t
+        .jj(&["add", "work:projects/p1/decisions/bad.md", "--source", "test"])
+        .stdin("---\ntitle: bad\nsuperseded_by: \"[[folio deposit policy]]\"\n---\n\nText.\n")
+        .go();
+    assert_eq!(bad_code, 64);
+
+    // 2. Writing a near-duplicate note without links or Where-to-read emits non-blocking hints on stderr
+    let dup_body = "---\ntitle: folio deposit policy guidelines\ntags: [decision]\n---\n\n\
+                    Keep deposit outside the main folio and reconcile every guest checkout balance carefully in src/lib/folio.ts \
+                    so that accounting reports stay consistent across all shifts and daily closes without manual rework.\n";
+    let (dup_code, _) = t.jj(&["add", "work:projects/p1/decisions/folio-deposit-dup.md", "--source", "test"]).stdin(dup_body).go();
+    assert_eq!(dup_code, 0, "{}", t.err());
+    let stderr = t.err();
+    assert!(stderr.contains("hint: similar note exists"), "expected duplicate hint: {stderr}");
+    assert!(stderr.contains("hint: no [[links]] yet"), "expected missing link hint: {stderr}");
+    assert!(stderr.contains("hint: mentions code without"), "expected missing Where-to-read hint: {stderr}");
+}
+
+#[test]
+fn test_curate_audits_duplicates_missing_read_at_malformed_meta_and_mcp() {
+    let t = T::new();
+    note(
+        &t.work,
+        "projects/c1/decisions/d1.md",
+        "---\ntitle: payment retry backoff rule\ntags: [decision]\nas_of: 2026-12-10\nsources:\n- \"\\\"legacy broken quote\"\n---\n\n\
+         Retry failed payments three times with exponential backoff and idempotency key.\n",
+    );
+    note(
+        &t.work,
+        "projects/c1/decisions/d2.md",
+        "---\ntitle: payment retry backoff policy\ntags: [decision]\nas_of: 2026-12-11\n---\n\n\
+         Retry failed payments three times with exponential backoff and idempotency key.\n\n### อ่านที่ไหน\n- src/retry.rs\n",
+    );
+    let (code, out) = t.run(&["curate", "--in", "work:projects/c1", "--json"]);
+    assert_eq!(code, 0, "{out}");
+    let c = parse(&out);
+    assert_eq!(c["content_notes"], json!(2));
+    assert!(!c["near_duplicates"].as_array().unwrap().is_empty(), "{out}");
+    assert_eq!(c["missing_where_to_read"].as_array().unwrap().len(), 1, "{out}");
+    assert_eq!(c["missing_where_to_read"][0]["ref"], json!("work:projects/c1/decisions/d1.md"));
+    assert_eq!(c["malformed_meta"].as_array().unwrap().len(), 1, "{out}");
+    assert_eq!(c["malformed_meta"][0]["key"], json!("sources"));
+    assert_eq!(c["orphans"].as_array().unwrap().len(), 2, "{out}");
+    assert_eq!(c["missing_bilingual_aliases"].as_array().unwrap().len(), 2, "{out}");
+
+    // Also exposed in-process via MCP
+    let got = t.mcp(&[call(1, "curate", json!({"in": "work:projects/c1"}))], &[]);
+    assert_eq!(got.at(1)["result"]["isError"], json!(false), "{}", got.at(1));
+    let mcp_c = parse(got.at(1)["result"]["content"][0]["text"].as_str().unwrap());
+    assert_eq!(mcp_c["malformed_meta"].as_array().unwrap().len(), 1);
+}

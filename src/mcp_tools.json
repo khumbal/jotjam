@@ -454,6 +454,22 @@
    "annotations": {
     "readOnlyHint": true
    }
+  },
+  {
+   "name": "curate",
+   "description": "Audit note quality and structure for a scope: near-duplicate candidates, notes missing a Where to read section, malformed frontmatter quotes, orphan notes, suggested typed links, missing bilingual aliases, and notes with untyped links only, as JSON.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "in": {
+      "type": "string",
+      "description": "SHELF or SHELF:folder."
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true
+   }
   }
  ],
  "empty": {

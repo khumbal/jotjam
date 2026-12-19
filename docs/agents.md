@@ -91,7 +91,7 @@ uses `AGENTS.md` and the `jotjam mcp` line below instead.
 (and loaded meaning-search model, when enabled) in-process across the session while syncing incrementally with git
 and invalidating in-memory caches whenever another process writes to the index. Tools are named as the commands:
 `context` (`format: xml|md|json`), `find`, `show`, `related`, `recent`, `terms`, `dict`, `shelves`, `links`, `map`,
-`tree`, `atlas`, `path`, `impact`, `chain`, `graph`, `suggest_links`, `pending`, and the two that write: `add`
+`tree`, `atlas`, `path`, `impact`, `chain`, `graph`, `suggest_links`, `curate`, `pending`, and the two that write: `add`
 (append only, secrets refused) and `review` (a verdict on another agent's entry); `JOTJAM_MCP_WRITE=off` leaves those
 two out. Read-only resources are exposed at `jotjam://shelves`, `jotjam://atlas`, and `jotjam://recent`. It tells the
 agent at connection how to use them, and each call reads the shelves as they are then. It is tested

@@ -60,7 +60,7 @@ fn cmd_index(args: &[String]) -> i32 {
 }
 
 /// Every command, by name.
-const COMMANDS: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "review", "new", "init", "vectors", "path", "impact", "chain", "graph", "suggest-links"];
+const COMMANDS: &[&str] = &["index", "find", "related", "mcp", "context", "shelves", "show", "links", "recent", "dict", "terms", "lint", "map", "atlas", "tree", "recall", "eval", "add", "review", "new", "init", "vectors", "path", "impact", "chain", "graph", "suggest-links", "curate"];
 fn main() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);   // `jotjam find … | head`: the reader has what it wanted
@@ -99,6 +99,7 @@ fn main() {
         "chain" => graph_cmd::cmd_chain(rest),
         "graph" => graph_cmd::cmd_graph(rest),
         "suggest-links" => graph_cmd::cmd_suggest_links(rest),
+        "curate" => graph_cmd::cmd_curate(rest),
         "--version" | "-V" => {
             println!("jotjam {}", env!("CARGO_PKG_VERSION"));
             Ok(0)

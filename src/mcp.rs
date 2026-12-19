@@ -7,7 +7,7 @@
 use crate::common::{clean, described, fail, log_gap, note_json, round3};
 use crate::context::{budget_of, build_context, render_context, unknown_context, CONTEXT_BUDGET, ROUTE_MOST};
 use crate::graph::Graph;
-use crate::graph_cmd::{run_chain, run_graph, run_impact, run_path, run_suggest_links};
+use crate::graph_cmd::{run_chain, run_curate, run_graph, run_impact, run_path, run_suggest_links};
 use crate::index::{Library, INDEX_VERSION};
 use crate::lexicon::Lexicon;
 use crate::pages::map_of;
@@ -256,7 +256,8 @@ impl Server {
             return ([vec![out], said].concat(), false);
         }
         if code == 2 && !err.contains("notes are named") {
-            let told = if matches!(name, "context" | "path" | "impact" | "graph" | "suggest_links") && !out.is_empty() {
+            let keeps_out = matches!(name, "context" | "path" | "impact" | "graph" | "suggest_links" | "curate");
+            let told = if keeps_out && !out.is_empty() {
                 out
             } else {
                 String::new()
@@ -505,6 +506,18 @@ impl Server {
                 };
                 let (code, out, err) = run_suggest_links(lib, &at, limit, true);
                 return Ok(self.wrap_output("suggest_links", code, out, err));
+            }
+            "curate" => {
+                let at = match parse_scope(a) {
+                    Ok(at) => at,
+                    Err(e) => return Ok((vec![e], true)),
+                };
+                let lib = match self.library() {
+                    Ok(l) => l,
+                    Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
+                };
+                let (code, out, err) = run_curate(lib, &at, true);
+                return Ok(self.wrap_output("curate", code, out, err));
             }
             _ => {}
         }

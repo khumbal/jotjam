@@ -6,7 +6,8 @@
 
 use crate::base::{self, is_shelf_name, parse, Meta, ROOT_FILES};
 use crate::codes::{codes_in, undefined_codes, undefined_line};
-use crate::common::{clean, fail, free_text, is_reference, option, today, Usage, DEFUSED};
+use crate::analyze::READ_AT;
+use crate::common::{clean, fail, free_text, is_reference, option, title_words, today, Usage, DEFUSED};
 use crate::graph::LINK;
 use crate::index::Library;
 use crate::lint::secrets_in;
@@ -27,8 +28,12 @@ use std::sync::LazyLock;
 /// Who owns a subject, where it is fixed, whom to ask about what: `ROUTE` of jotjam/context.py, kept here until the
 /// context is ported.
 const ROUTE: [&str; 3] = ["owner", "fix_in", "ask"];
-/// The keys a new note's header may take: these, then the route.
+/// The keys a new note's header may take: these, the route, and typed relation keys (`superseded_by` stays owner-only).
 const HEADER_OWN: [&str; 5] = ["title", "aliases", "codes", "tags", "sources"];
+const HEADER_TYPED: [&str; 11] = [
+    "depends_on", "calls", "governed_by", "constrained_by", "backed_by", "evidence",
+    "affects", "implements", "supersedes", "conflicts_with", "relates_to",
+];
 
 /// Python's `\w` and `\s`, inside a class (Rust's `\w` takes combining marks too, its `\s` not the separators
 /// U+001C to U+001F).
@@ -497,7 +502,7 @@ fn own_repo(w: &Writer, shelf: &str) -> Option<String> {
 }
 
 fn header_keys() -> Vec<&'static str> {
-    HEADER_OWN.iter().chain(ROUTE.iter()).copied().collect()
+    HEADER_OWN.iter().chain(ROUTE.iter()).chain(HEADER_TYPED.iter()).copied().collect()
 }
 
 /// (the keys of a frontmatter block that opens the text, or None; the text after it).
@@ -529,13 +534,13 @@ fn header_of(meta: Option<&Meta>, path: &Path) -> String {
     };
     let title = one(&meta.map(|m| m.text_or_empty("title")).unwrap_or_default());
     let mut lines = vec![format!("title: {}", if title.is_empty() { stem_of(path) } else { title })];
-    for key in ["aliases", "codes", "tags", "as_of", "sources"].into_iter().chain(ROUTE) {
+    for key in ["aliases", "codes", "tags", "as_of", "sources"].into_iter().chain(ROUTE).chain(HEADER_TYPED) {
         if key == "as_of" {
             lines.push(format!("as_of: {}", today()));
             continue;
         }
         let items: Vec<String> = meta.map(|m| m.list(key)).unwrap_or_default().iter().map(|v| one(v)).filter(|v| !v.is_empty()).collect();
-        if items.is_empty() && (key == "codes" || ROUTE.contains(&key)) {
+        if items.is_empty() && (key == "codes" || ROUTE.contains(&key) || HEADER_TYPED.contains(&key)) {
             continue;
         }
         lines.push(if items.is_empty() {
@@ -784,8 +789,69 @@ fn add_item(w: &Writer, name: &str, text: &str, what: &str) -> Result<(String, I
     if let Some(why) = why {
         return Err((why, 1));
     }
+    quality_hints(w, &shelf, &path, note.as_deref(), &body, meta.as_ref());
     let header = if note.is_some() { None } else { Some(header_of(meta.as_ref(), &path)) };
     Ok((shelf, Item { note, path, body, header }))
+}
+
+/// Non-blocking quality hints on stderr when writing substantial notes:
+/// near-duplicate detection (new notes), missing links (new notes), and code mentions without `Where to read`.
+fn quality_hints(w: &Writer, shelf: &str, path: &Path, note: Option<&Note>, body: &str, meta: Option<&Meta>) {
+    let stem = stem_of(path);
+    let is_ref_meta = meta.is_some_and(|m| {
+        m.list("tags").iter().any(|t| matches!(t.to_lowercase().as_str(), "moc" | "glossary"))
+    });
+    if stem == "glossary" || stem == "index" || is_ref_meta || note.is_some_and(is_reference) {
+        return;
+    }
+    let word_count = body.split_whitespace().count();
+    if word_count < 12 {
+        return;
+    }
+    let rel = rel_of(w.root(shelf), path);
+    // Scope to same project folder (`projects/<p>`) when under projects/, else the shelf.
+    let scope_folder = {
+        let parts: Vec<&str> = rel.split('/').collect();
+        if parts.len() >= 2 && parts[0] == "projects" {
+            format!("projects/{}", parts[1])
+        } else {
+            String::new()
+        }
+    };
+    let at = Some((shelf.to_string(), scope_folder));
+    if note.is_none() {
+        let title = meta
+            .map(|m| m.text_or_empty("title"))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| stem.replace('-', " "));
+        let new_words = title_words(&title);
+        let probe = format!("{title} {}", body.chars().take(180).collect::<String>());
+        let lib = w.lib();
+        let hits = lib.search(&probe, &at, None, 4);
+        let non_ref: Vec<_> = hits.into_iter().filter(|(_, n)| !is_reference(n)).collect();
+        if let Some((top_sc, best)) = non_ref.first() {
+            let best_words = title_words(&best.title);
+            let shared = new_words.intersection(&best_words).count();
+            let union = (new_words.len() + best_words.len()).saturating_sub(shared);
+            let title_jaccard = if union > 0 { shared as f64 / union as f64 } else { 0.0 };
+            if (shared >= 2 && title_jaccard >= 0.5) || *top_sc >= 25.0 {
+                eprintln!(
+                    "jotjam: hint: similar note exists ({} \"{}\") — consider appending there or linking [[{}]]",
+                    best.ref_, best.title, best.title
+                );
+            }
+        }
+        let has_typed_meta = meta.is_some_and(|m| HEADER_TYPED.iter().any(|k| !m.list(k).is_empty()));
+        if word_count >= 25 && LINK.find(body).is_none() && !has_typed_meta && !non_ref.is_empty() {
+            let refs: Vec<&str> = non_ref.iter().take(2).map(|(_, n)| n.ref_.as_str()).collect();
+            eprintln!("jotjam: hint: no [[links]] yet — related: {}", refs.join(", "));
+        }
+    }
+    if word_count >= 25 && (CODE_CITE.is_match(body) || body.contains("src/")) {
+        if !body.lines().any(|l| l.trim_start().starts_with('#') && READ_AT.is_match(l)) {
+            eprintln!("jotjam: hint: mentions code without a '### อ่านที่ไหน' (Where to read) section");
+        }
+    }
 }
 
 /// Why new text may not be written because a reader could not tell what its codes are, else None. A glossary is

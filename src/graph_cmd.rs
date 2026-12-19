@@ -1,17 +1,20 @@
-//! Graph & relationship commands: `path`, `impact`, `chain`, `graph`, `suggest-links`.
+//! Graph, relationship, and curation commands: `path`, `impact`, `chain`, `graph`, `suggest-links`, `curate`.
 //! Each command exposes a `run_*(&Library, …) -> (i32, String, String)` helper so both the CLI
 //! and the in-process MCP server share the exact same implementation without spawning subprocesses.
 
-use crate::common::{bad_in, clean, fail, flag, note_json, option, round3, scoped, Usage};
+use crate::analyze::READ_AT;
+use crate::base::has_thai;
+use crate::common::{bad_in, clean, fail, flag, is_reference, note_json, option, round3, scoped, title_words, Usage};
 use crate::context::{route_line, route_of, ROUTE_MOST};
 use crate::graph::{Graph, ImpactEntry};
 use crate::index::Library;
 use crate::mcp::dumps;
+use crate::note::as_list;
 use crate::py;
 use crate::read::{library, not_one, Cmd};
 use crate::search::Where;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
 
 fn to_json(v: &Value) -> String {
@@ -534,6 +537,250 @@ pub fn cmd_suggest_links(args: &[String]) -> Cmd {
         Err(code) => return Ok(code),
     };
     let (code, out, err) = run_suggest_links(&lib, &at, limit, as_json);
+    if !out.is_empty() {
+        println!("{out}");
+    }
+    if !err.is_empty() {
+        eprintln!("{err}");
+    }
+    Ok(code)
+}
+
+fn has_malformed_quote(val: &str) -> bool {
+    let v = py::strip(val);
+    if v.is_empty() {
+        return false;
+    }
+    let starts_q = v.starts_with('"') || v.starts_with("\\\"");
+    let ends_q = v.ends_with('"');
+    // Unmatched quote at either end, or literal escaped quote inside a parsed YAML value
+    (starts_q != ends_q) || v.contains("\\\"")
+}
+
+/// Read-only structural & data-quality audit for a shelf or folder: near-duplicates, missing `Where to read`,
+/// malformed quoted frontmatter, orphans, missing typed links, and missing bilingual aliases.
+pub fn run_curate(lib: &Library, at: &Where, as_json: bool) -> (i32, String, String) {
+    let g = Graph::new(lib);
+    let sg = g.subgraph(at, None, None);
+    if sg.nodes.is_empty() {
+        if as_json {
+            return (
+                2,
+                to_json(&json!({
+                    "notes": 0,
+                    "near_duplicates": [],
+                    "missing_where_to_read": [],
+                    "malformed_meta": [],
+                    "orphans": [],
+                    "suggested_links": [],
+                    "missing_bilingual_aliases": [],
+                    "untyped_links_only": {"count": 0, "notes": []},
+                })),
+                String::new(),
+            );
+        }
+        return (2, String::new(), "jotjam: no notes in scope".into());
+    }
+    let content_notes: Vec<Rc<crate::note::Note>> = sg.nodes.iter().filter(|n| !is_reference(n)).cloned().collect();
+
+    // 1. Near-duplicate detection (title overlap or rare-term Jaccard, excluding notes already in a supersession pair)
+    let mut superseded_pairs: HashSet<(i64, i64)> = HashSet::new();
+    for (a, b, r, _) in &sg.edges {
+        if r == "superseded_by" || r == "supersedes" {
+            let pair = if a.id < b.id { (a.id, b.id) } else { (b.id, a.id) };
+            superseded_pairs.insert(pair);
+        }
+    }
+    let title_sets: Vec<HashSet<String>> = content_notes.iter().map(|n| title_words(&n.title)).collect();
+    let top_sets: Vec<HashSet<String>> = content_notes
+        .iter()
+        .map(|n| py::split_ws(&n.top).into_iter().filter(|w| w.chars().count() >= 3).map(str::to_string).collect())
+        .collect();
+    let mut near_dups: Vec<(f64, Rc<crate::note::Note>, Rc<crate::note::Note>, String)> = Vec::new();
+    for i in 0..content_notes.len() {
+        for j in (i + 1)..content_notes.len() {
+            let (a, b) = (&content_notes[i], &content_notes[j]);
+            let pair = if a.id < b.id { (a.id, b.id) } else { (b.id, a.id) };
+            if superseded_pairs.contains(&pair) {
+                continue;
+            }
+            let t_shared = title_sets[i].intersection(&title_sets[j]).count();
+            let t_union = (title_sets[i].len() + title_sets[j].len()).saturating_sub(t_shared);
+            let t_jacc = if t_union > 0 { t_shared as f64 / t_union as f64 } else { 0.0 };
+
+            let k_shared = top_sets[i].intersection(&top_sets[j]).count();
+            let k_union = (top_sets[i].len() + top_sets[j].len()).saturating_sub(k_shared);
+            let k_jacc = if k_union > 0 { k_shared as f64 / k_union as f64 } else { 0.0 };
+
+            if (t_shared >= 2 && t_jacc >= 0.55) || (k_shared >= 3 && k_jacc >= 0.45) {
+                let score = t_jacc.max(k_jacc);
+                let mut reasons = Vec::new();
+                if t_shared >= 2 && t_jacc >= 0.55 {
+                    reasons.push(format!("title overlap {:.0}% ({t_shared} words)", t_jacc * 100.0));
+                }
+                if k_shared >= 3 && k_jacc >= 0.45 {
+                    reasons.push(format!("key-term overlap {:.0}% ({k_shared} terms)", k_jacc * 100.0));
+                }
+                near_dups.push((score, a.clone(), b.clone(), reasons.join("; ")));
+            }
+        }
+    }
+    near_dups.sort_by(|x, y| y.0.total_cmp(&x.0).then_with(|| x.1.ref_.cmp(&y.1.ref_)));
+    near_dups.truncate(15);
+
+    // 2. Missing "Where to read" / "อ่านที่ไหน" on actionable note types
+    let mut missing_read_at: Vec<Rc<crate::note::Note>> = Vec::new();
+    for n in &content_notes {
+        const ACTIONABLE: [&str; 6] = ["decision", "rule", "case", "symptom", "service", "flow"];
+        let actionable = n.tags.iter().any(|t| ACTIONABLE.contains(&t.as_str()))
+            || !g.code_files_of(n).is_empty()
+            || !g.symbols_of(n).is_empty();
+        if !actionable {
+            continue;
+        }
+        if !n.sections().iter().any(|sec| READ_AT.is_match(&sec.heading)) {
+            missing_read_at.push(n.clone());
+        }
+    }
+
+    // 3. Malformed quoted frontmatter values across all notes in scope (sources, fix_in, ask, owner)
+    let mut malformed_meta: Vec<(String, &'static str, String)> = Vec::new();
+    for n in &sg.nodes {
+        for key in ["sources", "fix_in", "ask", "owner"] {
+            for v in as_list(&n.meta, key) {
+                if has_malformed_quote(&v) {
+                    malformed_meta.push((n.ref_.clone(), key, py::first_chars(&clean(&v), 90).to_string()));
+                    break;
+                }
+            }
+        }
+    }
+
+    // 4. Suggested missing links
+    let suggested = g.suggest_links(at, 10);
+
+    // 5. Missing bilingual aliases
+    let mut missing_aliases: Vec<(String, String, &'static str)> = Vec::new();
+    for n in &content_notes {
+        let aliases = as_list(&n.meta, "aliases");
+        let title_has_th = has_thai(&n.title);
+        let title_has_en = n.title.chars().any(|c| c.is_ascii_alphabetic());
+        if aliases.is_empty() && (title_has_th != title_has_en) {
+            missing_aliases.push((n.ref_.clone(), n.title.clone(), if title_has_th { "th-only" } else { "en-only" }));
+        }
+    }
+
+    // 6. Notes with plain links_to only (no semantic typed relations yet)
+    let mut untyped_only: Vec<String> = Vec::new();
+    for n in &content_notes {
+        let outs = g.out_typed(n);
+        let has_plain = outs.iter().any(|e| e.rel == "links_to");
+        let has_typed = outs.iter().any(|e| e.rel != "links_to" && e.rel != "superseded_by");
+        if has_plain && !has_typed {
+            untyped_only.push(n.ref_.clone());
+        }
+    }
+
+    if as_json {
+        let obj = json!({
+            "notes": sg.nodes.len(),
+            "content_notes": content_notes.len(),
+            "near_duplicates": near_dups.iter().map(|(sc, a, b, why)| json!({
+                "a": a.ref_, "a_title": a.title, "b": b.ref_, "b_title": b.title, "score": round3(*sc), "reason": why
+            })).collect::<Vec<_>>(),
+            "missing_where_to_read": missing_read_at.iter().map(|n| json!({
+                "ref": n.ref_, "title": n.title, "tags": n.tags
+            })).collect::<Vec<_>>(),
+            "malformed_meta": malformed_meta.iter().map(|(r, k, s)| json!({
+                "ref": r, "key": k, "sample": s
+            })).collect::<Vec<_>>(),
+            "orphans": sg.orphans.iter().map(|n| json!({"ref": n.ref_, "title": n.title})).collect::<Vec<_>>(),
+            "suggested_links": suggested.iter().map(|s| json!({
+                "from": s.from.ref_, "to": s.to.ref_, "suggested_rel": s.suggested_rel,
+                "score": round3(s.score), "reasons": s.reasons
+            })).collect::<Vec<_>>(),
+            "missing_bilingual_aliases": missing_aliases.iter().map(|(r, t, l)| json!({
+                "ref": r, "title": t, "lang": l
+            })).collect::<Vec<_>>(),
+            "untyped_links_only": {
+                "count": untyped_only.len(),
+                "notes": untyped_only.iter().take(15).collect::<Vec<_>>(),
+            },
+        });
+        return (0, to_json(&obj), String::new());
+    }
+
+    let mut lines = vec![format!(
+        "curate: {} notes ({} content) · {} near-duplicates · {} missing 'อ่านที่ไหน' · {} malformed meta · \
+         {} orphans · {} link suggestions · {} missing bilingual aliases · {} untyped-only",
+        sg.nodes.len(),
+        content_notes.len(),
+        near_dups.len(),
+        missing_read_at.len(),
+        malformed_meta.len(),
+        sg.orphans.len(),
+        suggested.len(),
+        missing_aliases.len(),
+        untyped_only.len(),
+    )];
+    if !near_dups.is_empty() {
+        lines.push("  Near-duplicates (consider merging or superseding):".into());
+        for (sc, a, b, why) in &near_dups {
+            lines.push(clean(&format!("    [{:.2}] {} <-> {} ({why})", sc, a.ref_, b.ref_)));
+        }
+    }
+    if !malformed_meta.is_empty() {
+        lines.push("  Malformed frontmatter quotes:".into());
+        for (r, k, sample) in malformed_meta.iter().take(20) {
+            lines.push(clean(&format!("    {r}\t{k}: {sample}")));
+        }
+    }
+    if !missing_read_at.is_empty() {
+        lines.push("  Missing 'Where to read' / 'อ่านที่ไหน':".into());
+        for n in missing_read_at.iter().take(15) {
+            lines.push(clean(&format!("    {}\t{}", n.ref_, n.title)));
+        }
+    }
+    if !sg.orphans.is_empty() {
+        lines.push("  Orphans (no links):".into());
+        for n in sg.orphans.iter().take(15) {
+            lines.push(clean(&format!("    {}\t{}", n.ref_, n.title)));
+        }
+    }
+    if !suggested.is_empty() {
+        lines.push("  Suggested typed links:".into());
+        for s in &suggested {
+            let why = s.reasons.join("; ");
+            lines.push(clean(&format!("    {} --({})--> {}\t({why})", s.from.ref_, s.suggested_rel, s.to.ref_)));
+        }
+    }
+    if !missing_aliases.is_empty() {
+        lines.push("  Missing bilingual aliases:".into());
+        for (r, t, lang) in missing_aliases.iter().take(15) {
+            lines.push(clean(&format!("    {r}\t{t} ({lang})")));
+        }
+    }
+    if !untyped_only.is_empty() {
+        lines.push(format!("  Plain links only (no semantic predicate yet, {} notes):", untyped_only.len()));
+        for r in untyped_only.iter().take(10) {
+            lines.push(format!("    {r}"));
+        }
+    }
+    (0, lines.join("\n"), String::new())
+}
+
+pub fn cmd_curate(args: &[String]) -> Cmd {
+    let (as_json, args) = flag(args, "--json");
+    let (at, args) = scoped(&args);
+    let Ok(at) = at else { return Ok(bad_in()) };
+    if !args.is_empty() {
+        return Err(Usage(args[0].clone()));
+    }
+    let lib = match library() {
+        Ok(lib) => lib,
+        Err(code) => return Ok(code),
+    };
+    let (code, out, err) = run_curate(&lib, &at, as_json);
     if !out.is_empty() {
         println!("{out}");
     }

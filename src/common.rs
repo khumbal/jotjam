@@ -98,6 +98,16 @@ pub fn is_reference(n: &Note) -> bool {
     n.tags.contains("moc") || n.tags.contains("glossary") || n.stem == "glossary"
 }
 
+/// The words two titles are compared by: lowercase, two characters or more, without English filler words.
+pub fn title_words(s: &str) -> std::collections::HashSet<String> {
+    const FILLER: [&str; 10] = ["the", "and", "for", "with", "from", "that", "this", "are", "not", "use"];
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric() && !is_thai(c))
+        .filter(|w| w.chars().count() >= 2 && !FILLER.contains(w))
+        .map(str::to_string)
+        .collect()
+}
+
 // --- dates
 
 /// Days from 1970-01-01 to a civil date.

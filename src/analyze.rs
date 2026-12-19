@@ -15,7 +15,8 @@ static TYPED_LINK: LazyLock<Regex> = LazyLock::new(|| {
 });
 static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(#{1,4})[ \t]+(.+?)[ \t]*$").unwrap());
 static FENCE_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]*(`{3,}|~{3,})").unwrap());
-static READ_AT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:where to (?:read|f[iİı]x)|อ่านที่ไหน|แก้ที่ไหน)").unwrap());
+pub(crate) static READ_AT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:where to (?:read|f[iİı]x)|อ่านที่ไหน|แก้ที่ไหน)").unwrap());
 static SECTION_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^## (\d{4}-\d{2}-\d{2}) · from (.*)$").unwrap());
 static LINE_NO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":\d+(?:-\d+)?$").unwrap());

@@ -11,9 +11,10 @@ before 1.0, any version may change a command's output or the index (which rebuil
     `affects`, `implements`, `supersedes`, `superseded_by`, `conflicts_with`, `relates_to`) and inline
     `predicate:: [[target]]` links are indexed in an `edge` table with section numbers; code files and symbols from
     `sources`, `fix_in`, and `Where to read` / `อ่านที่ไหน` are indexed in `derived`.
-  - New graph commands: `jotjam path <from> <to>`, `jotjam impact [<note> | --file <path> | --symbol <sym>]`,
+  - New graph & curation commands: `jotjam path <from> <to>`, `jotjam impact [<note> | --file <path> | --symbol <sym>]`,
     `jotjam chain <note>` (transitive `superseded_by` resolution), `jotjam graph [--in ...] [--tag ...] [--rel ...]`,
-    and `jotjam suggest-links [--in ...]`.
+    `jotjam suggest-links [--in ...]`, and `jotjam curate [--in ...]` (structural audit: near-duplicates, missing
+    `อ่านที่ไหน`, malformed frontmatter quotes, orphans, missing bilingual aliases, and untyped-only notes).
   - `jotjam context` surfaces `<relations>` for typed links between chosen notes, uses 1-step Personalized PageRank
     when typed links are present, resolves direct code-file mentions and transitive replacements, slightly favours the
     newest dated entry in multi-entry notes, and marks partial lexical overlap (`missing` words) weak when meaning
@@ -39,7 +40,7 @@ before 1.0, any version may change a command's output or the index (which rebuil
 - **Warm in-process MCP server:** `jotjam mcp` keeps one warm `Library`, packed vector cache, and loaded embedding
   model across the session, syncing incrementally with git and invalidating caches automatically via SQLite
   `PRAGMA data_version` when another process modifies the index.
-- Added tools `shelves`, `links`, `map`, `tree`, `atlas`, `path`, `impact`, `chain`, `graph`, `suggest_links`;
+- Added tools `shelves`, `links`, `map`, `tree`, `atlas`, `path`, `impact`, `chain`, `graph`, `suggest_links`, `curate`;
   `context` now accepts `format: "xml" | "md" | "json"`; added read-only MCP resources `jotjam://shelves`,
   `jotjam://atlas`, and `jotjam://recent`.
 - The MCP tools are named as the commands, without the server's name: `context`, `find`, `show`, `related`, `recent`,
@@ -56,6 +57,10 @@ before 1.0, any version may change a command's output or the index (which rebuil
   review its own entry; a verdict lapses when its §n no longer opens the same entry.
 - `context` and `show` mark each reviewed section `review="…"`; an entry reviewed `wrong` is left out of `context`
   (with its "where to read") and named in `<omitted>`.
+- `jotjam add` accepts typed relation frontmatter keys (`depends_on`, `calls`, `governed_by`, `constrained_by`,
+  `backed_by`, `evidence`, `affects`, `implements`, `supersedes`, `conflicts_with`, `relates_to`; `superseded_by` and
+  `as_of` stay owner-only) on new notes, and emits non-blocking quality hints on stderr when a similar note already
+  exists, a substantial new note has no `[[links]]`, or code is cited without a `Where to read` / `อ่านที่ไหน` section.
 - `jotjam add` refuses text that leaves a code fence open.
 - **Removed:** `propose`, `inbox`, `accept` and `reject`. Proposals left in a shelf's `_inbox/` are not read any more
   and not deleted; a new shelf's `.gitignore` no longer lists `_inbox/`.

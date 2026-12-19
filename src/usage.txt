@@ -25,6 +25,7 @@ finds, cites and grows the shelves registered in ~/.config/jotjam/shelves (or $J
     jotjam chain <note> [--json]        transitive supersession lineage (oldest to active truth) with review verdicts
     jotjam graph [--in …] [--tag T] [--rel R] [--json]   typed subgraph: nodes, edges, unresolved links, orphans
     jotjam suggest-links [--in …] [--limit N] [--json]   discover missing links from shared code, symbols and terms
+    jotjam curate [--in …] [--json]     audit note quality: near-duplicates, missing 'อ่านที่ไหน', malformed YAML, orphans & aliases
     jotjam map [--json] [--format text|mermaid|html] <note>   a mind map: the note at the centre, a branch for each
                                         kind of tie (replacements, links out and in, a shared source or ticket, a
                                         shared neighbour, similar text); html: a page in the cache, a step out too
@@ -56,7 +57,8 @@ finds, cites and grows the shelves registered in ~/.config/jotjam/shelves (or $J
                                         superseded_by, clashing names, bad or future dates, secrets, hidden characters
     jotjam add <note> --source S        stdin as a dated section of the note (or a new note at a free shelf:path),
                                         committed in its shelf — how an agent writes; a new note's text may open with
-                                        a frontmatter block of title, aliases, codes, tags, sources, owner, fix_in, ask
+                                        a frontmatter block of title, aliases, codes, tags, sources, owner, fix_in, ask,
+                                        and typed relation keys (depends_on, governed_by, backed_by, affects, …)
     jotjam add <shelf[:folder]> --from DIR --source S   every .md under DIR as that note under shelf[:folder], all
                                         checked before any is written, in one commit
     jotjam review <shelf:path§n> --verdict checked|wrong|unverifiable --source S   another agent's verdict on an

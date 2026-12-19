@@ -20,7 +20,8 @@
     `--symbol <sym>` / `<note>`) lists governing decisions, systems and cases in blast radius; `jotjam chain <note>`
     walks a transitive `superseded_by` lineage to the active truth; `jotjam graph --in <shelf:folder>` exports the
     typed subgraph and orphans; `jotjam suggest-links --in <shelf:folder>` discovers unlinked notes sharing code,
-    symbols or key terms.
+    symbols or key terms; `jotjam curate --in <shelf:folder>` audits structural quality (near-duplicates, missing
+    `อ่านที่ไหน`, malformed frontmatter quotes, orphans, missing bilingual aliases, and untyped-only notes).
     `jotjam map <note> --json` groups the same notes by kind of tie; `jotjam atlas --in <shelf> --json` lists, per folder,
     the notes with no links, stale or undated, with no owner or fix_in, or with a lint problem.
     `jotjam tree --in <shelf:folder> [--depth N] [--json]` lists a scope's folders with the notes in each, the way to
@@ -61,11 +62,11 @@
   - Name a new note by what it is about (`late-order-takes-next-day-price`), never by a ticket or tracking
     code: put the code in `aliases`, so `[[BUG-12]]` and `jotjam find` still reach it. A new note's text
     may open with a frontmatter block of `title`, `aliases` (other names of it), `codes` (error codes, message ids,
-    popup text that lead to it), `tags`, `sources` and the route `owner`, `fix_in`, `ask` (`library/catalog.md`
-    § Routes); an existing note's header is the owner's. In the body, typed links may be written inline as
-    `predicate:: [[target]]` (`depends_on`, `calls`, `governed_by`, `constrained_by`, `backed_by`, `evidence`,
-    `affects`, `implements`, `supersedes`, `conflicts_with`, `relates_to`; owners may also put them in frontmatter).
-    Give a case only the route
+    popup text that lead to it), `tags`, `sources`, route (`owner`, `fix_in`, `ask`), and typed relation keys
+    (`depends_on`, `calls`, `governed_by`, `constrained_by`, `backed_by`, `evidence`, `affects`, `implements`,
+    `supersedes`, `conflicts_with`, `relates_to`; `superseded_by` and `as_of` stay owner-only) (`library/catalog.md`
+    § Routes); an existing note's header is the owner's. In the body, typed links may also be written inline as
+    `predicate:: [[target]]`. Give a case only the route
     that is its own (the file its fix went into); its system and project already say the rest.
   - Many notes at once: write them as files under a folder, then `jotjam add <shelf[:folder]> --from <dir> --source …`.
     Every file is checked before any is written, and the whole set lands in one commit. Glossary lines the set

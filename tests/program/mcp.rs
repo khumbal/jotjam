@@ -49,7 +49,8 @@ fn test_jotjam_mcp_serves_the_library_as_tools() {
             "impact",
             "chain",
             "graph",
-            "suggest_links"
+            "suggest_links",
+            "curate"
         ]
     );
     let rows = parse(got.at(3)["result"]["content"][0]["text"].as_str().unwrap()); // plain JSON, notes beside it

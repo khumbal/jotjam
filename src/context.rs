@@ -689,8 +689,9 @@ pub fn coverage_line(cover: &Coverage) -> String {
 /// `found_` [(score, note)] are the answers already chosen (a recall), in place of a search for them.
 ///
 /// The budget goes by relevance, not in equal shares: first the sections that answer the question in the notes
-/// that answer it (with what each note is, its §0, kept short), then what the notes around them are, then the
-/// answers they hold, then the rest of the answering notes. A note that shows nothing is a line of the map.
+/// that answer it (with what each note is, its §0, kept short; each note's best passage before any note's
+/// second), then what the notes around them are, then the answers they hold, then the rest of the answering
+/// notes. A note that shows nothing is a line of the map.
 pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, found_: Option<Vec<(f64, Rc<Note>)>>,
                      route_most: RouteMost, log: bool) -> Option<Context> {
     let lexicon = Lexicon::new(lib);
@@ -950,20 +951,26 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
         let maps: Vec<usize> = (0..secs.len()).filter(|k| !wrong[*k] && READ_AT.is_match(&secs[*k].heading)).collect();
         let read_at = maps.iter().copied().filter(|k| !py::strip(&secs[*k].text).is_empty()).max();
         let best_other = scores.iter().enumerate().filter(|(k, _)| Some(*k) != read_at).fold(0.0, |best: f64, (_, s)| best.max(*s));
+        let from = plan.len();
         for (k, sec) in secs.iter().enumerate() {
             if wrong[k] {
                 continue;
             }
             if sec.n == 0 {
-                plan.push((if seed { 0 } else { 2 }, -rel, i, k, Some(if seed { 160 } else { 80 })));
+                plan.push((if seed { 0 } else { 3 }, -rel, i, k, Some(if seed { 160 } else { 80 })));
             } else if Some(k) == read_at {
                 let near = best_other * (1.0 - 1e-9);
-                plan.push((if seed { 1 } else { 3 }, -rel * if near > scores[k] { near } else { scores[k] }, i, k, None));
+                plan.push((if seed { 2 } else { 4 }, -rel * if near > scores[k] { near } else { scores[k] }, i, k, None));
             } else if maps.contains(&k) || scores[k] <= 0.0 {
-                plan.push((if seed { 4 } else { 5 }, i as f64, i, k, None));
+                plan.push((if seed { 5 } else { 6 }, i as f64, i, k, None));
             } else {
-                plan.push((if seed { 1 } else { 3 }, -rel * scores[k], i, k, None));
+                plan.push((if seed { 2 } else { 4 }, -rel * scores[k], i, k, None));
             }
+        }
+        // an answering note's best passage goes before any note's second, the best of them first: one long note
+        // does not spend the room of the others
+        if let Some(first) = plan[from..].iter_mut().filter(|p| p.0 == 2).min_by(|a, b| a.1.total_cmp(&b.1)) {
+            first.0 = 1;
         }
     }
     plan.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)));
@@ -987,7 +994,7 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
             continue;
         }
         let (text, cut) = fit(&text, room);
-        if cut && (tier >= 4 || room < 40) {
+        if cut && (tier >= 5 || room < 40) {
             continue;   // the rest only whole; an answer cut only where worth it
         }
         left -= overhead + tok(&text);

@@ -132,6 +132,24 @@ fn test_context_follows_links_across_shelves_defuses_markers_and_keeps_its_cap()
 }
 
 #[test]
+fn test_a_long_answering_note_does_not_spend_the_room_of_the_other_answers() {
+    let t = T::new();
+    let long = |about: &str| (0..40).map(|k| format!("Line {k}: the quagga herd and its {about}.")).collect::<Vec<_>>().join("\n");
+    note(
+        &t.general,
+        "zoo/quagga-herd.md",
+        &format!(
+            "---\ntitle: north paddock\n---\n\n## Grazing\n\n{}\n\n## Water\n\n{}\n\n## Shelter\n\n{}\n",
+            long("grazing"), long("water"), long("shelter")
+        ),
+    );
+    note(&t.general, "zoo/vet-round.md", "---\ntitle: vet round\n---\n\n## Round\n\nThe vet sees the quagga herd on Tuesdays.\n");
+    let (_, out) = t.run(&["context", "--in", "general:zoo", "--budget", "900", "quagga herd"]);
+    assert!(out.contains("Line 0: the quagga herd"), "{out}");
+    assert!(out.contains("The vet sees the quagga herd on Tuesdays."), "the second answer has its passage: {out}");
+}
+
+#[test]
 fn test_context_gives_the_sections_that_answer_cited_by_line_and_lists_the_rest() {
     let t = T::new();
     let filler = (0..60).map(|k| format!("Line {k} about the warehouse layout and shelving.")).collect::<Vec<_>>().join("\n");

@@ -27,8 +27,8 @@ An agent reads the library with `jotjam context` (or the `context` tool of the `
   words for them, a Thai word only whole, over that note's sections).
 - **The budget goes to the answer first.** `--budget` (4000 tokens, about four English letters or two Thai a
   token) is spent in this order: the sections that answer in the notes that answer (each with a short §0 saying
-  what the note is), then a short §0 of the notes around them, then the answers those hold, then the rest of the
-  answering notes. A note that showed nothing is its line of the map (`· not shown`); a note's sections left out
+  what the note is; each note's best passage before any note's second), then a short §0 of the notes around
+  them, then the answers those hold, then the rest of the answering notes. A note that showed nothing is its line of the map (`· not shown`); a note's sections left out
   are listed under `<omitted>`, to read with `jotjam show <ref> --section <n>`. A small budget picks fewer notes
   (about one per 300 tokens, three to eight).
 - **What answers.** The notes that answer come before the notes around them; a note scoring under a thirtieth of

@@ -1,11 +1,13 @@
 //! How notes tie to one another: typed links out and back, replacements (transitive), shared code files and
 //! symbols, shared sources, ticket ids, shortest paths, impact analysis, Personalized PageRank, and link suggestions.
 
+use crate::analyze::{top_terms, READ_AT};
 use crate::common::is_reference;
 use crate::index::Library;
 use crate::note::{as_list, Note};
 use crate::py;
 use crate::search::{quoted, scope_sql, Where};
+use crate::text::terms;
 use indexmap::IndexMap;
 use regex::Regex;
 use rusqlite::types::Value;
@@ -831,7 +833,7 @@ impl<'a> Graph<'a> {
                     by_code.entry(c).or_default().push(n.id);
                 }
             }
-            for t in py::split_ws(&n.top) {
+            for t in py::split_ws(&subject_terms(n)) {
                 if t.chars().count() >= 4 {
                     by_term.entry(t.to_string()).or_default().push(n.id);
                 }
@@ -873,6 +875,25 @@ impl<'a> Graph<'a> {
         out.truncate(limit);
         out
     }
+}
+
+/// A note's heaviest terms without its "where to read" sections: those name repos, paths and commits that many
+/// notes share, which says nothing of two notes being about the same thing. A note with no such section keeps the
+/// terms the index holds.
+pub fn subject_terms(n: &Note) -> String {
+    let secs = n.sections();
+    if !secs.iter().any(|sec| READ_AT.is_match(&sec.heading)) {
+        return n.top.clone();
+    }
+    let body: Vec<&str> = secs
+        .iter()
+        .filter(|sec| !READ_AT.is_match(&sec.heading))
+        .flat_map(|sec| [sec.heading.as_str(), sec.text.as_str()])
+        .collect();
+    let mut names = vec![n.title.clone(), n.stem.clone()];
+    names.extend(as_list(&n.meta, "aliases"));
+    names.extend(as_list(&n.meta, "codes"));
+    top_terms(&terms(&body.join("\n")), &terms(&names.join(" ")))
 }
 
 /// The reasons a note is beside another, each once, in a line of 160 letters at most.

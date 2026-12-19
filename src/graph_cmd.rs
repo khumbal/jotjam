@@ -2,18 +2,17 @@
 //! Each command exposes a `run_*(&Library, …) -> (i32, String, String)` helper so both the CLI
 //! and the in-process MCP server share the exact same implementation without spawning subprocesses.
 
-use crate::analyze::{top_terms, READ_AT};
+use crate::analyze::READ_AT;
 use crate::base::has_thai;
 use crate::common::{bad_in, clean, fail, flag, is_reference, note_json, option, round3, scoped, title_words, Usage};
 use crate::context::{route_line, route_of, ROUTE_MOST};
-use crate::graph::{Graph, ImpactEntry};
+use crate::graph::{subject_terms, Graph, ImpactEntry};
 use crate::index::Library;
 use crate::mcp::dumps;
 use crate::note::as_list;
 use crate::py;
 use crate::read::{library, not_one, Cmd};
 use crate::search::Where;
-use crate::text::terms;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
@@ -545,25 +544,6 @@ pub fn cmd_suggest_links(args: &[String]) -> Cmd {
         eprintln!("{err}");
     }
     Ok(code)
-}
-
-/// A note's heaviest terms without its "where to read" sections: those name repos, paths and commits that many
-/// notes share, which says nothing of two notes being about the same thing. A note with no such section keeps the
-/// terms the index holds.
-fn subject_terms(n: &crate::note::Note) -> String {
-    let secs = n.sections();
-    if !secs.iter().any(|sec| READ_AT.is_match(&sec.heading)) {
-        return n.top.clone();
-    }
-    let body: Vec<&str> = secs
-        .iter()
-        .filter(|sec| !READ_AT.is_match(&sec.heading))
-        .flat_map(|sec| [sec.heading.as_str(), sec.text.as_str()])
-        .collect();
-    let mut names = vec![n.title.clone(), n.stem.clone()];
-    names.extend(as_list(&n.meta, "aliases"));
-    names.extend(as_list(&n.meta, "codes"));
-    top_terms(&terms(&body.join("\n")), &terms(&names.join(" ")))
 }
 
 fn has_malformed_quote(val: &str) -> bool {

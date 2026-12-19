@@ -359,4 +359,8 @@ fn test_curate_does_not_call_two_notes_alike_for_what_their_where_to_read_shares
     assert_eq!(c["content_notes"], json!(2));
     assert_eq!(c["near_duplicates"], json!([]), "{out}");
     assert_eq!(c["missing_where_to_read"], json!([]), "{out}");
+    // nor does it suggest a link between them for the terms of those pointers
+    assert_eq!(c["suggested_links"], json!([]), "{out}");
+    let (links_code, links) = t.run(&["suggest-links", "--in", "work:projects/c2", "--json"]);
+    assert!(!links.contains("warehouse"), "{links_code} {links}");
 }

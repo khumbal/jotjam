@@ -98,6 +98,23 @@ fn test_many_notes_changed_wait_for_a_build() {
 }
 
 #[test]
+fn test_a_note_with_no_vectors_yet_keeps_the_place_its_words_gave_it() {
+    let t = toy();
+    note(&t.general, "depot/ledger.md", "---\ntitle: depot ledger\n---\n\nThe depot ledger.\n");
+    t.run(&["vectors", "on"]);
+    // written since, and no time to embed it: the meaning search has no verdict on it
+    note(&t.general, "depot/reconciler.md",
+         "---\ntitle: ledger reconciler\n---\n\n## How\n\nThe reconciler checks the depot ledger: reconciler, depot, ledger.\n");
+    let no_time = [("JOTJAM_VECTORS_FRESH", "0")];
+    let (_, out) = t.jj(&["find", "--in", "general:depot", "depot ledger reconciler"]).env(&no_time).go();
+    assert!(meaning_line(&t).is_some_and(|l| l.contains("general:depot/ledger.md")), "{}", t.err());
+    assert_eq!(refs(&out)[0], "general:depot/reconciler.md", "{out}");
+    let (_, out) = t.jj(&["context", "--in", "general:depot", "depot ledger reconciler"]).env(&no_time).go();
+    assert!(out.contains("The reconciler checks the depot ledger"), "{out}");
+    assert!(!out.contains("weak=\"yes\""), "{out}");
+}
+
+#[test]
 fn test_a_note_gone_takes_its_vectors_with_it() {
     let t = toy();
     note(&t.general, "concepts/refunds.md", "---\ntitle: refunds\n---\n\nA refund goes back to the card in five days.\n");

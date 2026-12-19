@@ -76,7 +76,9 @@ jotjam vectors off       # stop using it; the model and the vectors are kept
   short.
 - **Joining the two**: `find`, `context` and `eval` (and the MCP tools that run them) put first a note the question
   names exactly, then the notes with a passage at or above the floor of similarity, nearest first, then the rest of
-  the word search. `jotjam find` says on stderr which notes the meaning search found.
+  the word search. `jotjam find` says on stderr which notes the meaning search found. A note with no vectors of
+  its current text was not judged by the meaning search: when the word search takes it for an answer it keeps
+  the place the word search gave it, and a context still shows it.
 - **In a context** the notes found by meaning answer when they come within `JOTJAM_VECTOR_MARGIN` (0.05) of the
   nearest one; the rest are near the subject, not its answer. A note found by meaning counts as holding the
   question in `<coverage>`, and its nearest sections are shown first.

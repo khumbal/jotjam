@@ -231,6 +231,9 @@ pub struct Library {
     pub(crate) model: std::cell::RefCell<Option<crate::vectors::Model>>,
     /// What the meaning search said of the notes of the last search, by note id.
     pub(crate) meant: std::cell::RefCell<HashMap<i64, crate::vectors::Meant>>,
+    /// The notes of the last search the meaning search could not judge (no vectors of their current text) and the
+    /// word search takes for answers.
+    pub(crate) unjudged: std::cell::RefCell<std::collections::HashSet<i64>>,
     pub(crate) vectors_attached: std::cell::Cell<bool>,
     /// Cached packed vectors per scope key for warm in-process MCP sessions; cleared on sync/freshen.
     pub(crate) vec_cache: std::cell::RefCell<HashMap<String, Vec<(i64, usize, Vec<u8>)>>>,
@@ -277,6 +280,7 @@ impl Library {
             meaning: Default::default(),
             model: Default::default(),
             meant: Default::default(),
+            unjudged: Default::default(),
             vectors_attached: Default::default(),
             vec_cache: Default::default(),
         })
@@ -290,6 +294,7 @@ impl Library {
         *self.listed.borrow_mut() = None;
         self.vec_cache.borrow_mut().clear();
         self.meant.borrow_mut().clear();
+        self.unjudged.borrow_mut().clear();
     }
 
     /// The index, waited for while another program holds it (JOTJAM_INDEX_WAIT seconds, 30; each try also waits

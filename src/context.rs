@@ -25,6 +25,8 @@ use std::rc::Rc;
 /// Tokens (estimated) for `jotjam context` unless --budget says otherwise.
 pub const CONTEXT_BUDGET: i64 = 4_000;
 const CONTEXT_NOTES: i64 = 8;
+/// A note scoring under this share of the best is not taken for an answer.
+pub(crate) const ANSWER_LEAST: f64 = 1.0 / 30.0;
 /// Tokens at most kept for what the codes in the shown passages mean.
 const CODE_TERMS_ROOM: i64 = 400;
 
@@ -725,20 +727,26 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
     }
     // what answers: notes within a thirtieth of the best score (a name matched scores high; a section that answers
     // through a word that means the same, far lower), maps and glossaries only when nothing else does
-    let least = found_[0].0 / 30.0;
-    let mut answers: Vec<(f64, Rc<Note>)> = found_.iter().filter(|(sc, n)| *sc >= least && !is_reference(n)).cloned().collect();
+    // (a note the meaning search could not judge was measured against the word search's best already: its score
+    // here is its place among similarities, not on their scale)
+    let least = found_[0].0 * ANSWER_LEAST;
+    let mut answers: Vec<(f64, Rc<Note>)> =
+        found_.iter().filter(|(sc, n)| (*sc >= least || lib.unjudged(n.id)) && !is_reference(n)).cloned().collect();
     if answers.is_empty() {
         answers = found_[..1].to_vec();
     }
     // when the meaning search found answers, a note only the words found (and the meaning search put below its
     // floor) is not one: it holds a word of the question, not its sense. A note named by the question still is.
     // Of the notes found by meaning, those near the nearest: a passage well below the best is near the subject, not
-    // the answer (the notes of one language lie nearer each other than the floor, whatever they say).
+    // the answer (the notes of one language lie nearer each other than the floor, whatever they say). A note the
+    // meaning search could not judge (no vectors yet) stays on the word search's verdict.
     let best = answers.iter().filter_map(|(_, n)| lib.meant(n.id)).map(|m| m.best).fold(f64::NEG_INFINITY, f64::max);
     if best.is_finite() {
         let q = crate::search::question(question);
         let margin = crate::vectors::Model::margin();
-        answers.retain(|(_, n)| lib.meant(n.id).is_some_and(|m| m.best >= best - margin) || n.names.contains(&q));
+        answers.retain(|(_, n)| {
+            lib.meant(n.id).is_some_and(|m| m.best >= best - margin) || n.names.contains(&q) || lib.unjudged(n.id)
+        });
     }
     let seeds = &answers[..answers.len().min(4.min(limit))];
     let scope = where_scope(at);
@@ -756,10 +764,12 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
         (None, Vec::new())
     } else {
         let (mut cover, each) = coverage_of(lib, &lexicon, &words, &seed_order);
-        // When meaning search is active for this scope and returned zero notes above the semantic floor,
+        // When meaning search is active for this scope and put every seed below the semantic floor,
         // any missing substantive question word signals likely OOD noise (exact code/keyword matches have no missing words).
+        // A seed with no vectors was not judged: it says nothing either way.
         let meaning_active = lib.meaning.get() && crate::vectors::turned_on() && lib.has_vectors(at);
-        if meaning_active && seed_order.iter().all(|n| lib.meant(n.id).is_none()) && !cover.missing.is_empty() {
+        let all_below = seed_order.iter().all(|n| lib.meant(n.id).is_none() && lib.embedded(n.id));
+        if meaning_active && all_below && !cover.missing.is_empty() {
             cover.weak = true;
         }
         (Some(cover), each)

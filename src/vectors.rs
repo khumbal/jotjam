@@ -13,6 +13,7 @@
 //! answer finds no more than the words find.
 
 use crate::base;
+use crate::context::ANSWER_LEAST;
 use crate::embed;
 use crate::index::{index_path, Library, Res};
 use crate::note::Note;
@@ -450,9 +451,26 @@ impl Library {
         self.meant.borrow().get(&id).cloned()
     }
 
+    /// Whether a note's current text has vectors. One that has none was not judged by the meaning search: that is
+    /// missing data, not a low similarity.
+    pub(crate) fn embedded(&self, id: i64) -> bool {
+        self.attach_vectors()
+            && !self
+                .ids("select 1 from note where id = ? and exists (select 1 from vec.piece p where p.shelf = note.shelf \
+                      and p.rel = note.rel and p.hash = note.hash)", &[Value::Integer(id)])
+                .is_empty()
+    }
+
+    /// Whether the last search left a note to the word search's verdict, the meaning search having none on it.
+    pub fn unjudged(&self, id: i64) -> bool {
+        self.unjudged.borrow().contains(&id)
+    }
+
     /// The word search and the meaning search, joined: a note named exactly by the question, then the notes found
     /// by meaning, nearest first, then the rest of the word search. The scores keep that order: a name's own, the
-    /// similarity a hundredfold, the word search's below the last of those.
+    /// similarity a hundredfold, the word search's below the last of those. A note with no vectors that the word
+    /// search takes for an answer keeps the place the word search gave it: with no note embedded the order is the
+    /// word search's, with every note embedded the meaning search's.
     pub(crate) fn joined(&self, query: &str, words: Vec<(f64, Rc<Note>)>, meant: Vec<(i64, Meant)>, limit: usize)
                          -> Vec<(f64, Rc<Note>)> {
         let q = py::squeeze(&query.to_lowercase());
@@ -491,10 +509,26 @@ impl Library {
             least = least.min(100.0 * sim);
             out.push((100.0 * sim, n));
         }
+        let unjudged: Vec<(usize, &(f64, Rc<Note>))> = words
+            .iter()
+            .enumerate()
+            .filter(|(_, (s, n))| !taken.contains(&n.id) && *s >= top_bm25 * ANSWER_LEAST && is_answer(n))
+            .filter(|(_, (_, n))| !self.embedded(n.id))
+            .collect();
+        taken.extend(unjudged.iter().map(|(_, (_, n))| n.id));
         let rest: Vec<&(f64, Rc<Note>)> = words.iter().filter(|(_, n)| !taken.contains(&n.id)).collect();
         let top = rest.iter().map(|(s, _)| *s).fold(0.0, f64::max);
         let shrink = if least.is_finite() && top >= least { 0.99 * least / top } else { 1.0 };
         out.extend(rest.into_iter().map(|(s, n)| (s * shrink, n.clone())));
+        // each at its place in the word search, never before a note the question names, with the score of the note
+        // it comes before (the list stays in order)
+        let named = out.iter().take_while(|(_, n)| n.names.contains(&q)).count();
+        for (rank, (s, n)) in &unjudged {
+            let at = (*rank).clamp(named, out.len());
+            let score = out.get(at).or(out.last()).map_or(*s, |(next, _)| *next);
+            out.insert(at, (score, n.clone()));
+        }
+        *self.unjudged.borrow_mut() = unjudged.iter().map(|(_, (_, n))| n.id).collect();
         let mut meant_now = self.meant.borrow_mut();
         meant_now.clear();
         meant_now.extend(meant);

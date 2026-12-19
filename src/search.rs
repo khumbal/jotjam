@@ -388,6 +388,7 @@ impl Library {
     /// command and has found notes (src/vectors.rs).
     pub fn search(&self, query: &str, at: &Where, lexicon: Option<&Lexicon>, limit: usize) -> Vec<(f64, Rc<Note>)> {
         self.meant.borrow_mut().clear();
+        self.unjudged.borrow_mut().clear();
         match self.meaning(query, at).filter(|m| !m.is_empty()) {
             None => self.search_words(query, at, lexicon, limit),
             Some(meant) => {

@@ -71,6 +71,11 @@ static HEADER_LINE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:[A-Za-z
 static BARE_LINK: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r"(?m)^((?:[A-Za-z_][{W}-]*:|[{S}]*-)[ \t]*)(\[\[[^\n]*\]\])[ \t]*$")));
 static NOT_SLUG: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"[^{W}\x{{0e00}}-\x{{0e7f}}.-]+")));
+/// A heading opening a note's list of the questions it answers (`### ตอบคำถาม` / `### Questions answered`).
+static ANSWERS_HEADING: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)^#{1,4}[ \t]+(?:ตอบคำถาม|questions answered)[ \t]*$"));
+static HEADING_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"^#{1,4}[ \t]+\S"));
+static FENCE_LINE: LazyLock<Regex> = LazyLock::new(|| re(r"^[ \t]*(`{3,}|~{3,})"));
 
 /// The glossary a new shelf starts with.
 fn glossary(name: &str, today: &str) -> String {
@@ -794,8 +799,45 @@ fn add_item(w: &Writer, name: &str, text: &str, what: &str) -> Result<(String, I
     Ok((shelf, Item { note, path, body, header }))
 }
 
+/// Whether `text` has a `### ตอบคำถาม` / `### Questions answered` section with at least one `- question → answer` line.
+fn has_questions(text: &str) -> bool {
+    let (mut fence, mut in_answers): (Option<char>, bool) = (None, false);
+    for line in text.lines() {
+        if let Some(m) = FENCE_LINE.captures(line).and_then(|c| c[1].chars().next()) {
+            fence = match fence {
+                Some(f) if f == m => None,
+                Some(f) => Some(f),
+                None => Some(m),
+            };
+            continue;
+        }
+        if fence.is_some() {
+            continue;
+        }
+        if ANSWERS_HEADING.is_match(line) {
+            in_answers = true;
+            continue;
+        }
+        if HEADING_LINE.is_match(line) {
+            in_answers = false;
+            continue;
+        }
+        if in_answers {
+            if let Some(rest) = line.strip_prefix("- ") {
+                if let Some(at) = rest.find('→').into_iter().chain(rest.find("=>")).min() {
+                    if !py::strip(&rest[..at]).is_empty() {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Non-blocking quality hints on stderr when writing substantial notes:
-/// near-duplicate detection (new notes), missing links (new notes), and code mentions without `Where to read`.
+/// near-duplicate detection (new notes), missing links (new notes), code mentions without `Where to read`,
+/// and content notes left with no list of the questions they answer.
 fn quality_hints(w: &Writer, shelf: &str, path: &Path, note: Option<&Note>, body: &str, meta: Option<&Meta>) {
     let stem = stem_of(path);
     let is_ref_meta = meta.is_some_and(|m| {
@@ -851,6 +893,12 @@ fn quality_hints(w: &Writer, shelf: &str, path: &Path, note: Option<&Note>, body
         if !body.lines().any(|l| l.trim_start().starts_with('#') && READ_AT.is_match(l)) {
             eprintln!("jotjam: hint: mentions code without a '### อ่านที่ไหน' (Where to read) section");
         }
+    }
+    if !has_questions(body) && !note.is_some_and(|n| has_questions(n.body())) {
+        eprintln!(
+            "jotjam: hint: no '### ตอบคำถาม' (Questions answered) section yet — \
+             end with '- question → answer (§heading)' lines"
+        );
     }
 }
 

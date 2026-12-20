@@ -466,6 +466,39 @@ fn test_links_in_frontmatter_count_and_a_dated_section_freshens_as_of() {
 }
 
 #[test]
+fn test_add_hints_when_a_content_note_has_no_questions_answered_list() {
+    let t = T::new();
+    t.committed();
+    let hint = "jotjam: hint: no '### ตอบคำถาม' (Questions answered) section yet";
+    let plain = "---\ntitle: shipping cutoff\n---\n\n\
+                 Orders confirmed after 14:00 move to the next working day batch at the warehouse.\n";
+    let (code, _) = t.jj(&["add", "work:concepts/shipping-cutoff", "--source", "run 1"]).env(&AGENT).stdin(plain).go();
+    assert_eq!(code, 0, "{}", t.err());
+    assert!(t.err().contains(hint), "expected hint on stderr: {}", t.err());
+
+    let with_q = "---\ntitle: refund window\n---\n\n\
+                  Refunds requested within seven days of delivery return to the original payment method.\n\n\
+                  ### ตอบคำถาม\n\
+                  - คืนเงินได้ภายในกี่วัน → ภายใน 7 วันนับจากวันรับสินค้า (§0)\n\
+                  - How many days to request a refund? → Within seven days of delivery (§0)\n";
+    let (code, _) = t.jj(&["add", "work:concepts/refund-window", "--source", "run 1"]).env(&AGENT).stdin(with_q).go();
+    assert_eq!(code, 0, "{}", t.err());
+    assert!(!t.err().contains(hint), "unexpected hint when list is present: {}", t.err());
+
+    // appending to a note that already has a list does not hint
+    let follow = "Escalations past seven days require finance lead sign-off before the batch job runs.\n";
+    let (code, _) = t.jj(&["add", "work:concepts/refund-window", "--source", "run 2"]).env(&AGENT).stdin(follow).go();
+    assert_eq!(code, 0, "{}", t.err());
+    assert!(!t.err().contains(hint), "unexpected hint when existing note has list: {}", t.err());
+
+    // a glossary line add never hints even when long
+    let gloss = "- GR = golden record : the single customer row that every downstream billing system trusts\n";
+    let (code, _) = t.jj(&["add", "work:glossary", "--source", "run 1"]).env(&AGENT).stdin(gloss).go();
+    assert_eq!(code, 0, "{}", t.err());
+    assert!(!t.err().contains(hint), "unexpected hint on glossary add: {}", t.err());
+}
+
+#[test]
 fn test_a_file_that_is_not_utf8_does_not_stop_the_library() {
     let t = T::new();
     fs::write(t.general.join("cp874.md"), cp874("ตัดรอบ")).unwrap();

@@ -281,8 +281,14 @@ fn test_multi_query_context_fuses_multiple_angles_and_topics() {
         "---\ntitle: cold pool\n---\n\nPenguins swim in chilled water at four degrees.\n\n\
          ### ตอบคำถาม\n\n- how cold is the penguin pool → four degrees celsius\n",
     );
+    note(
+        &t.general,
+        "zoo/shed.md",
+        "---\ntitle: garden shed\n---\n\nA routine broom and bucket hang by the shed door.\n",
+    );
     t.run(&["vectors", "on"]);
-    // An indirect primary question fused with two explicit sub-queries surfaces both notes and is not weak
+    // An indirect primary question fused with two explicit sub-queries surfaces both answering notes,
+    // drops word-only stragglers ("routine" in shed.md), and is not weak
     let (code, out) = t.run(&[
         "context",
         "--json",
@@ -296,7 +302,14 @@ fn test_multi_query_context_fuses_multiple_angles_and_topics() {
     ]);
     assert_eq!(code, 0, "{}", t.err());
     assert!(out.contains("general:zoo/paddock.md") && out.contains("general:zoo/pool.md"), "{out}");
+    assert!(!out.contains("\"n\":3,\"why\":[\"answers the question\"]"), "straggler is no seed: {out}");
     assert!(out.contains("\"weak\":false"), "{out}");
+    // A pre-upgrade store missing QUESTION_PART pieces for an unchanged note repairs them on `vectors build`
+    let vdb = rusqlite::Connection::open(t.base.join("cache").join("vectors.sqlite")).unwrap();
+    vdb.execute("delete from piece where part >= 10000", []).unwrap();
+    drop(vdb);
+    let (_, rebuilt) = t.run(&["vectors", "build"]);
+    assert!(rebuilt.starts_with("2 notes embedded"), "{rebuilt}");
     // When every sub-query misses the floor on notes that list their questions, coverage stays weak
     let (_, out) = t
         .jj(&["context", "--json", "--in", "general:zoo", "--also", "striped chilled", "barn water"])

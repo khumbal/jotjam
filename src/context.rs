@@ -741,6 +741,30 @@ fn question_names(question: &str, n: &Note) -> bool {
     ids.iter().any(|id| whole_word(&text, id))
 }
 
+/// Filters raw search hits to those that answer `q_str`: within `ANSWER_LEAST` of the top score (non-reference
+/// notes first), and when meaning search found answers, within `margin` of the best semantic similarity (dropping
+/// word-only stragglers below the floor unless named or unjudged).
+fn answering_hits(lib: &Library, q_str: &str, found: &[(f64, Rc<Note>)]) -> Vec<(f64, Rc<Note>)> {
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let least = found[0].0 * ANSWER_LEAST;
+    let mut answers: Vec<(f64, Rc<Note>)> =
+        found.iter().filter(|(sc, n)| (*sc >= least || lib.unjudged(n.id)) && !is_reference(n)).cloned().collect();
+    if answers.is_empty() {
+        answers = found[..1].to_vec();
+    }
+    let best = answers.iter().filter_map(|(_, n)| lib.meant(n.id)).map(|m| m.best).fold(f64::NEG_INFINITY, f64::max);
+    if best.is_finite() {
+        let q = crate::search::question(q_str);
+        let margin = crate::vectors::Model::margin();
+        answers.retain(|(_, n)| {
+            lib.meant(n.id).is_some_and(|m| m.best >= best - margin) || n.names.contains(&q) || lib.unjudged(n.id)
+        });
+    }
+    answers
+}
+
 /// The context as data: what the dictionary added, the definitions, the notes chosen (and why, how they link,
 /// whether they are old), and the passages that fit the budget, the answers first. None when nothing answers.
 /// `found_` [(score, note)] are the answers already chosen (a recall), in place of a search for them.
@@ -779,7 +803,8 @@ pub fn build_context_with(lib: &Library, question: &str, also: &[String], at: &W
     let found_count: usize;
     let seeds_owned: Vec<(f64, Rc<Note>)> = if multi {
         let all_queries: Vec<&str> = std::iter::once(question).chain(extra.iter().copied()).collect();
-        let mut rrf: HashMap<i64, f64> = HashMap::new();
+        let mut confident_rrf: HashMap<i64, f64> = HashMap::new();
+        let mut fallback_rrf: HashMap<i64, f64> = HashMap::new();
         let mut by_id: HashMap<i64, Rc<Note>> = HashMap::new();
         let mut merged_meant: HashMap<i64, crate::vectors::Meant> = HashMap::new();
         let mut merged_unjudged: HashSet<i64> = HashSet::new();
@@ -789,15 +814,38 @@ pub fn build_context_with(lib: &Library, question: &str, also: &[String], at: &W
             if hits.is_empty() {
                 continue;
             }
+            let answers = answering_hits(lib, q_str, &hits);
             let q_exact = crate::search::question(q_str);
             let w = if qi == 0 { 1.05 } else { 1.0 };
-            let mut top_non_ref: Option<Rc<Note>> = None;
-            for (rank, (_, n)) in hits.iter().enumerate() {
-                if top_non_ref.is_none() && !is_reference(n) {
-                    top_non_ref = Some(n.clone());
+            let top_non_ref = answers.iter().find(|(_, n)| !is_reference(n)).map(|(_, n)| n.clone());
+            let q_confident = if let Some(ref top_n) = top_non_ref {
+                let meaning_now = lib.meaning.get() && crate::vectors::turned_on() && lib.has_vectors(at);
+                let lex_ok = || {
+                    let qw = question_words(lib, &lexicon, q_str, &scope);
+                    qw.is_empty() || !coverage_of(lib, &lexicon, &qw, std::slice::from_ref(top_n), true).0.weak
+                };
+                if meaning_now {
+                    lib.meant(top_n.id).is_some_and(|m| !m.unsure())
+                        || question_names(q_str, top_n)
+                        || (lib.unjudged(top_n.id) && lex_ok())
+                } else {
+                    lex_ok()
                 }
+            } else {
+                false
+            };
+            if q_confident {
+                any_confident = true;
+                if let Some(ref top_n) = top_non_ref {
+                    if !guaranteed.contains(&top_n.id) {
+                        guaranteed.push(top_n.id);
+                    }
+                }
+            }
+            let target_rrf = if q_confident { &mut confident_rrf } else { &mut fallback_rrf };
+            for (rank, (_, n)) in answers.iter().enumerate() {
                 let exact_bonus = if n.names.contains(&q_exact) { 1.0 } else { 0.0 };
-                *rrf.entry(n.id).or_default() += w / (60.0 + rank as f64) + exact_bonus;
+                *target_rrf.entry(n.id).or_default() += w / (60.0 + rank as f64) + exact_bonus;
                 by_id.entry(n.id).or_insert_with(|| n.clone());
                 if let Some(m) = lib.meant(n.id) {
                     merged_meant.entry(n.id).and_modify(|e| e.merge(&m)).or_insert(m);
@@ -806,30 +854,14 @@ pub fn build_context_with(lib: &Library, question: &str, also: &[String], at: &W
                     merged_unjudged.insert(n.id);
                 }
             }
-            if let Some(top_n) = top_non_ref {
-                let meaning_now = lib.meaning.get() && crate::vectors::turned_on() && lib.has_vectors(at);
-                let q_confident = if meaning_now {
-                    lib.meant(top_n.id).is_some_and(|m| !m.unsure())
-                        || question_names(q_str, &top_n)
-                        || lib.unjudged(top_n.id)
-                } else {
-                    let qw = question_words(lib, &lexicon, q_str, &scope);
-                    qw.is_empty() || !coverage_of(lib, &lexicon, &qw, std::slice::from_ref(&top_n), true).0.weak
-                };
-                if q_confident {
-                    any_confident = true;
-                    if !guaranteed.contains(&top_n.id) {
-                        guaranteed.push(top_n.id);
-                    }
-                }
-            }
         }
         lib.set_meant(merged_meant, merged_unjudged);
-        let mut fused: Vec<(f64, Rc<Note>)> = rrf.into_iter().map(|(id, sc)| (sc, by_id[&id].clone())).collect();
+        let active_rrf = if any_confident { confident_rrf } else { fallback_rrf };
+        let mut fused: Vec<(f64, Rc<Note>)> = active_rrf.into_iter().map(|(id, sc)| (sc, by_id[&id].clone())).collect();
         fused.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.ref_.cmp(&b.1.ref_)));
-        found_count = fused.len();
+        found_count = by_id.len();
         if log {
-            log_gap(question, fused.len().min(3));
+            log_gap(question, found_count.min(3));
         }
         if fused.is_empty() {
             return None;
@@ -873,29 +905,7 @@ pub fn build_context_with(lib: &Library, question: &str, also: &[String], at: &W
             return None;
         }
         found_count = found_.len();
-        // what answers: notes within a thirtieth of the best score (a name matched scores high; a section that answers
-        // through a word that means the same, far lower), maps and glossaries only when nothing else does
-        // (a note the meaning search could not judge was measured against the word search's best already: its score
-        // here is its place among similarities, not on their scale)
-        let least = found_[0].0 * ANSWER_LEAST;
-        let mut answers: Vec<(f64, Rc<Note>)> =
-            found_.iter().filter(|(sc, n)| (*sc >= least || lib.unjudged(n.id)) && !is_reference(n)).cloned().collect();
-        if answers.is_empty() {
-            answers = found_[..1].to_vec();
-        }
-        // when the meaning search found answers, a note only the words found (and the meaning search put below its
-        // floor) is not one: it holds a word of the question, not its sense. A note named by the question still is.
-        // Of the notes found by meaning, those near the nearest: a passage well below the best is near the subject, not
-        // the answer (the notes of one language lie nearer each other than the floor, whatever they say). A note the
-        // meaning search could not judge (no vectors yet) stays on the word search's verdict.
-        let best = answers.iter().filter_map(|(_, n)| lib.meant(n.id)).map(|m| m.best).fold(f64::NEG_INFINITY, f64::max);
-        if best.is_finite() {
-            let q = crate::search::question(question);
-            let margin = crate::vectors::Model::margin();
-            answers.retain(|(_, n)| {
-                lib.meant(n.id).is_some_and(|m| m.best >= best - margin) || n.names.contains(&q) || lib.unjudged(n.id)
-            });
-        }
+        let answers = answering_hits(lib, question, &found_);
         answers[..answers.len().min(4.min(limit))].to_vec()
     };
     let seeds = &seeds_owned[..];

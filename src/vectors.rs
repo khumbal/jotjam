@@ -698,12 +698,25 @@ pub fn build(lib: &Library, store: &Store) -> Res<usize> {
         sql(store.db.execute_batch("commit"))?;
     }
     let have: HashSet<(String, String, String)> = stored.into_iter().filter(|k| current.contains(k)).collect();
+    let have_asked: HashSet<(String, String, String)> = {
+        let mut st = sql(store.db.prepare("select distinct shelf, rel, hash from piece where part >= ?"))?;
+        let rows = sql(st.query_map([QUESTION_PART as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))))?;
+        rows.flatten().collect()
+    };
+    let lists_questions = |id: i64| -> bool {
+        lib.note(id).is_some_and(|n| {
+            n.sections().iter().any(|sec| ANSWERS_HEADING.is_match(&sec.heading) && !answered(py::strip(&sec.text)).is_empty())
+        })
+    };
     let todo: Vec<i64> = lib
         .rows("select id, shelf, rel, hash from note order by shelf, rel", &[], |r| {
             Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?.unwrap_or_default()))
         })
         .into_iter()
-        .filter(|(_, shelf, rel, hash)| !have.contains(&(shelf.clone(), rel.clone(), hash.clone())))
+        .filter(|(id, shelf, rel, hash)| {
+            let key = (shelf.clone(), rel.clone(), hash.clone());
+            !have.contains(&key) || (!have_asked.contains(&key) && lists_questions(*id))
+        })
         .map(|(id, ..)| id)
         .collect();
     if todo.is_empty() {

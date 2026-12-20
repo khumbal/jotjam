@@ -139,9 +139,15 @@ pub fn cmd_eval(args: &[String]) -> Cmd {
         if names.is_empty() {    // the library should not know: nothing found, or a context that says so
             row.ok = data.is_none() || weak;
             if let (false, Some(d)) = (row.ok, &data) {
-                let claimed: Vec<&str> =
-                    d.notes.iter().filter(|n| n.why.iter().any(|w| w == "answers the question")).map(|n| n.ref_.as_str()).collect();
-                row.why = format!("claims an answer: {}", claimed.join(", "));
+                let with = |why: &str| -> Vec<&str> {
+                    d.notes.iter().filter(|n| n.why.iter().any(|w| w == why)).map(|n| n.ref_.as_str()).collect()
+                };
+                let (claimed, unshown) = (with("answers the question"), with("match without excerpt"));
+                row.why = if claimed.is_empty() && !unshown.is_empty() {
+                    format!("matches without excerpt: {}", unshown.join(", "))
+                } else {
+                    format!("claims an answer: {}", claimed.join(", "))
+                };
             }
             continue;
         }

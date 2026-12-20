@@ -794,7 +794,10 @@ fn hook(at: &Where, budget: i64) -> Result<(), String> {
     // the notes it reminded of: the ones that hold the words, and any shown beside them
     let mut all = seen;
     all.extend(
-        data.notes.iter().filter(|n| n.shown == Some(true) || n.why.iter().any(|w| w == "answers the question")).map(|n| n.ref_.clone()),
+        data.notes
+            .iter()
+            .filter(|n| n.shown == Some(true) || n.why.iter().any(|w| w == "answers the question" || w == "match without excerpt"))
+            .map(|n| n.ref_.clone()),
     );
     let Some(folder) = record.parent() else { return Ok(()) };
     std::fs::create_dir_all(folder).map_err(|e| os_error(&e, folder, None))?;

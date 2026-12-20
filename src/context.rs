@@ -774,7 +774,8 @@ fn answering_hits(lib: &Library, q_str: &str, found: &[(f64, Rc<Note>)]) -> Vec<
 /// The budget goes by relevance, not in equal shares: first the sections that answer the question in the notes
 /// that answer it (with what each note is, its §0, kept short; each note's best passage before any note's
 /// second), then what the notes around them are, then the answers they hold, then the rest of the answering
-/// notes. A note that shows nothing is a line of the map.
+/// notes. A note that shows nothing is a line of the map; an answering one is marked `match without excerpt`: a lead
+/// to open, not an answer to cite.
 pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, found_: Option<Vec<(f64, Rc<Note>)>>,
                      route_most: RouteMost, log: bool) -> Option<Context> {
     build_context_with(lib, question, &[], at, budget, found_, route_most, log)
@@ -1250,6 +1251,11 @@ pub fn build_context_with(lib: &Library, question: &str, also: &[String], at: &W
         }
         note.shown = Some(!shown[i].is_empty() || note.replaced_by.is_some());
         note.sections = std::mem::take(&mut shown[i]).into_values().collect();
+        if asked && note.sections.is_empty() && note.replaced_by.is_none() {
+            if let Some(reason) = note.why.first_mut().filter(|w| w.as_str() == "answers the question") {
+                *reason = "match without excerpt".into();
+            }
+        }
     }
     let mut said: HashSet<String> = data.terms.iter().map(|t| phrase(&t.word)).collect();
     for (i, n) in chosen.iter().enumerate() {

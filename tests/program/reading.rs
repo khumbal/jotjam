@@ -258,6 +258,29 @@ fn test_the_budget_goes_to_the_sections_that_answer_before_the_notes_around_them
 }
 
 #[test]
+fn test_context_shares_a_tight_budget_between_direct_matches() {
+    let t = T::new();
+    for (path, title, passage) in [
+        ("request.md", "refund request rules", "Refund request needs a receipt."),
+        ("review.md", "refund review rules", "Refund review needs an approver."),
+    ] {
+        note(
+            &t.work,
+            path,
+            &format!("---\ntitle: {title}\n---\n\n## Refund process\n\n{passage}\n\n{}\n",
+                "Refund process details for the operator. ".repeat(150)),
+        );
+    }
+    let out = t.out(&["context", "--budget", "800", "refund process"]);
+    assert!(out.contains("Refund request needs a receipt."), "{out}");
+    assert!(out.contains("Refund review needs an approver."), "{out}");
+
+    let out = t.out(&["context", "--budget", "120", "refund process"]);
+    assert!(out.contains("match without excerpt"), "{out}");
+    assert!(!out.contains("answers the question"), "{out}");
+}
+
+#[test]
 fn test_a_tight_budget_still_hands_the_newest_where_to_read_beside_the_answer() {
     let t = T::new();
     let filler = (0..60).map(|k| format!("Line {k} about the warehouse layout and shelving.")).collect::<Vec<_>>().join("\n");

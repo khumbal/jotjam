@@ -34,7 +34,9 @@ An agent reads the library with `jotjam context` (or the `context` tool of the `
 - **What answers.** The notes that answer come before the notes around them; a note scoring under a thirtieth of
   the best is not taken for an answer; a moc (a map of links) or a glossary answers only when nothing else does,
   and is never brought in as a neighbour. Words that only say how a question is asked (of, can, on, ทำไม, ยังไง,
-  ต้อง) are left out of the search, never out of the index.
+  ต้อง) are left out of the search, never out of the index. An answering note the budget left no room to show
+  says `match without excerpt` in the map instead of `answers the question`: a lead to open with `jotjam show`,
+  not an answer to cite.
 - **What it does not know.** The context says how much of the question the answering notes hold. A word of the
   question (or a word the dictionary says means the same) that none of them holds is named:
   `<coverage>No note here says: computed.</coverage>`. When they hold under half of the question's words (a word

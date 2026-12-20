@@ -52,7 +52,7 @@ that also means something else in daily speech (โปรด, ตาราง, �
 - computer = pc = คอมพิวเตอร์ = คอม
 - variable = ตัวแปร
 - parameter = param = พารามิเตอร์
-- default = ดีฟอลต์ = ค่าเริ่มต้น
+- default = ดีฟอลต์ = ค่าเริ่มต้น = ค่าตั้งต้น
 - duplicate = ข้อมูลซ้ำ = ดูพลิเคต
 
 ## Systems and operations
@@ -216,12 +216,79 @@ that also means something else in daily speech (โปรด, ตาราง, �
 - kpi = key performance indicator = ตัวชี้วัด
 - budget = งบประมาณ = บัดเจ็ท
 - cost = ต้นทุน = คอสต์
-- expense = ค่าใช้จ่าย
+- expense = ค่าใช้จ่าย = คชจ
 - revenue = รายได้
 - profit = กำไร
 - tax = ภาษี
 - vat = value added tax = ภาษีมูลค่าเพิ่ม
 - contract = คอนแทรกต์ = สัญญาจ้าง
+
+## Everyday Thai
+
+- อะไร = ไร
+- บ้าง = มั่ง
+- ไหม = มั้ย
+- หรือเปล่า = ป่าว = รึเปล่า = รึป่าว
+- หรือไม่ = รึไม่
+- ได้ไหม = ได้มั้ย = ได้ป่าว = ได้หรือไม่
+- อย่างไร = ยังไง
+- ทำอย่างไร = ทำยังไง = ทำไง
+- เท่าไร = เท่าไหร่
+- เมื่อไร = เมื่อไหร่
+- ทำไม = เหตุใด
+
+## Property, stays and law
+
+- tenant = ผู้เช่า = คนเช่า = ลูกบ้าน
+- landlord = ผู้ให้เช่า = เจ้าของห้อง
+- lease = สัญญาเช่า = หนังสือสัญญาเช่า
+- property = ทรัพย์สิน = อสังหาริมทรัพย์ = อสังหา
+- unit = ยูนิต = ห้อง = ห้องพัก
+- room count = จำนวนห้อง
+- move-in = move in = ย้ายเข้า = เข้าอยู่
+- move-out = move out = ย้ายออก
+- security deposit = เงินประกัน = เงินประกันความเสียหาย
+- electricity rate = ค่าไฟ = ค่าไฟฟ้า
+- water rate = ค่าน้ำ = ค่าน้ำประปา
+- hotel = โรงแรม
+- booking = reservation = จอง = การจอง
+- check-in = check in = เช็กอิน = เช็คอิน
+- check-out = check out = เช็กเอาต์ = เช็คเอาต์ = เช็กเอาท์ = เช็คเอาท์
+- guest = แขก = ผู้เข้าพัก
+- foreign guest = คนต่างชาติ = ชาวต่างชาติ = คนต่างด้าว
+- permit = licence = license = ใบอนุญาต
+- penalty = ค่าปรับ = โทษปรับ
+- pet = สัตว์เลี้ยง
+- pet hotel = โรงแรมสัตว์ = โรงแรมสัตว์เลี้ยง = โรงแรมหมาแมว
+- pet boarding = รับฝากสัตว์เลี้ยง = รับฝากหมาแมว
+- vaccine = vaccination = วัคซีน
+- rabies = พิษสุนัขบ้า
+- ocpb = สคบ = สำนักงานคณะกรรมการคุ้มครองผู้บริโภค
+- tm30 = ตม.30 = ตม 30
+- law = กฎหมาย = กม
+- พระราชบัญญัติ = พ.ร.บ
+
+## Agent work and UI
+
+- review = รีวิว
+- design = ดีไซน์ = ออกแบบ
+- session = เซสชัน = เซสชั่น
+- resume = รีซูม
+- handoff = hand-off = ส่งต่องาน
+- agent = เอเยนต์ = เอเจนต์
+- plan = แผนงาน
+- status = สถานะ = สเตตัส
+- realtime = real-time = เรียลไทม์
+- vector = vectors = เวกเตอร์
+- limit = cap = เพดาน = ลิมิต
+- warning = คำเตือน
+- block = บล็อก = บล็อค
+- step = steps = ขั้นตอน = สเต็ป = สเตป
+- font = ฟอนต์ = ตัวหนังสือ = ตัวอักษร
+- decision = คำตัดสิน = การตัดสินใจ
+- criterion = criteria = เกณฑ์
+- rule = rules = กฎ
+- evidence = หลักฐาน
 
 ## Codes of any work
 

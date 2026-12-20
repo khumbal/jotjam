@@ -519,7 +519,9 @@ being do does did done can could will would shall should may might must have has
 them my your our their this that these those what which who whom whose when where why how there here about into over \
 under again more most some any all each other such only own same too very just also please";
 pub const STOP_TH: &str = "ที่ และ ของ ใน การ ความ เป็น มี จะ ให้ ว่า แล้ว ก็ กับ จาก โดย ต้อง ได้ ไหม มั้ย หรือ ทำไม อย่างไร ยังไง \
-ทำยังไง ทำอย่างไร อะไร ไร เมื่อไหร่ เมื่อไร ที่ไหน ไหน ใคร บ้าง ครับ ค่ะ คะ นะ หน่อย ช่วย อยาก ขอ เรา ผม ฉัน";
+ทำยังไง ทำอย่างไร อะไร ไร เมื่อไหร่ เมื่อไร ที่ไหน ไหน ใคร บ้าง ครับ ค่ะ คะ นะ หน่อย ช่วย อยาก ขอ เรา ผม ฉัน \
+อะ อ่ะ ปะ ป่ะ ป่าว มั่ง ดิ สิ จ้ะ จ้า ฮะ เนอะ ล่ะ หรอ เหรอ คับ เท่าไหร่ เท่าไร ยังไงบ้าง \
+ที่ใด ผู้ใด อันใด สิ่งใด เหตุใด หรือไม่ หรือเปล่า รึเปล่า เช่นไร ประการใด";
 
 static STOP_TERMS: LazyLock<std::collections::HashSet<String>> =
     LazyLock::new(|| STOP_EN.split_whitespace().map(stem).collect());

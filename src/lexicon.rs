@@ -16,6 +16,16 @@ use rusqlite::types::Value;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::LazyLock;
+
+/// The everyday Thai cutter (PyThaiNLP's word list alone), made once a process.
+static EVERYDAY: LazyLock<crate::thai::ThaiWords> = LazyLock::new(|| crate::thai::ThaiWords::new(&[]));
+
+/// A Thai run the dictionary does not know, in everyday Thai words; the run whole when they do not cover it.
+fn everyday_thai(run: &str) -> Vec<String> {
+    let cut = EVERYDAY.cut_run(run);
+    if cut.len() > 1 && cut.concat() == norm(run) { cut } else { vec![run.to_string()] }
+}
 
 pub fn tier(kind: &str) -> f64 {
     match kind {
@@ -220,7 +230,9 @@ impl<'a> Lexicon<'a> {
         if !rest.is_empty() {
             out.push(rest);
         }
-        out
+        // what is left between the dictionary's words, cut by everyday Thai (ดูดีอะ → ดู ดี อะ), so a word the
+        // library has never seen does not glue its neighbours into one word that no note holds
+        out.into_iter().flat_map(|w| if known.contains(&w) { vec![w] } else { everyday_thai(&w) }).collect()
     }
 
     fn thai_pieces(&self, run: &str) -> Vec<String> {

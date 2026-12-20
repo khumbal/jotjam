@@ -31,8 +31,11 @@ you call your systems), so both feed the same dictionary.
 - A word in over 5% of the notes is never added to a search. A line `a != b` in a glossary stops a pair, whatever
   else says so; `jotjam lint` reports a block that a confirmed group contradicts, and a group grown past 12 words.
 - A search that found fewer than three notes is noted beside the index (`gaps.tsv`: the question only, on this
-  machine). `jotjam dict --gaps` lists them, most asked first, with what they find now and near spellings: words
-  worth a glossary line. `jotjam dict --eval` measures the mined pairs against the confirmed groups (how many agree,
+  machine), and so is a context that found notes and still said the library may not answer. `jotjam dict --gaps`
+  lists them, most asked first, with what they find now and near spellings: words worth a glossary line, or a
+  question worth a line under a note's `### ตอบคำถาม`. After them it lists what agents went on to read with
+  `show` after a context in a `jotjam mcp` session (`used.tsv`: `N  read after  <question>  <note §sections>`):
+  the questions a note turned out to answer. Nothing is written to a note by itself. `jotjam dict --eval` measures the mined pairs against the confirmed groups (how many agree,
   which clash, how many confirmed Thai–English and abbreviation pairs the notes also state) and how many past gaps
   are answered now.
 - A Thai word next to brackets is found by the word cutter (a three-letter one joined to the word before unless

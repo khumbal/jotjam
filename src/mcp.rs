@@ -4,8 +4,8 @@
 //! so `context`, `find`, and graph queries run in-process without reloading the model on every call,
 //! while syncing incrementally with git on each request.
 
-use crate::common::{clean, described, fail, log_gap, note_json, round3};
-use crate::context::{budget_of, build_context, render_context, unknown_context, CONTEXT_BUDGET, ROUTE_MOST};
+use crate::common::{clean, described, fail, log_gap, log_used, note_json, round3};
+use crate::context::{budget_of, build_context_with, render_context, unknown_context, CONTEXT_BUDGET, ROUTE_MOST};
 use crate::graph::Graph;
 use crate::graph_cmd::{run_chain, run_curate, run_graph, run_impact, run_path, run_suggest_links};
 use crate::index::{Library, INDEX_VERSION};
@@ -219,11 +219,13 @@ fn string_list(a: &Map<String, Value>, key: &str) -> Vec<String> {
 struct Server {
     lib: Option<Library>,
     data_version: i64,
+    /// The question of the session's last context.
+    asked: Option<String>,
 }
 
 impl Server {
     fn new() -> Self {
-        Self { lib: None, data_version: -1 }
+        Self { lib: None, data_version: -1, asked: None }
     }
 
     fn db_data_version(lib: &Library) -> i64 {
@@ -279,6 +281,7 @@ impl Server {
             Err(e) => return Ok((vec![e], true)),
         };
         let question = text_of(a, "question");
+        let also = string_list(a, "queries");
         let budget = if truthy(a.get("budget")) {
             let s = int_of(&a["budget"])?;
             let Some(b) = budget_of(&s) else {
@@ -297,12 +300,13 @@ impl Server {
             Err(e) => return Ok((vec![format!("jotjam: {e}")], true)),
         };
         lib.meaning.set(true);
-        let data = build_context(lib, &question, &at, budget, None, ROUTE_MOST, true);
+        let data = build_context_with(lib, &question, &also, &at, budget, None, ROUTE_MOST, true);
         let known = data.is_some();
         let Some(data) = data.or_else(|| unknown_context(lib, &question, &at, budget)) else {
             return Ok(self.wrap_output("context", 2, String::new(), String::new()));
         };
         let out = if fmt == "json" { to_compact_json(&data.json()) } else { render_context(&data, &fmt) };
+        self.asked = known.then_some(question);
         Ok(self.wrap_output("context", if known { 0 } else { 2 }, out, String::new()))
     }
 
@@ -433,6 +437,8 @@ impl Server {
     }
 
     fn call(&mut self, name: &str, a: &Map<String, Value>) -> Result<(Vec<String>, bool), String> {
+        // a show is of the last context only when it comes right after it, or after another show
+        let asked = if name == "show" { self.asked.clone() } else { self.asked.take() };
         // In-process hot path (warm Library + warm bge-m3 vector model + typed graph engine)
         match name {
             "context" => return self.in_process_context(a),
@@ -558,6 +564,15 @@ impl Server {
             _ => return Ok((vec![format!("no tool named {name}")], true)),
         };
         let (code, out, err) = run_captured(&argv, "");
+        // what the agent went on to read right after a context: the question that note answers
+        if name == "show" && code == 0 {
+            if let Some(question) = &asked {
+                let named = text_of(a, "note");
+                let note = self.lib.as_ref().and_then(|lib| lib.resolve(&named, None)).map_or(named, |n| n.ref_.clone());
+                let what = if truthy(a.get("section")) { format!("{note} §{}", text_of(a, "section")) } else { note };
+                log_used(question, &what);
+            }
+        }
         Ok(self.wrap_output(name, code, out, err))
     }
 

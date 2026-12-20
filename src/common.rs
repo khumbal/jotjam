@@ -198,6 +198,29 @@ pub fn option(args: &[String], name: &str) -> (Option<String>, Vec<String>) {
     (Some(value), head[..i].iter().chain(head.iter().skip(i + 2)).chain(rest.iter()).cloned().collect())
 }
 
+/// Every value after a repeatable `name` option before `--`, and the remaining args.
+pub fn options(args: &[String], name: &str) -> (Vec<String>, Vec<String>) {
+    let (head, rest) = opts(args);
+    let (mut vals, mut kept) = (Vec::new(), Vec::new());
+    let mut i = 0;
+    while i < head.len() {
+        if head[i] == name {
+            if let Some(v) = head.get(i + 1) {
+                vals.push(v.clone());
+                i += 2;
+            } else {
+                vals.push(String::new());
+                i += 1;
+            }
+        } else {
+            kept.push(head[i].clone());
+            i += 1;
+        }
+    }
+    kept.extend(rest.iter().cloned());
+    (vals, kept)
+}
+
 /// `--in SHELF[:PATH]` → Ok(the scope, or None) and the rest of the words; Err for an unknown shelf.
 pub fn scoped(args: &[String]) -> (Result<Where, ()>, Vec<String>) {
     let (at, rest) = option(args, "--in");
@@ -253,8 +276,27 @@ pub fn gaps_file() -> Option<std::path::PathBuf> {
 /// A search that found fewer than three notes is noted beside the index (the question only, on this machine), so
 /// `jotjam dict --gaps` can show what the library lacks words for.
 pub fn log_gap(query: &str, hits: usize) {
-    let Some(f) = gaps_file() else { return };
-    if hits >= 3 || py::strip(query).is_empty() {
+    if hits < 3 {
+        noted(gaps_file(), &hits.to_string(), query);
+    }
+}
+
+/// A context that found notes and still said the library may not answer is a gap too (`weak` where the hits go).
+pub fn log_weak(query: &str) {
+    noted(gaps_file(), "weak", query);
+}
+
+/// A section an agent went on to read after a context, in one session of `jotjam mcp`, is noted beside the gaps
+/// (`used.tsv`: the day, the note and its sections, the question): `jotjam dict --gaps` lists them, the questions
+/// a note turned out to answer.
+pub fn log_used(query: &str, what: &str) {
+    noted(gaps_file().map(|f| f.with_file_name("used.tsv")), &py::squeeze(&clean(what)), query);
+}
+
+/// One line `day, what, the question` at the end of a file beside the index; past a megabyte its last 5000 stay.
+fn noted(file: Option<std::path::PathBuf>, what: &str, query: &str) {
+    let Some(f) = file else { return };
+    if py::strip(query).is_empty() {
         return;
     }
     if std::fs::metadata(&f).is_ok_and(|m| m.len() > 1_000_000) {
@@ -265,6 +307,7 @@ pub fn log_gap(query: &str, hits: usize) {
     }
     if let Ok(mut out) = std::fs::OpenOptions::new().append(true).create(true).open(&f) {
         // the line whole, in one write: several kbs append to this file at once
-        let _ = out.write_all(format!("{}\t{}\t{}\n", today(), hits, py::squeeze(&clean(query))).as_bytes());
+        let query: String = py::squeeze(&clean(query)).chars().take(500).collect();
+        let _ = out.write_all(format!("{}\t{}\t{}\n", today(), what, query).as_bytes());
     }
 }

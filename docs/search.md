@@ -70,6 +70,11 @@ jotjam vectors off       # stop using it; the model and the vectors are kept
 - **What is embedded**: each section of each note (a long one in pieces of about 1,500 characters), with the
   note's title and the section's heading. The vectors live in `vectors.sqlite` beside the index (a cache, but a dear
   one, which `jotjam index --rebuild` leaves alone), each passage once by the hash of its text.
+- **The questions a note answers**: under a heading `### ตอบคำถาม` (or `### Questions answered`), each line
+  `- question → answer` gives the note a passage that is the question alone. A question asked lies nearest a
+  question, so such a line finds the note where its text, long or in other words, would not. Two questions lie
+  nearer each other than a question and a text, whatever they ask: a stored question counts from 0.70, read as
+  the floor of the passages.
 - **Keeping up**: a note whose text changed is found by its words at once and by its meaning once it is embedded
   again. A search embeds up to 16 such notes of its scope itself, for at most `JOTJAM_VECTORS_FRESH` seconds (3);
   more than that (a shelf just added) waits for `jotjam vectors build`, which goes on where it stopped if it is cut
@@ -79,9 +84,18 @@ jotjam vectors off       # stop using it; the model and the vectors are kept
   the word search. `jotjam find` says on stderr which notes the meaning search found. A note with no vectors of
   its current text was not judged by the meaning search: when the word search takes it for an answer it keeps
   the place the word search gave it, and a context still shows it.
+- **Multi-query fusion (`--also` / MCP `queries`)**: complex, colloquial Thai or multi-topic questions can pass up to
+  four extra query angles (standard Thai rewrites, English/domain terms, or decomposed sub-questions) in one `context`
+  call. Each angle is searched separately, fused via Reciprocal Rank Fusion (`1 / (60 + rank)`), and merged into one
+  token budget so each distinct sub-topic keeps a seed slot and its best passages.
 - **In a context** the notes found by meaning answer when they come within `JOTJAM_VECTOR_MARGIN` (0.05) of the
   nearest one; the rest are near the subject, not its answer. A note found by meaning counts as holding the
-  question in `<coverage>`, and its nearest sections are shown first.
+  question in `<coverage>`, and its nearest sections are shown first. Notes that list their questions, none of
+  them within 0.64 of the one asked, and whose text is under 0.55 of it, are near the question only: the
+  coverage is weak and names the words they really hold (unless the note also holds at least 80% of a multi-word
+  question with four or more matched words, or the question names the note or an identifier in it). Likewise, notes
+  that list their questions and fall below the semantic floor are marked weak even on lexical synonym collisions.
+  A note with no such list is not judged this way.
 - **What it costs** (4 cores): a command that asks the meaning takes about a second more (most of it reading the
   model's vocabulary); a question itself 0.1 s. Embedding runs 6–15 passages a second, so 1,000 notes of a few
   sections take some minutes, and 100,000 several hours. The model takes 2.3 GB of disk and is read where it lies

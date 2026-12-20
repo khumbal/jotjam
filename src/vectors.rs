@@ -19,12 +19,14 @@ use crate::index::{index_path, Library, Res};
 use crate::note::Note;
 use crate::py;
 use crate::search::{scope_sql, Where};
+use regex::Regex;
 use rusqlite::types::Value;
 use rusqlite::{params, Connection, OptionalExtension};
 use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::LazyLock;
 use std::time::Instant;
 
 /// A passage is cut to at most about this many characters (at a paragraph, else a line), so that it fits the
@@ -39,6 +41,18 @@ const BGE_FLOOR: f64 = 0.49;
 const TOY_FLOOR: f64 = 0.3;
 const TOY_DIMS: usize = 256;
 const BGE_MARGIN: f64 = 0.05;
+/// The similarity a question a note says it answers must reach: two questions lie nearer each other than a
+/// question and a passage, whatever they ask (measured: of questions the library could not answer, nine in ten
+/// stayed under 0.64 of every stored question; the right note's stored question was at 0.76 at the median).
+const BGE_ASKED_FLOOR: f64 = 0.70;
+/// A note that lists its questions answers when one of them is this near the question asked, or its text this
+/// near (measured on 93 questions with an answer and 25 without: 20 of the 25 fall under both, 5 of the 93).
+const BGE_ASKED_SURE: f64 = 0.64;
+const BGE_SURE: f64 = 0.55;
+const TOY_ASKED_SURE: f64 = 0.6;
+const TOY_SURE: f64 = 0.5;
+/// The parts of a section that are its questions start here (`piece.part`).
+const QUESTION_PART: usize = 10_000;
 const TOY_MARGIN: f64 = 0.2;
 /// Passages embedded at once, and written to the store at once: a build cut short keeps what it did.
 const BUILD_BATCH: usize = 64;
@@ -181,8 +195,49 @@ pub fn passages(n: &Note) -> Vec<(usize, usize, String)> {
         if !sec.heading.is_empty() && sec.heading != n.title {
             head = format!("{head}\n{}", sec.heading);
         }
-        for (part, piece) in cut(text, PASSAGE_CHARS).into_iter().enumerate() {
+        let pieces = cut(text, PASSAGE_CHARS);
+        for (part, piece) in pieces.into_iter().enumerate() {
             out.push((k, part, format!("{head}\n{piece}")));
+        }
+        // a question the note says it answers is a passage of its own, bare: a question asked is nearest a question
+        if ANSWERS_HEADING.is_match(&sec.heading) {
+            for (i, q) in answered(text).into_iter().enumerate() {
+                out.push((k, QUESTION_PART + i, q));
+            }
+        }
+    }
+    out
+}
+
+/// The heading of a note's list of the questions it answers.
+static ANSWERS_HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:ตอบคำถาม|questions answered)$").unwrap());
+
+/// The questions of such a list: of each `- question → answer` line (or `=>`; not a line set in under another, and
+/// not inside a fenced code block), the question.
+pub fn answered(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut fence: Option<char> = None;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let mark = trimmed.chars().next().unwrap();
+            fence = match fence {
+                Some(f) if f == mark => None,
+                Some(f) => Some(f),
+                None => Some(mark),
+            };
+            continue;
+        }
+        if fence.is_some() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("- ") {
+            if let Some(at) = rest.find('→').into_iter().chain(rest.find("=>")).min() {
+                let q = py::strip(&rest[..at]);
+                if !q.is_empty() {
+                    out.push(q.to_string());
+                }
+            }
         }
     }
     out
@@ -297,7 +352,32 @@ thread_local! {
 #[derive(Clone, Debug, Default)]
 pub struct Meant {
     pub best: f64,
+    /// Its nearest passage of text, and its nearest question of those it says it answers (None: it lists none).
+    pub body: f64,
+    pub asked: Option<f64>,
     pub sections: HashMap<usize, f64>,
+}
+
+impl Meant {
+    /// Whether the note is only near the question: it lists the questions it answers and none is this one, and
+    /// its text is no nearer than text on the subject gets. A note with no such list is not judged this way.
+    pub fn unsure(&self) -> bool {
+        let (text, question) = if toy() { (TOY_SURE, TOY_ASKED_SURE) } else { (BGE_SURE, BGE_ASKED_SURE) };
+        self.body < text && self.asked.is_some_and(|a| a < question)
+    }
+
+    /// Combines another sub-query's similarities for the same note, keeping the strongest match overall and per section.
+    pub fn merge(&mut self, other: &Meant) {
+        self.best = self.best.max(other.best);
+        self.body = self.body.max(other.body);
+        if let Some(a) = other.asked {
+            self.asked = Some(self.asked.map_or(a, |prev| prev.max(a)));
+        }
+        for (&k, &sim) in &other.sections {
+            let entry = self.sections.entry(k).or_insert(f64::MIN);
+            *entry = entry.max(sim);
+        }
+    }
 }
 
 impl Library {
@@ -312,8 +392,9 @@ impl Library {
         ok
     }
 
-    /// The notes in a scope whose current text has vectors: (note id, section place, the packed vector).
-    fn stored_vectors(&self, at: &Where) -> Vec<(i64, usize, Vec<u8>)> {
+    /// The notes in a scope whose current text has vectors: (note id, section place, whether the passage is a
+    /// question the note says it answers, the packed vector).
+    fn stored_vectors(&self, at: &Where) -> Vec<(i64, usize, bool, Vec<u8>)> {
         if !self.attach_vectors() {
             return Vec::new();
         }
@@ -326,10 +407,10 @@ impl Library {
             None => " where 1",
         };
         self.rows(
-            &format!("select note.id, p.k, v.v from note join vec.piece p on p.shelf = note.shelf and p.rel = note.rel \
+            &format!("select note.id, p.k, p.part, v.v from note join vec.piece p on p.shelf = note.shelf and p.rel = note.rel \
                       and p.hash = note.hash join vec.vec v on v.passage = p.passage{shelf}{sql}"),
             &args,
-            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize, r.get::<_, i64>(2)? >= QUESTION_PART as i64, r.get(3)?)),
         )
     }
 
@@ -352,6 +433,9 @@ impl Library {
     }
 
     pub(crate) fn has_vectors(&self, at: &Where) -> bool {
+        if !self.attach_vectors() {
+            return false;
+        }
         let (sql, mut args) = scope_sql(at, "note.");
         let shelf = match at {
             Some((shelf, _)) => {
@@ -433,10 +517,19 @@ impl Library {
         };
         let floor = Model::floor();
         let mut found: HashMap<i64, Meant> = HashMap::new();
-        for (id, k, packed) in &stored {
+        // a question's similarity is read on the passages' scale: its own floor counts as theirs
+        // (by the model's own two floors, whatever floor a run sets: the toy embedder measures both alike)
+        let shift = if toy() { 0.0 } else { BGE_ASKED_FLOOR - BGE_FLOOR };
+        for (id, k, asked, packed) in &stored {
             let Some(sim) = dot(&q, packed) else { continue };
-            let sim = sim as f64;
+            let raw = sim as f64;
+            let sim = raw - if *asked { shift } else { 0.0 };
             let m = found.entry(*id).or_default();
+            if *asked {
+                m.asked = Some(m.asked.map_or(raw, |a| a.max(raw)));
+            } else {
+                m.body = m.body.max(raw);
+            }
             m.best = m.best.max(sim);
             let s = m.sections.entry(*k).or_insert(f64::MIN);
             *s = s.max(sim);
@@ -459,6 +552,24 @@ impl Library {
                 .ids("select 1 from note where id = ? and exists (select 1 from vec.piece p where p.shelf = note.shelf \
                       and p.rel = note.rel and p.hash = note.hash)", &[Value::Integer(id)])
                 .is_empty()
+    }
+
+    /// Whether a note's current embedded text lists stored questions (`### ตอบคำถาม` / `### Questions answered`).
+    pub(crate) fn has_asked(&self, id: i64) -> bool {
+        self.attach_vectors()
+            && !self
+                .ids(
+                    "select 1 from note where id = ? and exists (select 1 from vec.piece p where p.shelf = note.shelf \
+                     and p.rel = note.rel and p.hash = note.hash and p.part >= ?)",
+                    &[Value::Integer(id), Value::Integer(QUESTION_PART as i64)],
+                )
+                .is_empty()
+    }
+
+    /// Replaces the cached meaning verdicts (used when fusing results across multiple sub-queries).
+    pub(crate) fn set_meant(&self, meant: HashMap<i64, Meant>, unjudged: HashSet<i64>) {
+        *self.meant.borrow_mut() = meant;
+        *self.unjudged.borrow_mut() = unjudged;
     }
 
     /// Whether the last search left a note to the word search's verdict, the meaning search having none on it.

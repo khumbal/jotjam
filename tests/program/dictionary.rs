@@ -198,6 +198,23 @@ fn test_searches_that_find_little_are_kept_for_the_dictionary() {
 }
 
 #[test]
+fn test_a_context_that_may_not_answer_is_kept_as_a_gap() {
+    let t = T::new();
+    for k in ["one", "two", "three"] {
+        note(&t.general, &format!("port/{k}.md"), &format!("---\ntitle: berth {k}\n---\n\nThe harbor crane of berth {k}.\n"));
+    }
+    // answered: nothing is kept
+    t.run(&["context", "--in", "general:port", "harbor crane"]);
+    assert!(!t.base.join("cache").join("gaps.tsv").exists());
+    // three notes found, and they hold under half of it
+    let out = t.out(&["context", "--in", "general:port", "harbor crane tariff schedule invoice"]);
+    assert!(out.contains("<coverage weak=\"yes\">"), "{out}");
+    let gaps = read(&t.base.join("cache").join("gaps.tsv"));
+    assert!(gaps.contains("\tweak\tharbor crane tariff schedule invoice\n"), "{gaps}");
+    assert!(t.out(&["dict", "--gaps"]).contains("\tmay not answer\tharbor crane tariff schedule invoice"));
+}
+
+#[test]
 fn test_an_option_a_command_does_not_take_is_refused_not_searched_for() {
     let t = T::new();
     for cmd in ["find", "context", "recall", "related", "links", "show", "map", "dict"] {

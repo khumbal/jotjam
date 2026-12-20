@@ -115,6 +115,68 @@ fn test_a_note_with_no_vectors_yet_keeps_the_place_its_words_gave_it() {
 }
 
 #[test]
+fn test_below_the_floor_a_thai_run_held_only_in_part_is_not_an_answer() {
+    let t = toy();
+    note(&t.general, "zoo/quagga.md", "---\ntitle: paddock\n---\n\nThe quagga herd กขคงจฉชซ grazes.\n");
+    t.run(&["vectors", "on"]);
+    // nothing reaches the floor, and the note has all but two letters of the run: too few to name as missing
+    let floor = [("JOTJAM_VECTOR_FLOOR", "2")];
+    let (_, out) = t.jj(&["context", "--json", "--in", "general:zoo", "quagga กขคงจฉชซฌญ"]).env(&floor).go();
+    assert!(out.contains("\"missing\":[]"), "{out}");
+    assert!(out.contains("\"weak\":true"), "{out}");
+}
+
+#[test]
+fn test_a_question_a_note_says_it_answers_finds_it_by_meaning() {
+    let t = toy();
+    // the answer is long and in other words: the section as a whole is far from the question, the question is not
+    note(&t.general, "zoo/paddock.md",
+         "---\ntitle: north paddock\n---\n\nThe herd grazes.\n\n### ตอบคำถาม\n\n\
+          - where do zebras eat → the striped animals feed behind the long barn every morning before the keepers \
+          open the gate, then again late in the afternoon once the visitors have gone home for the day\n\
+          - how tall is the fence => two rails → about a metre, set by the old survey of the whole northern field \
+          that the first keepers drew up when the ground was cleared\n\
+          ```text\n- boulder lantern => pebble\n```\n");
+    note(&t.general, "zoo/barn.md", "---\ntitle: long barn\n---\n\nThe barn stores hay.\n");
+    t.run(&["vectors", "on"]);
+    t.out(&["find", "--in", "general:zoo", "where do zebras eat"]);
+    assert!(meaning_line(&t).is_some_and(|l| l.contains("general:zoo/paddock.md")), "{}", t.err());
+    // the question ends at the first arrow of either kind
+    t.out(&["find", "--in", "general:zoo", "how tall is the fence"]);
+    assert!(meaning_line(&t).is_some_and(|l| l.contains("general:zoo/paddock.md")), "{}", t.err());
+    // a fenced code block inside the section is not embedded as a bare question
+    t.out(&["find", "--in", "general:zoo", "boulder lantern"]);
+    assert_eq!(meaning_line(&t), None, "{}", t.err());
+    // a floor a run sets holds for a stored question too
+    t.jj(&["find", "--in", "general:zoo", "where do zebras eat"]).env(&[("JOTJAM_VECTOR_FLOOR", "2")]).go();
+    assert_eq!(meaning_line(&t), None, "{}", t.err());
+}
+
+#[test]
+fn test_a_note_that_lists_its_questions_is_only_near_a_question_it_does_not_list() {
+    let t = toy();
+    note(&t.general, "zoo/paddock.md",
+         "---\ntitle: north paddock\n---\n\nThe quagga herd grazes near the old stone wall by the river.\n\n\
+          ### ตอบคำถาม\n\n- where do zebras eat → behind the long barn\n");
+    t.run(&["vectors", "on"]);
+    // its text holds the words, a little near; none of its questions is this one
+    let out = t.out(&["context", "--json", "--in", "general:zoo", "quagga wall"]);
+    assert!(out.contains("general:zoo/paddock.md") && out.contains("\"weak\":true"), "{out}");
+    // a word written as a program writes it, which the note holds: no list foresees those
+    note(&t.general, "zoo/gate.md",
+         "---\ntitle: east gate\n---\n\nThe latch field gateLatchState is read by the keepers near the old wall.\n\n\
+          ### ตอบคำถาม\n\n- who opens the gate → the keepers\n");
+    let out = t.out(&["context", "--json", "--in", "general:zoo", "gateLatchState wall"]);
+    assert!(out.contains("general:zoo/gate.md") && out.contains("\"weak\":false"), "{out}");
+    // the same letters typed as a plain word are no such word
+    let out = t.out(&["context", "--json", "--in", "general:zoo", "gatelatchstate wall"]);
+    assert!(out.contains("\"weak\":true"), "{out}");
+    // a question it lists
+    let out = t.out(&["context", "--json", "--in", "general:zoo", "where do zebras eat"]);
+    assert!(out.contains("general:zoo/paddock.md") && out.contains("\"weak\":false"), "{out}");
+}
+
+#[test]
 fn test_a_note_gone_takes_its_vectors_with_it() {
     let t = toy();
     note(&t.general, "concepts/refunds.md", "---\ntitle: refunds\n---\n\nA refund goes back to the card in five days.\n");
@@ -202,4 +264,50 @@ fn test_a_prompt_hook_recalls_by_words_alone() {
     let (code, _) = t.jj(&["recall", "--hook"]).stdin(event).go();
     assert_eq!(code, 0);
     assert_eq!(meaning_line(&t), None);
+}
+
+#[test]
+fn test_multi_query_context_fuses_multiple_angles_and_topics() {
+    let t = toy();
+    note(
+        &t.general,
+        "zoo/paddock.md",
+        "---\ntitle: north paddock\n---\n\nThe striped animals feed behind the long barn.\n\n\
+         ### ตอบคำถาม\n\n- where do zebras eat → behind the long barn\n",
+    );
+    note(
+        &t.general,
+        "zoo/pool.md",
+        "---\ntitle: cold pool\n---\n\nPenguins swim in chilled water at four degrees.\n\n\
+         ### ตอบคำถาม\n\n- how cold is the penguin pool → four degrees celsius\n",
+    );
+    t.run(&["vectors", "on"]);
+    // An indirect primary question fused with two explicit sub-queries surfaces both notes and is not weak
+    let (code, out) = t.run(&[
+        "context",
+        "--json",
+        "--in",
+        "general:zoo",
+        "--also",
+        "where do zebras eat",
+        "--also",
+        "how cold is the penguin pool",
+        "daily animal care routine",
+    ]);
+    assert_eq!(code, 0, "{}", t.err());
+    assert!(out.contains("general:zoo/paddock.md") && out.contains("general:zoo/pool.md"), "{out}");
+    assert!(out.contains("\"weak\":false"), "{out}");
+    // When every sub-query misses the floor on notes that list their questions, coverage stays weak
+    let (_, out) = t
+        .jj(&["context", "--json", "--in", "general:zoo", "--also", "striped chilled", "barn water"])
+        .env(&[("JOTJAM_VECTOR_FLOOR", "2")])
+        .go();
+    assert!(out.contains("\"weak\":true"), "{out}");
+    // Monotonic all_below: a single query below the floor whose words happen to appear in a note with
+    // stored questions (not naming the note or an identifier) is still weak
+    let (_, out) = t
+        .jj(&["context", "--json", "--in", "general:zoo", "striped barn"])
+        .env(&[("JOTJAM_VECTOR_FLOOR", "2")])
+        .go();
+    assert!(out.contains("general:zoo/paddock.md") && out.contains("\"weak\":true"), "{out}");
 }

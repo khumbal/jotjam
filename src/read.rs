@@ -485,16 +485,17 @@ pub fn cmd_terms(args: &[String]) -> Cmd {
     Ok(if rows.is_empty() { 2 } else { 0 })
 }
 
-/// {a search that found little, as the dictionary reads it: (how often, when last)} over the last `days` days.
-fn read_gaps(days: u64) -> IndexMap<String, (usize, String)> {
+/// {a search that found little, as the dictionary reads it: (how often, when last)} over the last `days` days;
+/// `weak`: instead, the contexts that found notes and said the library may not answer.
+fn read_gaps(days: u64, weak: bool) -> IndexMap<String, (usize, String)> {
     let since = days_ago(days);
     let mut seen: IndexMap<String, (usize, String)> = IndexMap::new();
     // read as Python reads a text file: a lone \r ends a line too
     let text = gaps_file().and_then(|f| std::fs::read(f).ok()).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     for line in py::splitlines(&text.unwrap_or_default()) {
         let (date, rest) = line.split_once('\t').unwrap_or((line, ""));
-        let query = rest.split_once('\t').map_or("", |(_, query)| query);
-        if date >= since.as_str() && !query.is_empty() {
+        let (hits, query) = rest.split_once('\t').unwrap_or(("", ""));
+        if date >= since.as_str() && !query.is_empty() && (hits == "weak") == weak {
             let (count, last) = seen.entry(phrase(query)).or_default();
             *count += 1;
             if date > last.as_str() {
@@ -513,7 +514,7 @@ fn dict_gaps(lib: &Library, lexicon: &Lexicon, args: &[String]) -> i32 {
         [name, n] if name == "--days" && digits(n).is_some() => digits(n).unwrap_or(30),
         _ => return fail("usage: jotjam dict --gaps [--days N]", 64),
     };
-    let seen = read_gaps(days);
+    let seen = read_gaps(days, false);
     let mut rows: Vec<(&String, &(usize, String))> = seen.iter().collect();
     rows.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(b.0)));
     rows.truncate(50);
@@ -524,7 +525,31 @@ fn dict_gaps(lib: &Library, lexicon: &Lexicon, args: &[String]) -> i32 {
         println!("{}", clean(&format!("{count}\t{last}\tfinds {now} now\t{query}{}",
                                       if near.is_empty() { String::new() } else { format!("\tnear: {near}") })));
     }
-    if rows.is_empty() { 2 } else { 0 }
+    // the contexts that found notes and said the library may not answer: questions worth a line under a note
+    let weak = read_gaps(days, true);
+    let mut unsure: Vec<(&String, &(usize, String))> = weak.iter().collect();
+    unsure.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(b.0)));
+    for (query, (count, last)) in unsure.iter().take(50) {
+        println!("{}", clean(&format!("{count}\t{last}\tmay not answer\t{query}")));
+    }
+    // what agents went on to read after a context: the questions a note turned out to answer, most often first
+    let since = days_ago(days);
+    let text = gaps_file().and_then(|f| std::fs::read(f.with_file_name("used.tsv")).ok());
+    let mut used: IndexMap<(String, String), usize> = IndexMap::new();
+    for line in py::splitlines(&String::from_utf8_lossy(&text.unwrap_or_default())) {
+        let mut cells = line.splitn(3, '\t');
+        if let (Some(date), Some(what), Some(query)) = (cells.next(), cells.next(), cells.next()) {
+            if date >= since.as_str() {
+                *used.entry((what.to_string(), query.to_string())).or_default() += 1;
+            }
+        }
+    }
+    let mut read: Vec<(&(String, String), &usize)> = used.iter().collect();
+    read.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+    for ((what, query), count) in read.iter().take(50) {
+        println!("{}", clean(&format!("{count}\tread after\t{query}\t{what}")));
+    }
+    if rows.is_empty() && weak.is_empty() && used.is_empty() { 2 } else { 0 }
 }
 
 /// How far to trust the mined pairs, measured on the library itself: the confirmed groups (aliases, glossary) are
@@ -571,7 +596,7 @@ fn dict_eval(lib: &Library, lexicon: &Lexicon) -> i32 {
         println!("confirmed cross-language or abbreviation pairs the notes also state: {}/{} ({}%)", stated.len(), cross.len(),
                  100 * stated.len() / cross.len());
     }
-    let gaps = read_gaps(90);
+    let gaps = read_gaps(90, false);
     if !gaps.is_empty() {
         let answered = gaps.keys().filter(|q| !lib.search(q, &None, Some(lexicon), 3).is_empty()).count();
         println!("searches that found little in the last 90 days: {}; finding something now: {answered}", gaps.len());

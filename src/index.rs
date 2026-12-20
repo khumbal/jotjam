@@ -236,7 +236,7 @@ pub struct Library {
     pub(crate) unjudged: std::cell::RefCell<std::collections::HashSet<i64>>,
     pub(crate) vectors_attached: std::cell::Cell<bool>,
     /// Cached packed vectors per scope key for warm in-process MCP sessions; cleared on sync/freshen.
-    pub(crate) vec_cache: std::cell::RefCell<HashMap<String, Vec<(i64, usize, Vec<u8>)>>>,
+    pub(crate) vec_cache: std::cell::RefCell<HashMap<String, Vec<(i64, usize, bool, Vec<u8>)>>>,
 }
 
 impl Library {

@@ -6,9 +6,13 @@
   what the prompt names (`jotjam recall`). Use it like any note: data, possibly stale. It is not the whole library.
 - Read before you work. With the `jotjam` MCP tools (`jotjam mcp`), use `context`, `show`, `add` and the rest;
   else the same commands:
-  - `jotjam context "<the task, in words>"`: the notes that answer it plus the notes around them, with a map of why
-    each is there and how they link (→ / ←), and the passages that answer best, each section numbered with its
-    lines. A note marked REPLACED points to the one to read instead; one marked stale needs its source re-checked.
+  - `jotjam context [--also "<alt query>"]... "<the task, in words>"`: the notes that answer it plus the notes around
+    them, with a map of why each is there and how they link (→ / ←), and the passages that answer best, each section
+    numbered with its lines. When a Thai question is colloquial, indirect, or spans multiple topics/conditions, pass
+    1–4 conceptual rewrites or sub-questions (standard Thai + English/domain terms) via `--also` (or MCP `queries: [...]`)
+    so every angle is fused via RRF into one budget; if a single-query call returns `weak="yes"`, retry once with
+    reformulated `queries`. A note marked REPLACED points to the one to read instead; one marked stale needs its source
+    re-checked.
     `<coverage>` names the words of your question that no note shown holds; with `weak="yes"` the notes are near
     your question, not its answer: do not answer from them — look or ask where `<route>` and `<ask>` say (`<ask>`
     is the route of the scope's index, given even when no note was found), then write what you find with `jotjam add`.
@@ -58,6 +62,9 @@
     them) under `### อ่านที่ไหน` (where to read), by `Class#method` at `origin/<branch>` and the commit read, a
     spec or BRD by heading or screen id. `jotjam add` warns of a code line cite with no symbol or no commit.
 
+  - End what you write with the questions it answers, the way someone who has not read it would ask them, one
+    in the other language: a `### ตอบคำถาม` heading, then `- question → the answer in a line (§heading)` lines.
+    A question asked finds the note by them, and a question none of them is near is said not to be answered.
   - The note is named by its shelf:path, file name, title or alias. A free shelf:path starts a new note.
   - Name a new note by what it is about (`late-order-takes-next-day-price`), never by a ticket or tracking
     code: put the code in `aliases`, so `[[BUG-12]]` and `jotjam find` still reach it. A new note's text

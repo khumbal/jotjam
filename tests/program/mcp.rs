@@ -69,6 +69,35 @@ fn test_jotjam_mcp_serves_the_library_as_tools() {
 }
 
 #[test]
+fn test_a_section_read_after_a_context_is_kept_as_the_question_it_answered() {
+    let t = T::new();
+    // a show with no context before it says nothing of any question
+    t.mcp(&[call(1, "show", json!({"note": "general:concepts/order-cutoff.md"}))], &[]);
+    assert!(!t.base.join("cache").join("used.tsv").exists());
+    t.mcp(
+        &[
+            call(1, "context", json!({"question": "when is the order cutoff"})),
+            call(2, "show", json!({"note": "general:concepts/order-cutoff.md", "section": "0"})),
+            call(3, "show", json!({"note": "general:concepts/order-cutoff.md"})),
+            call(4, "show", json!({"note": "general:concepts/order-cutoff.md", "section": "9"})),
+            call(5, "show", json!({"note": "nowhere at all"})),
+        ],
+        &[],
+    );
+    let used = read(&t.base.join("cache").join("used.tsv"));
+    assert!(used.contains("\tgeneral:concepts/order-cutoff.md §0\twhen is the order cutoff\n"), "{used}");
+    assert!(used.contains("\tgeneral:concepts/order-cutoff.md\twhen is the order cutoff\n"), "{used}");
+    assert!(!used.contains("§9") && !used.contains("nowhere at all"), "a failed show is not kept: {used}");
+    let out = t.out(&["dict", "--gaps"]);
+    assert!(out.contains("1\tread after\twhen is the order cutoff\tgeneral:concepts/order-cutoff.md §0"), "{out}");
+    // an index kept in memory keeps no such file
+    std::fs::remove_file(t.base.join("cache").join("used.tsv")).unwrap();
+    let off = [("JOTJAM_CACHE", "off")];
+    t.mcp(&[call(1, "context", json!({"question": "order cutoff"})), call(2, "show", json!({"note": "general:concepts/order-cutoff.md"}))], &off);
+    assert!(!t.base.join("cache").join("used.tsv").exists());
+}
+
+#[test]
 fn test_jotjam_mcp_lists_the_entries_waiting_and_records_a_review() {
     let t = T::new();
     t.committed();
@@ -132,6 +161,27 @@ fn test_jotjam_mcp_writes_only_by_add_and_not_at_all_when_told() {
     let names: Vec<_> = got.at(1)["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].clone()).collect();
     assert!(!names.contains(&json!("add")));
     assert!(truthy(&got.at(2)["result"]["isError"]));
+}
+
+#[test]
+fn test_mcp_context_fuses_multiple_query_angles() {
+    let t = T::new();
+    let got = t.mcp(
+        &[call(
+            1,
+            "context",
+            json!({
+                "question": "unknown slang phrasing",
+                "queries": ["order cutoff", "orders_api"],
+                "format": "json"
+            }),
+        )],
+        &[],
+    );
+    assert!(!truthy(&got.at(1)["result"]["isError"]), "{}", got.at(1));
+    let text = got.at(1)["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("general:concepts/order-cutoff.md"), "{text}");
+    assert!(text.contains("work:systems/orders/services/orders-api.md"), "{text}");
 }
 
 #[test]

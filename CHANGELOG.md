@@ -6,6 +6,22 @@ before 1.0, any version may change a command's output or the index (which rebuil
 ## Unreleased
 
 ### Reading
+- **Deep Thai retrieval (multi-query `context` & Thai tokenization/OOD hardening):**
+  - `jotjam context` accepts up to 4 extra query angles (`--also "<query>"` on CLI, `queries: [...]` on MCP `context`),
+    fusing results via Reciprocal Rank Fusion, guaranteeing seed slots for each sub-topic, merging per-section vector
+    similarities, and deduplicating into one token budget.
+  - Added everyday Thai fallback word-cutting (`everyday_thai`) for unknown runs, expanded colloquial and formal Thai
+    stopwords (`STOP_TH`) plus 58 Thai synonym groups in `library/lexicon.md`, made `all_below` weak gating monotonic
+    for notes with stored questions, and protected rich natural-language queries with strong lexical + semantic agreement
+    from false `unsure()` weak flags.
+- **The questions a note answers:** lines `- question → answer` under `### ตอบคำถาม` (or `### Questions
+  answered`) are embedded each as a passage of its own, so a question finds the note by the question it was
+  written to answer. In a context, notes that list their questions and hold none near the one asked, with text
+  only somewhat near, are marked weak (never a note that holds a field, constant or ticket the question writes).
+  Notes without such a list read as before. `jotjam add` hints, without refusing, when a note has no such list.
+- **Learning from use:** a context that found notes and said the library may not answer is kept with the gaps,
+  and a section read with `show` after a context in a `jotjam mcp` session is kept as the question that note
+  answered (`used.tsv`, on this machine); `jotjam dict --gaps` lists both.
 - **Typed knowledge graph & code-entity impact (index version 5):**
   - Frontmatter relation keys (`depends_on`, `calls`, `governed_by`, `constrained_by`, `backed_by`, `evidence`,
     `affects`, `implements`, `supersedes`, `superseded_by`, `conflicts_with`, `relates_to`) and inline
@@ -17,8 +33,9 @@ before 1.0, any version may change a command's output or the index (which rebuil
     `อ่านที่ไหน`, malformed frontmatter quotes, orphans, missing bilingual aliases, and untyped-only notes).
   - `jotjam context` surfaces `<relations>` for typed links between chosen notes, uses 1-step Personalized PageRank
     when typed links are present, resolves direct code-file mentions and transitive replacements, slightly favours the
-    newest dated entry in multi-entry notes, and marks partial lexical overlap (`missing` words) weak when meaning
-    search is active and returned zero semantic hits.
+    newest dated entry in multi-entry notes, and marks partial lexical overlap (a coverage share under 1, also when
+    the part lacking is too short to name under `missing`) weak when meaning search is active and returned zero
+    semantic hits.
   - File-aware recall: `jotjam recall --files <path,...>` and `jotjam recall --hook-tool` (`PostToolUse`/`PreToolUse`)
     surface decisions and cases referencing files being read or edited, once per note per session.
 - With the meaning search on, a note whose current text has no vectors yet (written since, or a build cut short)

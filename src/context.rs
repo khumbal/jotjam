@@ -5,8 +5,8 @@ use crate::analyze::READ_AT;
 use crate::base::has_thai;
 use crate::codes::{code_meaning, codes_in, is_employee, label_meaning};
 use crate::common::{
-    age_days, attr, bad_in, clean, described, emit_json, fail, flag, free_text, is_reference, log_gap, neutral, option, scoped,
-    stale_days, tokens_of,
+    age_days, attr, bad_in, clean, described, emit_json, fail, flag, free_text, is_reference, log_gap, neutral, option, options,
+    scoped, stale_days, tokens_of,
 };
 use crate::graph::{Graph, LINK};
 use crate::index::{scope_of, Library};
@@ -361,6 +361,14 @@ pub fn word_held(lib: &Library, lexicon: &Lexicon, word: &QWord, text: &str, tf:
     (held, py::split_ws(&lacks).into_iter().filter(|part| part.chars().count() >= 3).map(str::to_string).collect())
 }
 
+/// Whether a text holds a word with no letter or digit against either end of it.
+fn whole_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        !text[..at].chars().next_back().is_some_and(char::is_alphanumeric)
+            && !text[at + word.len()..].chars().next().is_some_and(char::is_alphanumeric)
+    })
+}
+
 /// How much of what a question is about the notes hold: the words found, the parts no note says, the share by
 /// weight, and whether that is weak.
 #[derive(Clone, Debug)]
@@ -378,7 +386,10 @@ fn round2(x: f64) -> f64 {
 
 /// How much of what a question is about the notes hold, each alone and together: (the coverage, [(share, the words
 /// it holds) per note]). Weak: the notes together hold under COVER_WEAK of the question's words by weight.
-pub fn coverage_of(lib: &Library, lexicon: &Lexicon, words: &[QWord], notes: &[Rc<Note>]) -> (Coverage, Vec<(f64, Vec<String>)>) {
+/// `by_words`: count only the words a note really has, also for a note the meaning search found.
+pub fn coverage_of(
+    lib: &Library, lexicon: &Lexicon, words: &[QWord], notes: &[Rc<Note>], by_words: bool,
+) -> (Coverage, Vec<(f64, Vec<String>)>) {
     let mut total = words.iter().fold(0.0, |sum, w| sum + w.weight);
     if total == 0.0 {
         total = 1.0;
@@ -391,7 +402,7 @@ pub fn coverage_of(lib: &Library, lexicon: &Lexicon, words: &[QWord], notes: &[R
         let tf: HashSet<String> = terms(&text).into_iter().collect();
         let (mut share, mut holds) = (0.0, Vec::new());
         // a note the meaning search found answers in its own words, maybe in the other language: it holds the question
-        let meant = lib.meant(n.id).is_some();
+        let meant = !by_words && lib.meant(n.id).is_some();
         for word in words {
             let (held, parts) = if meant { (1.0, Vec::new()) } else { word_held(lib, lexicon, word, &text, &tf) };
             share += word.weight * held;
@@ -684,6 +695,52 @@ pub fn coverage_line(cover: &Coverage) -> String {
     parts.join(" ")
 }
 
+/// Searches once for `query` and prepends any note linked to a code file path named in `query`.
+fn search_one(lib: &Library, lexicon: &Lexicon, query: &str, at: &Where) -> Vec<(f64, Rc<Note>)> {
+    let mut found = lib.search(query, at, Some(lexicon), 8);
+    let g_probe = Graph::new(lib);
+    let mut have_ids: HashSet<i64> = found.iter().map(|(_, n)| n.id).collect();
+    let top_sc = found.first().map(|(s, _)| *s).unwrap_or(10.0);
+    for tok in py::split_ws(query) {
+        let cleaned = tok.trim_matches(|c: char| matches!(c, '`' | '\'' | '"' | '(' | ')' | ',' | ';' | '?'));
+        if cleaned.contains('.')
+            && (cleaned.contains('/')
+                || cleaned.ends_with(".ts")
+                || cleaned.ends_with(".tsx")
+                || cleaned.ends_with(".rs")
+                || cleaned.ends_with(".py")
+                || cleaned.ends_with(".java")
+                || cleaned.ends_with(".go"))
+        {
+            for n in g_probe.notes_for_file(cleaned, at) {
+                if have_ids.insert(n.id) {
+                    found.insert(0, (top_sc * 1.05, n));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Whether `question` names `n` directly (title/alias) or names a program identifier (field, constant, ticket) held by `n`.
+fn question_names(question: &str, n: &Note) -> bool {
+    let q = crate::search::question(question);
+    if n.names.contains(&q) {
+        return true;
+    }
+    // (a word all in capitals is no such word: a question typed in capitals, an everyday acronym)
+    let ids: Vec<String> = crate::codes::identifiers(question)
+        .iter()
+        .filter(|id| id.chars().any(|c| c.is_lowercase() || c.is_numeric() || matches!(c, '_' | '-' | '!')))
+        .map(|id| lower_str(id))
+        .collect();
+    if ids.is_empty() {
+        return false;
+    }
+    let text = note_text(n);
+    ids.iter().any(|id| whole_word(&text, id))
+}
+
 /// The context as data: what the dictionary added, the definitions, the notes chosen (and why, how they link,
 /// whether they are old), and the passages that fit the budget, the answers first. None when nothing answers.
 /// `found_` [(score, note)] are the answers already chosen (a recall), in place of a search for them.
@@ -694,65 +751,175 @@ pub fn coverage_line(cover: &Coverage) -> String {
 /// notes. A note that shows nothing is a line of the map.
 pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, found_: Option<Vec<(f64, Rc<Note>)>>,
                      route_most: RouteMost, log: bool) -> Option<Context> {
+    build_context_with(lib, question, &[], at, budget, found_, route_most, log)
+}
+
+/// Same as `build_context`, optionally fusing up to 4 additional query angles (`also`) via Reciprocal Rank Fusion
+/// so colloquial/indirect Thai or multi-topic questions surface every relevant note inside one token budget.
+#[allow(clippy::too_many_arguments)]
+pub fn build_context_with(lib: &Library, question: &str, also: &[String], at: &Where, budget: i64,
+                          found_: Option<Vec<(f64, Rc<Note>)>>, route_most: RouteMost, log: bool) -> Option<Context> {
     let lexicon = Lexicon::new(lib);
     let limit = 3.max(CONTEXT_NOTES.min(budget / 300)) as usize;   // fewer notes when there is little room
     let asked = found_.is_none();   // a question, searched for: a recall brings the notes it already chose
-    let found_ = match found_ {
-        Some(found) => found,
-        None => {
-            let mut found = lib.search(question, at, Some(&lexicon), 8);
-            // also check if the question mentions a code file path directly
-            let g_probe = Graph::new(lib);
-            let mut have_ids: HashSet<i64> = found.iter().map(|(_, n)| n.id).collect();
-            let top_sc = found.first().map(|(s, _)| *s).unwrap_or(10.0);
-            for tok in py::split_ws(question) {
-                let cleaned = tok.trim_matches(|c: char| matches!(c, '`' | '\'' | '"' | '(' | ')' | ',' | ';' | '?'));
-                if cleaned.contains('.') && (cleaned.contains('/') || cleaned.ends_with(".ts") || cleaned.ends_with(".tsx")
-                    || cleaned.ends_with(".rs") || cleaned.ends_with(".py") || cleaned.ends_with(".java") || cleaned.ends_with(".go"))
-                {
-                    for n in g_probe.notes_for_file(cleaned, at) {
-                        if have_ids.insert(n.id) {
-                            found.insert(0, (top_sc * 1.05, n));
-                        }
+    let primary_trim = py::strip(question);
+    let mut extra: Vec<&str> = Vec::new();
+    for q in also {
+        let t = py::strip(q);
+        if !t.is_empty() && t != primary_trim && !extra.contains(&t) {
+            extra.push(t);
+            if extra.len() == 4 {
+                break;
+            }
+        }
+    }
+    let multi = asked && !extra.is_empty();
+    let scope = where_scope(at);
+    let mut any_confident = false;
+    let found_count: usize;
+    let seeds_owned: Vec<(f64, Rc<Note>)> = if multi {
+        let all_queries: Vec<&str> = std::iter::once(question).chain(extra.iter().copied()).collect();
+        let mut rrf: HashMap<i64, f64> = HashMap::new();
+        let mut by_id: HashMap<i64, Rc<Note>> = HashMap::new();
+        let mut merged_meant: HashMap<i64, crate::vectors::Meant> = HashMap::new();
+        let mut merged_unjudged: HashSet<i64> = HashSet::new();
+        let mut guaranteed: Vec<i64> = Vec::new();
+        for (qi, &q_str) in all_queries.iter().enumerate() {
+            let hits = search_one(lib, &lexicon, q_str, at);
+            if hits.is_empty() {
+                continue;
+            }
+            let q_exact = crate::search::question(q_str);
+            let w = if qi == 0 { 1.05 } else { 1.0 };
+            let mut top_non_ref: Option<Rc<Note>> = None;
+            for (rank, (_, n)) in hits.iter().enumerate() {
+                if top_non_ref.is_none() && !is_reference(n) {
+                    top_non_ref = Some(n.clone());
+                }
+                let exact_bonus = if n.names.contains(&q_exact) { 1.0 } else { 0.0 };
+                *rrf.entry(n.id).or_default() += w / (60.0 + rank as f64) + exact_bonus;
+                by_id.entry(n.id).or_insert_with(|| n.clone());
+                if let Some(m) = lib.meant(n.id) {
+                    merged_meant.entry(n.id).and_modify(|e| e.merge(&m)).or_insert(m);
+                }
+                if lib.unjudged(n.id) {
+                    merged_unjudged.insert(n.id);
+                }
+            }
+            if let Some(top_n) = top_non_ref {
+                let meaning_now = lib.meaning.get() && crate::vectors::turned_on() && lib.has_vectors(at);
+                let q_confident = if meaning_now {
+                    lib.meant(top_n.id).is_some_and(|m| !m.unsure())
+                        || question_names(q_str, &top_n)
+                        || lib.unjudged(top_n.id)
+                } else {
+                    let qw = question_words(lib, &lexicon, q_str, &scope);
+                    qw.is_empty() || !coverage_of(lib, &lexicon, &qw, std::slice::from_ref(&top_n), true).0.weak
+                };
+                if q_confident {
+                    any_confident = true;
+                    if !guaranteed.contains(&top_n.id) {
+                        guaranteed.push(top_n.id);
                     }
                 }
             }
-            if log {
-                log_gap(question, found.len().min(3));
-            }
-            found
         }
+        lib.set_meant(merged_meant, merged_unjudged);
+        let mut fused: Vec<(f64, Rc<Note>)> = rrf.into_iter().map(|(id, sc)| (sc, by_id[&id].clone())).collect();
+        fused.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.ref_.cmp(&b.1.ref_)));
+        found_count = fused.len();
+        if log {
+            log_gap(question, fused.len().min(3));
+        }
+        if fused.is_empty() {
+            return None;
+        }
+        let max_seeds = 6.min(limit);
+        let mut chosen_seeds: Vec<(f64, Rc<Note>)> = Vec::new();
+        let mut seen_seeds: HashSet<i64> = HashSet::new();
+        // Guarantee the top confident answer of each sub-query gets a seed slot (ordered by fused RRF score)
+        for (sc, n) in &fused {
+            if guaranteed.contains(&n.id) && seen_seeds.insert(n.id) {
+                chosen_seeds.push((*sc, n.clone()));
+                if chosen_seeds.len() == max_seeds {
+                    break;
+                }
+            }
+        }
+        for (sc, n) in &fused {
+            if chosen_seeds.len() == max_seeds {
+                break;
+            }
+            if !is_reference(n) && seen_seeds.insert(n.id) {
+                chosen_seeds.push((*sc, n.clone()));
+            }
+        }
+        if chosen_seeds.is_empty() {
+            chosen_seeds.push(fused[0].clone());
+        }
+        chosen_seeds
+    } else {
+        let found_ = match found_ {
+            Some(found) => found,
+            None => {
+                let found = search_one(lib, &lexicon, question, at);
+                if log {
+                    log_gap(question, found.len().min(3));
+                }
+                found
+            }
+        };
+        if found_.is_empty() {
+            return None;
+        }
+        found_count = found_.len();
+        // what answers: notes within a thirtieth of the best score (a name matched scores high; a section that answers
+        // through a word that means the same, far lower), maps and glossaries only when nothing else does
+        // (a note the meaning search could not judge was measured against the word search's best already: its score
+        // here is its place among similarities, not on their scale)
+        let least = found_[0].0 * ANSWER_LEAST;
+        let mut answers: Vec<(f64, Rc<Note>)> =
+            found_.iter().filter(|(sc, n)| (*sc >= least || lib.unjudged(n.id)) && !is_reference(n)).cloned().collect();
+        if answers.is_empty() {
+            answers = found_[..1].to_vec();
+        }
+        // when the meaning search found answers, a note only the words found (and the meaning search put below its
+        // floor) is not one: it holds a word of the question, not its sense. A note named by the question still is.
+        // Of the notes found by meaning, those near the nearest: a passage well below the best is near the subject, not
+        // the answer (the notes of one language lie nearer each other than the floor, whatever they say). A note the
+        // meaning search could not judge (no vectors yet) stays on the word search's verdict.
+        let best = answers.iter().filter_map(|(_, n)| lib.meant(n.id)).map(|m| m.best).fold(f64::NEG_INFINITY, f64::max);
+        if best.is_finite() {
+            let q = crate::search::question(question);
+            let margin = crate::vectors::Model::margin();
+            answers.retain(|(_, n)| {
+                lib.meant(n.id).is_some_and(|m| m.best >= best - margin) || n.names.contains(&q) || lib.unjudged(n.id)
+            });
+        }
+        answers[..answers.len().min(4.min(limit))].to_vec()
     };
-    if found_.is_empty() {
-        return None;
-    }
-    // what answers: notes within a thirtieth of the best score (a name matched scores high; a section that answers
-    // through a word that means the same, far lower), maps and glossaries only when nothing else does
-    // (a note the meaning search could not judge was measured against the word search's best already: its score
-    // here is its place among similarities, not on their scale)
-    let least = found_[0].0 * ANSWER_LEAST;
-    let mut answers: Vec<(f64, Rc<Note>)> =
-        found_.iter().filter(|(sc, n)| (*sc >= least || lib.unjudged(n.id)) && !is_reference(n)).cloned().collect();
-    if answers.is_empty() {
-        answers = found_[..1].to_vec();
-    }
-    // when the meaning search found answers, a note only the words found (and the meaning search put below its
-    // floor) is not one: it holds a word of the question, not its sense. A note named by the question still is.
-    // Of the notes found by meaning, those near the nearest: a passage well below the best is near the subject, not
-    // the answer (the notes of one language lie nearer each other than the floor, whatever they say). A note the
-    // meaning search could not judge (no vectors yet) stays on the word search's verdict.
-    let best = answers.iter().filter_map(|(_, n)| lib.meant(n.id)).map(|m| m.best).fold(f64::NEG_INFINITY, f64::max);
-    if best.is_finite() {
-        let q = crate::search::question(question);
-        let margin = crate::vectors::Model::margin();
-        answers.retain(|(_, n)| {
-            lib.meant(n.id).is_some_and(|m| m.best >= best - margin) || n.names.contains(&q) || lib.unjudged(n.id)
-        });
-    }
-    let seeds = &answers[..answers.len().min(4.min(limit))];
-    let scope = where_scope(at);
-    let found = lexicon.expand(question, &scope);
-    let meanings = lexicon.definitions(question, &scope);
+    let seeds = &seeds_owned[..];
+    let (found, meanings) = if multi {
+        let mut exp: Expansion = Vec::new();
+        let mut seen_exp: HashSet<String> = HashSet::new();
+        let mut defs: Vec<(String, String, String, Option<Rc<Note>>)> = Vec::new();
+        let mut seen_def: HashSet<(String, String)> = HashSet::new();
+        for &q_str in std::iter::once(&question).chain(extra.iter()) {
+            for e in lexicon.expand(q_str, &scope).iter() {
+                if seen_exp.insert(e.0.clone()) {
+                    exp.push(e.clone());
+                }
+            }
+            for d in lexicon.definitions(q_str, &scope) {
+                if seen_def.insert((d.0.clone(), d.2.clone())) {
+                    defs.push(d);
+                }
+            }
+        }
+        (Rc::new(exp), defs)
+    } else {
+        (lexicon.expand(question, &scope), lexicon.definitions(question, &scope))
+    };
     let g = Graph::new(lib);
     let top = seeds[0].0;
     let mut pull: IndexMap<i64, (Rc<Note>, f64)> = IndexMap::new();
@@ -761,17 +928,51 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
     // is near the question, not its answer, and says so
     let words = if asked { question_words(lib, &lexicon, question, &scope) } else { Vec::new() };
     let seed_order: Vec<Rc<Note>> = seeds.iter().map(|(_, n)| n.clone()).collect();
+    let meaning_active = lib.meaning.get() && crate::vectors::turned_on() && lib.has_vectors(at);
     let (cover, each) = if words.is_empty() {
         (None, Vec::new())
-    } else {
-        let (mut cover, each) = coverage_of(lib, &lexicon, &words, &seed_order);
-        // When meaning search is active for this scope and put every seed below the semantic floor,
-        // any missing substantive question word signals likely OOD noise (exact code/keyword matches have no missing words).
-        // A seed with no vectors was not judged: it says nothing either way.
-        let meaning_active = lib.meaning.get() && crate::vectors::turned_on() && lib.has_vectors(at);
-        let all_below = seed_order.iter().all(|n| lib.meant(n.id).is_none() && lib.embedded(n.id));
-        if meaning_active && all_below && !cover.missing.is_empty() {
+    } else if multi {
+        let (mut cover, mut each) = coverage_of(lib, &lexicon, &words, &seed_order, false);
+        if any_confident {
+            cover.weak = false;
+        } else if meaning_active {
+            (cover, each) = coverage_of(lib, &lexicon, &words, &seed_order, true);
             cover.weak = true;
+        }
+        if log && asked && cover.weak && found_count >= 3 {
+            crate::common::log_weak(question);
+        }
+        (Some(cover), each)
+    } else {
+        let (mut cover, mut each) = coverage_of(lib, &lexicon, &words, &seed_order, false);
+        // When meaning search is active for this scope and put every seed below the semantic floor, any part of
+        // the question the seeds lack — or every seed listing its own questions with none matching — signals a
+        // question the library does not know (an exact code, identifier, or name match still answers).
+        // A seed with no vectors was not judged: it says nothing either way.
+        let named = |n: &Rc<Note>| question_names(question, n);
+        let all_below = seed_order.iter().all(|n| lib.meant(n.id).is_none() && lib.embedded(n.id));
+        let all_listed = !seed_order.is_empty() && seed_order.iter().all(|n| lib.has_asked(n.id) && !named(n));
+        if meaning_active && all_below && (cover.share < 1.0 || !cover.missing.is_empty() || all_listed) {
+            cover.weak = true;
+        }
+        // Notes that list the questions they answer, none of them this one, and whose text is only as near as
+        // text on the subject gets: near the question, not its answer. The coverage then says what words they
+        // really hold. A note the question names answers whatever its similarity, and so does one that holds a
+        // word the question writes as a program does (a field, a constant, a ticket): no list foresees those.
+        // A full natural-language question with both above-floor semantics and ≥ 80% lexical agreement (≥ 4 words)
+        // is kept rather than discarded for unusual phrasing.
+        if seed_order.iter().all(|n| lib.meant(n.id).is_some_and(|m| m.unsure()) && !named(n)) {
+            let (word_cover, word_each) = coverage_of(lib, &lexicon, &words, &seed_order, true);
+            let strong_words = word_cover.share >= 0.80 && word_cover.found.len() >= 4;
+            if !strong_words {
+                cover = word_cover;
+                each = word_each;
+                cover.weak = true;
+            }
+        }
+        // (a search that found fewer than three notes was noted already)
+        if log && asked && cover.weak && found_count >= 3 {
+            crate::common::log_weak(question);
         }
         (Some(cover), each)
     };
@@ -907,7 +1108,20 @@ pub fn build_context(lib: &Library, question: &str, at: &Where, budget: i64, fou
     // what the codes in the passages mean, said beside them: room kept only when the chosen notes use codes at all
     let mut code_room = if chosen.iter().any(|n| !codes_in(n.body()).is_empty()) { CODE_TERMS_ROOM.min(left.max(0) / 8) } else { 0 };
     left -= code_room;
-    let wanted = question_units(&lexicon, question, &scope);
+    let wanted = if multi {
+        let mut merged: IndexMap<(UnitKind, String), f64> = IndexMap::new();
+        for &q_str in std::iter::once(&question).chain(extra.iter()) {
+            for (kind, key, w) in question_units(&lexicon, q_str, &scope) {
+                let entry = merged.entry((kind, key)).or_insert(0.0);
+                if w > *entry {
+                    *entry = w;
+                }
+            }
+        }
+        merged.into_iter().map(|((k, key), w)| (k, key, w)).collect()
+    } else {
+        question_units(&lexicon, question, &scope)
+    };
     let mut top_pull = chosen.iter().map(|n| pull_of(n)).fold(f64::NEG_INFINITY, f64::max);
     if top_pull == 0.0 {
         top_pull = 1.0;
@@ -1264,6 +1478,7 @@ pub fn cmd_context(args: &[String]) -> Cmd {
     let (as_json, args) = flag(args, "--json");
     let (budget, args) = option(&args, "--budget");
     let (fmt, args) = option(&args, "--format");
+    let (also, args) = options(&args, "--also");
     let (at, args) = scoped(&args);
     let Ok(at) = at else { return Ok(bad_in()) };
     let question = free_text(&args)?;
@@ -1277,7 +1492,7 @@ pub fn cmd_context(args: &[String]) -> Cmd {
         Err(code) => return Ok(code),
     };
     lib.meaning.set(true);
-    let data = build_context(&lib, &question, &at, budget, None, ROUTE_MOST, true);
+    let data = build_context_with(&lib, &question, &also, &at, budget, None, ROUTE_MOST, true);
     let known = data.is_some();
     // no answer, yet where to take it
     let Some(data) = data.or_else(|| unknown_context(&lib, &question, &at, budget)) else { return Ok(2) };

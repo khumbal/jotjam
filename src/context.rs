@@ -15,7 +15,9 @@ use crate::note::{as_list, Note, Section};
 use crate::py;
 use crate::read::{library, Cmd};
 use crate::search::{scope_name, where_scope, Where};
-use crate::text::{find_words, is_stop, lower_str, norm, phrase, run_of, terms, topic, units, STOP_TH};
+use crate::text::{
+    compound_head, find_words, is_stop, lower_str, norm, phrase, run_of, terms, topic, units, HEADS_TH, STOP_TH,
+};
 use indexmap::IndexMap;
 use rusqlite::types::Value as Sql;
 use serde_json::{json, Map, Value};
@@ -276,13 +278,15 @@ pub fn note_text(n: &Note) -> String {
     lower_str(&norm(&parts.join(" ")))
 }
 
-/// A word a question is about: as typed, its weight, its units, the phrases that mean the same.
+/// A word a question is about: as typed, its weight, its units, the phrases that mean the same, and whether it is a
+/// compound (`compound_head`) a note must write whole.
 #[derive(Clone, Debug)]
 pub struct QWord {
     pub word: String,
     pub weight: f64,
     pub units: Vec<Vec<String>>,
     pub same: Vec<String>,
+    pub bound: bool,
 }
 
 /// `str.isdigit()` of a question's word (its letters are ASCII or Thai).
@@ -310,21 +314,55 @@ pub fn question_words(lib: &Library, lexicon: &Lexicon, question: &str, scope: &
         typed.extend(py::split_ws(&w).into_iter().map(str::to_string));
     }
     let typed = topic(typed, String::clone);
+    let others_of = |w: &str| -> Vec<String> {
+        found
+            .iter()
+            .filter(|(head, _)| head == w || py::split_ws(head).contains(&w))
+            .flat_map(|(_, others)| others.iter().map(|p| p.word.clone()))
+            .collect()
+    };
+    // a compound's head and the word after it are one word (ค่า ขนส่ง → ค่าขนส่ง), its subject the word after it: a
+    // note holds it by the compound, by a word that means the same as the compound, or by that word or one that means
+    // the same (มัดจำ for ค่ามัดจำ) when that word is more than one short syllable (ส่ง of ค่าส่ง is any sending)
+    let mut joined: Vec<(String, Vec<String>, bool)> = Vec::new();
+    let mut i = 0;
+    while i < typed.len() {
+        let w = &typed[i];
+        match typed.get(i + 1) {
+            Some(tail) if compound_head(w) && has_thai(tail) && !units(tail).iter().any(|u| is_stop(u)) => {
+                let others = others_of(tail);
+                let mut same: Vec<String> = others.iter().filter(|x| has_thai(x)).map(|x| format!("{w}{x}")).collect();
+                if tail.chars().count() > 3 {
+                    same.push(tail.clone());
+                    same.extend(others);
+                }
+                joined.push((format!("{w}{tail}"), same, true));
+                i += 2;
+            }
+            _ => {
+                // a compound cut whole (ค่าขนส่ง) that the library does not know: never held by its pieces, but by the
+                // head written with the start of what follows it (ผู้ใช้ for ผู้ใช้งาน, ใบเสร็จ for ใบเสร็จรับเงิน)
+                let head = HEADS_TH.iter().find(|h| w.starts_with(**h) && w.chars().count() > h.chars().count() + 1);
+                let bound = head.is_some() && !thai_word(lib, lexicon, w);
+                let mut same = others_of(w);
+                if let (true, Some(h)) = (bound, head) {
+                    same.push(w.chars().take(h.chars().count() + 3).collect());
+                }
+                joined.push((w.clone(), same, bound));
+                i += 1;
+            }
+        }
+    }
     let mut out: Vec<QWord> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
-    for w in typed {
+    for (w, same, bound) in joined {
         let us: Vec<Vec<String>> = units(&w).into_iter().filter(|u| !is_stop(u)).collect();
         if us.is_empty() || seen.contains(&w) || (w.chars().count() < 2 && !is_digits(&w)) {
             continue;
         }
         seen.insert(w.clone());
-        let same: Vec<String> = found
-            .iter()
-            .filter(|(head, _)| *head == w || py::split_ws(head).contains(&w.as_str()))
-            .flat_map(|(_, others)| others.iter().map(|p| p.word.clone()))
-            .collect();
         let df = us.iter().map(|u| lib.unit_df(u)).min().unwrap_or(0);
-        out.push(QWord { word: w, weight: if df > common { 0.3 } else { 1.0 }, units: us, same });
+        out.push(QWord { word: w, weight: if df > common { 0.3 } else { 1.0 }, units: us, same, bound });
     }
     out
 }
@@ -349,7 +387,9 @@ pub fn word_held(lib: &Library, lexicon: &Lexicon, word: &QWord, text: &str, tf:
         return (1.0, Vec::new());
     }
     let w: Vec<char> = word.word.chars().collect();
-    if !has_thai(&word.word) || word.units.len() != 1 || w.len() <= 4 || thai_word(lib, lexicon, &word.word) {
+    // a compound is held whole or not at all: ค่า and ส่ง are not a shipping fee
+    if word.bound || !has_thai(&word.word) || word.units.len() != 1 || w.len() <= 4 || thai_word(lib, lexicon, &word.word)
+    {
         return (0.0, vec![word.word.clone()]);
     }
     let mut covered = vec![false; w.len()];
@@ -372,13 +412,15 @@ fn whole_word(text: &str, word: &str) -> bool {
 }
 
 /// How much of what a question is about the notes hold: the words found, the parts no note says, the share by
-/// weight, and whether that is weak.
+/// weight, and whether that is weak. `unsaid`: words no note shown writes although the notes, found by meaning,
+/// count as holding the question — not a verdict, a lead for the reader's next search.
 #[derive(Clone, Debug)]
 pub struct Coverage {
     pub found: Vec<String>,
     pub missing: Vec<String>,
     pub share: f64,
     pub weak: bool,
+    pub unsaid: Vec<String>,
 }
 
 /// `round(x, 2)`: to the nearest hundredth of the number as it is held, a tie to the even one.
@@ -429,7 +471,9 @@ pub fn coverage_of(
         }
     }
     let found = words.iter().filter(|w| best_of(w) >= 0.5).map(|w| w.word.clone()).collect();
-    (Coverage { found, missing, share: round2(share), weak: share < COVER_WEAK }, each)
+    // a compound no note writes is a subject the library does not hold, however many of the other words it has
+    let weak = share < COVER_WEAK || words.iter().any(|w| w.bound && best_of(w) < 0.5);
+    (Coverage { found, missing, share: round2(share), weak, unsaid: Vec::new() }, each)
 }
 
 /// Where a scope says to take a question: the ref of its index, and that index's route as a line.
@@ -585,7 +629,14 @@ impl Context {
             })
             .collect();
         let coverage = match &self.coverage {
-            Some(c) => object(vec![("found", json!(c.found)), ("missing", json!(c.missing)), ("share", json!(c.share)), ("weak", json!(c.weak))]),
+            Some(c) => {
+                let mut pairs =
+                    vec![("found", json!(c.found)), ("missing", json!(c.missing)), ("share", json!(c.share)), ("weak", json!(c.weak))];
+                if !c.unsaid.is_empty() {
+                    pairs.push(("unsaid", json!(c.unsaid)));
+                }
+                object(pairs)
+            }
             None => Value::Null,
         };
         let ask: Vec<Value> = self.ask.iter().map(|a| object(vec![("from", json!(a.from)), ("route", json!(a.route))])).collect();
@@ -668,7 +719,7 @@ pub fn unknown_context(lib: &Library, question: &str, at: &Where, budget: i64) -
         guidance: NOT_KNOWN,
         also_searched: Vec::new(),
         terms: Vec::new(),
-        coverage: Some(Coverage { found: Vec::new(), missing: Vec::new(), share: 0.0, weak: true }),
+        coverage: Some(Coverage { found: Vec::new(), missing: Vec::new(), share: 0.0, weak: true, unsaid: Vec::new() }),
         ask,
         relations: Vec::new(),
         notes: Vec::new(),
@@ -693,6 +744,12 @@ pub fn coverage_line(cover: &Coverage) -> String {
             "The library may not answer this: read the notes as near the question, not as its answer, and look or ask where the routes say."
                 .to_string(),
         );
+    }
+    if !cover.unsaid.is_empty() {
+        parts.push(format!(
+            "Found by meaning; no note here writes: {}. If that is what you ask about, search it alone or ask again in other words before you answer.",
+            some(&cover.unsaid)
+        ));
     }
     parts.join(" ")
 }
@@ -989,6 +1046,19 @@ pub fn build_context_with(lib: &Library, question: &str, also: &[String], at: &W
         }
         (Some(cover), each)
     };
+    // Notes found by meaning count as holding the question, which hides a word none of them writes (tmux in "a new
+    // tmux session"). When they write most of the question, the words they do not are named for the reader to
+    // search next; when they write little of it they answer in other words or the other language, and the words
+    // say nothing.
+    let cover = cover.map(|mut c| {
+        if !c.weak && meaning_active {
+            let written = coverage_of(lib, &lexicon, &words, &seed_order, true).0;
+            if written.share >= COVER_WEAK {
+                c.unsaid = written.missing.into_iter().filter(|w| !c.missing.contains(w)).collect();
+            }
+        }
+        c
+    });
     for (k, (score, n)) in seeds.iter().enumerate() {
         pull.entry(n.id).or_insert_with(|| (n.clone(), 0.0)).1 += 10.0 * score / top;
         let mut said = "answers the question".to_string();

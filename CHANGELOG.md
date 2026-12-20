@@ -6,6 +6,16 @@ before 1.0, any version may change a command's output or the index (which rebuil
 ## Unreleased
 
 ### Reading
+- **A word found by meaning but written nowhere is named:** when the meaning search finds the answering notes,
+  `context` still says which of the question's words none of them writes (`Found by meaning; no note here writes:
+  tmux.`; `coverage.unsaid` in `--json`), when they write at least half of the question. It is a lead for the next
+  search, not a verdict: the answer is not marked weak. The agent guidance (AGENTS.md, the skill, the MCP guide) now
+  says a search is not one shot: search a missing subject word alone, or ask again in other words.
+- **A Thai compound is one subject:** in `context`'s coverage, a compound on ค่า, ใบ, ผู้, นัก or ช่าง (ค่าขนส่ง,
+  ผู้เยาว์) counts as one word, held where a note writes it, a word meaning the same (ค่าจัดส่ง), or the word after
+  the head when that is more than one short syllable (มัดจำ for ค่ามัดจำ; never ส่ง for ค่าส่ง); one cut whole is held
+  also by the head written with the start of what follows (ผู้ใช้ for ผู้ใช้งาน). A compound no note
+  shown holds makes the answer weak however many of the other words the notes have, and is named as missing.
 - **A request is not weak for how it is asked:** `context` no longer counts the frame of a question or request at
   its start or end (`อธิบายขั้นตอน…`, `ช่วยสรุปเรื่อง…ให้หน่อย`, `…คืออะไร`, `กี่โมง`, `explain …`) as words the
   notes must hold, so a command whose subject the notes do hold is no longer marked weak. An `--also` angle is

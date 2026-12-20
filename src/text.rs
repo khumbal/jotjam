@@ -559,6 +559,15 @@ static FRAME: LazyLock<std::collections::HashSet<String>> = LazyLock::new(|| {
     FRAME_TH.split_whitespace().map(str::to_string).chain(FRAME_EN.split_whitespace().map(stem)).collect()
 });
 
+// Thai heads a compound is made on (ค่า+ขนส่ง: a shipping fee, not a fee and shipping apart): a question's head and
+// the word after it are one subject, which no note may stand in for by the head and a piece of the word
+pub const HEADS_TH: [&str; 5] = ["ค่า", "ใบ", "ผู้", "นัก", "ช่าง"];
+
+/// Whether a Thai word is a head a compound is made on.
+pub fn compound_head(word: &str) -> bool {
+    HEADS_TH.contains(&word)
+}
+
 /// Whether a word (a Thai word, or an English one as typed or stemmed) only frames a question at its ends.
 fn framing(word: &str) -> bool {
     if has_thai(word) {

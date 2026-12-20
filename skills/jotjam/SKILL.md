@@ -16,7 +16,9 @@ they are there, else the same commands in Bash (`jotjam context …`). A note is
 2. Read what it says of itself before you trust it:
    - `<coverage weak="yes">`: the notes are near the question, not its answer. Do not answer from them. Go where
      `<route>` and `<ask>` say (who owns it, where it is fixed, whom to ask), or to the source.
-   - `<coverage>No note here says: …`: those words of your question are not in the notes shown.
+   - `<coverage>No note here says: …` or `Found by meaning; no note here writes: …`: those words of your question
+     are not in the notes shown. When one of them is your subject, search again before you answer — that word alone
+     (`jotjam find <word>`), or the question in other words (`--also`). A search is not one shot.
    - `stale="yes"`, or a claim that may have changed: re-read the source the note cites first.
    - `REPLACED by …`: read that note instead.
    - Nothing at all: the library does not know. Say so; do not guess.

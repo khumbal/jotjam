@@ -171,6 +171,37 @@ fn test_how_a_question_or_request_is_framed_is_not_what_the_notes_must_hold() {
 }
 
 #[test]
+fn test_a_thai_compound_no_note_holds_makes_an_answer_weak() {
+    let t = T::new();
+    note(&t.work, "glossary.md", "---\ntitle: g\ntags: [glossary]\n---\n\n- ตัดรอบ = cutoff\n- มัดจำ = deposit\n");
+    note(
+        &t.work,
+        "concepts/cutoff.md",
+        "---\ntitle: order cutoff\nas_of: 2026-11-01\n---\n\n\
+         ตัดรอบออร์เดอร์ทุกวัน ค่าบริการคิดตามน้ำหนักสินค้า ส่งให้ลูกค้าทุกจังหวัด เงินมัดจำคืนเมื่อปิดออร์เดอร์ \
+         ผู้ใช้ลืมรหัสผ่านให้กดรีเซ็ต\n",
+    );
+    // the compound cut whole, or by the common lexicon (which knows ขนส่ง) into ค่า + ขนส่ง
+    let lexicon_on: &[(&str, &str)] = &[("JOTJAM_LEXICON", "")];
+    for env in [&[][..], lexicon_on] {
+        assert_eq!(t.jj(&["index"]).env(env).go().0, 0, "{}", t.err());
+        // every word but the fee's subject is somewhere: ค่า and ส่ง are not a shipping fee
+        let (_, out) = t.jj(&["context", "--json", "ค่าขนส่งออร์เดอร์คิดตามน้ำหนักไหม"]).env(env).go();
+        let data = parse(&out);
+        assert!(truthy(&data["coverage"]["weak"]), "{env:?} {data}");
+        assert_eq!(data["coverage"]["missing"], json!(["ค่าขนส่ง"]), "{env:?} {data}");
+        // the note says the subject in a word of its own (เงินมัดจำ): the compound is held
+        let (_, out) = t.jj(&["context", "--json", "ค่ามัดจำออร์เดอร์คืนเมื่อไหร่"]).env(env).go();
+        assert!(!truthy(&parse(&out)["coverage"]["weak"]), "{env:?} {out}");
+        // the head with the start of what follows (ผู้ใช้ for ผู้ใช้งาน) holds a compound cut whole; ส่ง alone does not
+        let (_, out) = t.jj(&["context", "--json", "ผู้ใช้งานลืมรหัสผ่าน"]).env(env).go();
+        assert!(!truthy(&parse(&out)["coverage"]["weak"]), "{env:?} {out}");
+        let (_, out) = t.jj(&["context", "--json", "ค่าส่งออร์เดอร์คิดตามน้ำหนักไหม"]).env(env).go();
+        assert!(truthy(&parse(&out)["coverage"]["weak"]), "{env:?} {out}");
+    }
+}
+
+#[test]
 fn test_a_question_the_library_cannot_answer_still_says_where_to_take_it() {
     let t = T::new();
     note(

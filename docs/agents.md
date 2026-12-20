@@ -44,8 +44,14 @@ An agent reads the library with `jotjam context` (or the `context` tool of the `
   `holds only: order` in the map instead of `answers the question`, and the context opens with
   `<coverage weak="yes">These notes hold only: order. No note here says: shipping, fee. The library may not answer
   this …</coverage>`. How a question or a request is framed at its start or end (`อธิบาย…`, `ช่วยสรุปเรื่อง…ให้หน่อย`,
-  `…คืออะไร`, `กี่โมง`, `explain …`) is not a word the notes must hold; the search still weighs it. Thai nothing
-  cuts into words is measured by its three-letter pieces. `--json` has it as
+  `…คืออะไร`, `กี่โมง`, `explain …`) is not a word the notes must hold; the search still weighs it. A Thai compound
+  on ค่า, ใบ, ผู้, นัก or ช่าง (`ค่าขนส่ง`) is one word, held whole, by a word meaning the same, or by the word after
+  its head when that is longer than one short syllable (`มัดจำ`, never `ส่ง`), or, cut whole, by the head with the
+  start of what follows (`ผู้ใช้` for `ผู้ใช้งาน`); when no note holds it the answer is
+  weak, however much of the rest they hold. Thai nothing cuts into words is measured by its three-letter pieces,
+  a compound never. Notes found by meaning count as holding the question; when they write at least half of it,
+  the words none of them writes are still named (`Found by meaning; no note here writes: tmux.`, `unsaid` in
+  `--json`): a lead to search next, not a verdict. `--json` has it as
   `coverage` (`found`, `missing`, `share`, `weak`).
 - **Where to take what it cannot answer.** A weak answer, or none at all, still says who would know: the route
   (`owner`, `fix in`, `ask`) of the nearest `index.md` of the `--in` scope, or of each shelf's own index, as

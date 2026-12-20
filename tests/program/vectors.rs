@@ -237,6 +237,27 @@ fn test_a_context_and_eval_ask_the_meaning_too() {
 }
 
 #[test]
+fn test_a_word_no_note_found_by_meaning_writes_is_named_for_the_next_search() {
+    let t = toy();
+    note(
+        &t.work,
+        "decisions/fresh-session.md",
+        "---\ntitle: a task opens a fresh session\nas_of: 2026-11-01\n---\n\n\
+         How to open a session: each new task opens a fresh session of its own.\n",
+    );
+    t.run(&["vectors", "on"]);
+    // the note is found by meaning and counts as the answer, yet it never writes tmux: said, not judged
+    let data = parse(&t.out(&["context", "--json", "how to open a new tmux session"]));
+    assert!(!truthy(&data["coverage"]["weak"]), "{data}");
+    assert_eq!(data["coverage"]["unsaid"], serde_json::json!(["tmux"]), "{data}");
+    let out = t.out(&["context", "how to open a new tmux session"]);
+    assert!(out.contains("Found by meaning; no note here writes: tmux."), "{out}");
+    // every word written: nothing to say
+    let data = parse(&t.out(&["context", "--json", "how to open a fresh session"]));
+    assert!(data["coverage"].get("unsaid").is_none(), "{data}");
+}
+
+#[test]
 fn test_without_its_model_nothing_is_built_and_nothing_downloaded() {
     let mut t = T::new();
     t.env.push(("JOTJAM_MODEL_DIR".into(), ps(&t.base.join("models"))));

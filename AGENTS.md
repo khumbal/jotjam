@@ -10,8 +10,10 @@
     them, with a map of why each is there and how they link (→ / ←), and the passages that answer best, each section
     numbered with its lines. When a Thai question is colloquial, indirect, or spans multiple topics/conditions, pass
     1–4 conceptual rewrites or sub-questions (standard Thai + English/domain terms) via `--also` (or MCP `queries: [...]`)
-    so every angle is fused via RRF into one budget; if a single-query call returns `weak="yes"`, retry once with
-    reformulated `queries`. `match without excerpt` is a search lead, not evidence: open it with `jotjam show` before
+    so every angle is fused via RRF into one budget. A search is not one shot: when a call returns `weak="yes"`, or
+    `<coverage>` names a word of your subject that no note says or writes (`No note here says: …`, `Found by
+    meaning; no note here writes: …`), search again — that word alone with `jotjam find`, or other words and
+    sub-questions in `queries` — before you answer or conclude the library does not know. `match without excerpt` is a search lead, not evidence: open it with `jotjam show` before
     answering. A note marked REPLACED points to the one to read instead; one marked stale needs its source re-checked.
     `<coverage>` names the words of your question that no note shown holds; with `weak="yes"` the notes are near
     your question, not its answer: do not answer from them — look or ask where `<route>` and `<ask>` say (`<ask>`

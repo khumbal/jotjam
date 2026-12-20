@@ -15,7 +15,7 @@ use crate::note::{as_list, Note, Section};
 use crate::py;
 use crate::read::{library, Cmd};
 use crate::search::{scope_name, where_scope, Where};
-use crate::text::{find_words, is_stop, lower_str, norm, phrase, run_of, terms, units, STOP_TH};
+use crate::text::{find_words, is_stop, lower_str, norm, phrase, run_of, terms, topic, units, STOP_TH};
 use indexmap::IndexMap;
 use rusqlite::types::Value as Sql;
 use serde_json::{json, Map, Value};
@@ -290,7 +290,8 @@ fn is_digits(w: &str) -> bool {
     !w.is_empty() && w.chars().all(|c| c.is_ascii_digit() || ('\u{0e50}'..='\u{0e59}').contains(&c))
 }
 
-/// The words a question is about: no word that only says how it is asked. A word most notes hold (in over a fifth
+/// The words a question is about: no word that only says how it is asked, nor its frame (`topic`: ช่วยสรุป…,
+/// …คืออะไร, กี่โมง), which a search still weighs but no note need hold. A word most notes hold (in over a fifth
 /// of them) weighs 0.3: it tells little about whether a note answers.
 pub fn question_words(lib: &Library, lexicon: &Lexicon, question: &str, scope: &str) -> Vec<QWord> {
     let found = lexicon.expand(question, scope);
@@ -308,6 +309,7 @@ pub fn question_words(lib: &Library, lexicon: &Lexicon, question: &str, scope: &
         }
         typed.extend(py::split_ws(&w).into_iter().map(str::to_string));
     }
+    let typed = topic(typed, String::clone);
     let mut out: Vec<QWord> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     for w in typed {

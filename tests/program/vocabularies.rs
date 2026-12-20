@@ -144,6 +144,33 @@ fn test_context_says_which_of_the_questions_words_no_note_holds() {
 }
 
 #[test]
+fn test_how_a_question_or_request_is_framed_is_not_what_the_notes_must_hold() {
+    let t = T::new();
+    note(&t.work, "glossary.md", "---\ntitle: g\ntags: [glossary]\n---\n\n- ตัดรอบ = cutoff\n");
+    note(
+        &t.work,
+        "concepts/cutoff.md",
+        "---\ntitle: order cutoff\nas_of: 2026-11-01\n---\n\n\
+         ตัดรอบออร์เดอร์ทุกวันตอนบ่ายสอง parcels after it leave the next day.\n",
+    );
+    // a question word and its counting word, a request at the start, a tail: the frame, not the subject
+    let asked =
+        ["ตัดรอบกี่โมง", "ช่วยสรุปเรื่องตัดรอบให้หน่อย", "อธิบายขั้นตอนการตัดรอบ", "ตัดรอบคืออะไร", "explain the cutoff"];
+    for q in asked {
+        let data = parse(&t.out(&["context", "--json", q]));
+        assert!(!truthy(&data["coverage"]["weak"]), "{q}: {data}");
+        assert_eq!(data["coverage"]["missing"], json!([]), "{q}: {data}");
+    }
+    // a request whose subject no note holds is still weak
+    let data = parse(&t.out(&["context", "--json", "explain the import tax on a parcel"]));
+    assert!(truthy(&data["coverage"]["weak"]), "{data}");
+    assert_eq!(data["coverage"]["missing"], json!(["import", "tax"]), "{data}");
+    // a noun after กี่ is what it asks about, not how it counts
+    let data = parse(&t.out(&["context", "--json", "ตัดรอบมีกี่ warehouse"]));
+    assert_eq!(data["coverage"]["missing"], json!(["warehouse"]), "{data}");
+}
+
+#[test]
 fn test_a_question_the_library_cannot_answer_still_says_where_to_take_it() {
     let t = T::new();
     note(

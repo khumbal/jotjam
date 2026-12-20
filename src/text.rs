@@ -543,3 +543,45 @@ pub fn is_stop(unit: &[String]) -> bool {
     }
     unit.len() == 1 && STOP_TERMS.contains(&unit[0])
 }
+
+// words that frame a request or a question at its start or end (อธิบาย…, สรุปเรื่อง…, …คืออะไร, …ที, explain …): how
+// it is asked there; in the middle of it they are what it is about (เอกสารขั้นตอนคืนเงิน keeps ขั้นตอน)
+const FRAME_TH: &str = "สรุป อธิบาย บอก ขั้นตอน วิธี เรื่อง รายละเอียด คือ หมายถึง รู้ ทราบ ถาม ที ด้วย เลย ฟัง";
+const FRAME_EN: &str = "explain summarize summarise describe tell steps step overview details detail";
+
+// the counting words กี่ asks by (กี่โมง asks a time, กี่บาท an amount); a noun after กี่ (มีกี่ warehouse) is a subject
+const COUNTS_TH: &str = "โมง ชั่วโมง นาที วินาที วัน เดือน ปี ครั้ง คน ชิ้น อัน บาท เปอร์เซ็นต์ รอบ ข้อ แบบ ประเภท ขั้นตอน";
+
+static COUNTS: LazyLock<std::collections::HashSet<&'static str>> =
+    LazyLock::new(|| COUNTS_TH.split_whitespace().collect());
+
+static FRAME: LazyLock<std::collections::HashSet<String>> = LazyLock::new(|| {
+    FRAME_TH.split_whitespace().map(str::to_string).chain(FRAME_EN.split_whitespace().map(stem)).collect()
+});
+
+/// Whether a word (a Thai word, or an English one as typed or stemmed) only frames a question at its ends.
+fn framing(word: &str) -> bool {
+    if has_thai(word) {
+        return FRAME.contains(word) || STOP_THAI.contains(word);
+    }
+    let s = stem(word);
+    FRAME.contains(&s) || STOP_TERMS.contains(&s)
+}
+
+/// The words of a question less its frame: the framing words at either end, and a counting word after กี่
+/// (กี่โมง asks a time, not about โมง); the words whole when nothing else is left.
+pub fn topic<T>(words: Vec<T>, key: impl Fn(&T) -> String) -> Vec<T> {
+    let keys: Vec<String> = words.iter().map(&key).collect();
+    let frame = |i: usize| framing(&keys[i]) || (i > 0 && keys[i - 1] == "กี่" && COUNTS.contains(keys[i].as_str()));
+    let (mut a, mut b) = (0, keys.len());
+    while a < b && frame(a) {
+        a += 1;
+    }
+    while b > a && frame(b - 1) {
+        b -= 1;
+    }
+    if a == b {
+        return words;
+    }
+    words.into_iter().skip(a).take(b - a).collect()
+}

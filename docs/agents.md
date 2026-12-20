@@ -41,7 +41,9 @@ An agent reads the library with `jotjam context` (or the `context` tool of the `
   in over a fifth of the notes counts 0.3), the notes are near the question, not its answer: each says
   `holds only: order` in the map instead of `answers the question`, and the context opens with
   `<coverage weak="yes">These notes hold only: order. No note here says: shipping, fee. The library may not answer
-  this …</coverage>`. Thai nothing cuts into words is measured by its three-letter pieces. `--json` has it as
+  this …</coverage>`. How a question or a request is framed at its start or end (`อธิบาย…`, `ช่วยสรุปเรื่อง…ให้หน่อย`,
+  `…คืออะไร`, `กี่โมง`, `explain …`) is not a word the notes must hold; the search still weighs it. Thai nothing
+  cuts into words is measured by its three-letter pieces. `--json` has it as
   `coverage` (`found`, `missing`, `share`, `weak`).
 - **Where to take what it cannot answer.** A weak answer, or none at all, still says who would know: the route
   (`owner`, `fix in`, `ask`) of the nearest `index.md` of the `--in` scope, or of each shelf's own index, as

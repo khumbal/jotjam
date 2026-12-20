@@ -6,6 +6,10 @@ before 1.0, any version may change a command's output or the index (which rebuil
 ## Unreleased
 
 ### Reading
+- **A request is not weak for how it is asked:** `context` no longer counts the frame of a question or request at
+  its start or end (`อธิบายขั้นตอน…`, `ช่วยสรุปเรื่อง…ให้หน่อย`, `…คืออะไร`, `กี่โมง`, `explain …`) as words the
+  notes must hold, so a command whose subject the notes do hold is no longer marked weak. An `--also` angle is
+  judged by the same words when it decides whether its top note is a confident seed.
 - **Deep Thai retrieval (multi-query `context` & Thai tokenization/OOD hardening):**
   - `jotjam context` accepts up to 4 extra query angles (`--also "<query>"` on CLI, `queries: [...]` on MCP `context`),
     fusing results via Reciprocal Rank Fusion, guaranteeing seed slots for each sub-topic, merging per-section vector

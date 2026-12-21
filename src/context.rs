@@ -16,7 +16,7 @@ use crate::py;
 use crate::read::{library, Cmd};
 use crate::search::{scope_name, where_scope, Where};
 use crate::text::{
-    compound_head, find_words, is_stop, lower_str, norm, phrase, run_of, terms, topic, units, HEADS_TH, STOP_TH,
+    compound_head, find_words, is_stop, lower_str, norm, phrase, run_of, terms, topic, units, HEADS_TH,
 };
 use indexmap::IndexMap;
 use rusqlite::types::Value as Sql;
@@ -263,7 +263,7 @@ pub fn route_line(route: &Route) -> String {
 }
 
 /// Under this share of the question's words in the answering notes, the library may not know.
-const COVER_WEAK: f64 = 0.5;
+pub const COVER_WEAK: f64 = 0.5;
 /// Words a coverage line names on each side.
 const COVER_SHOWN: usize = 6;
 
@@ -300,19 +300,7 @@ fn is_digits(w: &str) -> bool {
 pub fn question_words(lib: &Library, lexicon: &Lexicon, question: &str, scope: &str) -> Vec<QWord> {
     let found = lexicon.expand(question, scope);
     let common = 20.max(lib.df_total() / 5);
-    // the filler words, the longest first; of one length, in the order the list has them (Python: a set's order)
-    let mut stops: Vec<&str> = STOP_TH.split_whitespace().filter(|x| x.chars().count() >= 3).collect();
-    stops.sort_by_key(|x| std::cmp::Reverse(x.chars().count()));
-    let mut typed: Vec<String> = Vec::new();
-    for mut w in find_words(&lower_str(&norm(&lexicon.split(question)))) {
-        if has_thai(&w) && w.chars().count() > 4 && !thai_word(lib, lexicon, &w) {
-            // a Thai run nothing cuts into words: less the filler inside it (อย่างไร, ทำไม), each rest a word
-            for stop in &stops {
-                w = w.replace(stop, " ");
-            }
-        }
-        typed.extend(py::split_ws(&w).into_iter().map(str::to_string));
-    }
+    let typed: Vec<String> = find_words(&lower_str(&norm(&lexicon.split(question)))).into_iter().collect();
     let typed = topic(typed, String::clone);
     let others_of = |w: &str| -> Vec<String> {
         found
@@ -782,7 +770,7 @@ fn search_one(lib: &Library, lexicon: &Lexicon, query: &str, at: &Where) -> Vec<
 }
 
 /// Whether `question` names `n` directly (title/alias) or names a program identifier (field, constant, ticket) held by `n`.
-fn question_names(question: &str, n: &Note) -> bool {
+pub fn question_names(question: &str, n: &Note) -> bool {
     let q = crate::search::question(question);
     if n.names.contains(&q) {
         return true;
@@ -878,22 +866,10 @@ pub fn build_context_with(lib: &Library, question: &str, also: &[String], at: &W
             let q_exact = crate::search::question(q_str);
             let w = if qi == 0 { 1.05 } else { 1.0 };
             let top_non_ref = answers.iter().find(|(_, n)| !is_reference(n)).map(|(_, n)| n.clone());
-            let q_confident = if let Some(ref top_n) = top_non_ref {
-                let meaning_now = lib.meaning.get() && crate::vectors::turned_on() && lib.has_vectors(at);
-                let lex_ok = || {
-                    let qw = question_words(lib, &lexicon, q_str, &scope);
-                    qw.is_empty() || !coverage_of(lib, &lexicon, &qw, std::slice::from_ref(top_n), true).0.weak
-                };
-                if meaning_now {
-                    lib.meant(top_n.id).is_some_and(|m| !m.unsure())
-                        || question_names(q_str, top_n)
-                        || (lib.unjudged(top_n.id) && lex_ok())
-                } else {
-                    lex_ok()
-                }
-            } else {
-                false
-            };
+            let meaning_now = lib.meaning.get() && crate::vectors::turned_on() && lib.has_vectors(at);
+            let q_confident = top_non_ref
+                .as_ref()
+                .is_some_and(|top_n| crate::verdict::angle_sure(lib, &lexicon, q_str, top_n, &scope, meaning_now));
             if q_confident {
                 any_confident = true;
                 if let Some(ref top_n) = top_non_ref {
@@ -1001,64 +977,15 @@ pub fn build_context_with(lib: &Library, question: &str, also: &[String], at: &W
     let meaning_active = lib.meaning.get() && crate::vectors::turned_on() && lib.has_vectors(at);
     let (cover, each) = if words.is_empty() {
         (None, Vec::new())
-    } else if multi {
-        let (mut cover, mut each) = coverage_of(lib, &lexicon, &words, &seed_order, false);
-        if any_confident {
-            cover.weak = false;
-        } else if meaning_active {
-            (cover, each) = coverage_of(lib, &lexicon, &words, &seed_order, true);
-            cover.weak = true;
-        }
-        if log && asked && cover.weak && found_count >= 3 {
-            crate::common::log_weak(question);
-        }
-        (Some(cover), each)
     } else {
-        let (mut cover, mut each) = coverage_of(lib, &lexicon, &words, &seed_order, false);
-        // When meaning search is active for this scope and put every seed below the semantic floor, any part of
-        // the question the seeds lack — or every seed listing its own questions with none matching — signals a
-        // question the library does not know (an exact code, identifier, or name match still answers).
-        // A seed with no vectors was not judged: it says nothing either way.
-        let named = |n: &Rc<Note>| question_names(question, n);
-        let all_below = seed_order.iter().all(|n| lib.meant(n.id).is_none() && lib.embedded(n.id));
-        let all_listed = !seed_order.is_empty() && seed_order.iter().all(|n| lib.has_asked(n.id) && !named(n));
-        if meaning_active && all_below && (cover.share < 1.0 || !cover.missing.is_empty() || all_listed) {
-            cover.weak = true;
-        }
-        // Notes that list the questions they answer, none of them this one, and whose text is only as near as
-        // text on the subject gets: near the question, not its answer. The coverage then says what words they
-        // really hold. A note the question names answers whatever its similarity, and so does one that holds a
-        // word the question writes as a program does (a field, a constant, a ticket): no list foresees those.
-        // A full natural-language question with both above-floor semantics and ≥ 80% lexical agreement (≥ 4 words)
-        // is kept rather than discarded for unusual phrasing.
-        if seed_order.iter().all(|n| lib.meant(n.id).is_some_and(|m| m.unsure()) && !named(n)) {
-            let (word_cover, word_each) = coverage_of(lib, &lexicon, &words, &seed_order, true);
-            let strong_words = word_cover.share >= 0.80 && word_cover.found.len() >= 4;
-            if !strong_words {
-                cover = word_cover;
-                each = word_each;
-                cover.weak = true;
-            }
-        }
+        let angles = multi.then_some(any_confident);
+        let (cover, each) = crate::verdict::judge(lib, &lexicon, question, &words, &seed_order, meaning_active, angles);
         // (a search that found fewer than three notes was noted already)
         if log && asked && cover.weak && found_count >= 3 {
             crate::common::log_weak(question);
         }
         (Some(cover), each)
     };
-    // Notes found by meaning count as holding the question, which hides a word none of them writes (tmux in "a new
-    // tmux session"). When they write most of the question, the words they do not are named for the reader to
-    // search next; when they write little of it they answer in other words or the other language, and the words
-    // say nothing.
-    let cover = cover.map(|mut c| {
-        if !c.weak && meaning_active {
-            let written = coverage_of(lib, &lexicon, &words, &seed_order, true).0;
-            if written.share >= COVER_WEAK {
-                c.unsaid = written.missing.into_iter().filter(|w| !c.missing.contains(w)).collect();
-            }
-        }
-        c
-    });
     for (k, (score, n)) in seeds.iter().enumerate() {
         pull.entry(n.id).or_insert_with(|| (n.clone(), 0.0)).1 += 10.0 * score / top;
         let mut said = "answers the question".to_string();

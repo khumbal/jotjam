@@ -26,6 +26,7 @@ mod search;
 mod text;
 mod thai;
 mod vectors;
+mod verdict;
 mod write;
 #[cfg(test)] mod unit_tests;
 

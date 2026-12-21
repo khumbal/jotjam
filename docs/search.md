@@ -90,12 +90,8 @@ jotjam vectors off       # stop using it; the model and the vectors are kept
   token budget so each distinct sub-topic keeps a seed slot and its best passages.
 - **In a context** the notes found by meaning answer when they come within `JOTJAM_VECTOR_MARGIN` (0.05) of the
   nearest one; the rest are near the subject, not its answer. A note found by meaning counts as holding the
-  question in `<coverage>`, and its nearest sections are shown first. Notes that list their questions, none of
-  them within 0.64 of the one asked, and whose text is under 0.55 of it, are near the question only: the
-  coverage is weak and names the words they really hold (unless the note also holds at least 80% of a multi-word
-  question with four or more matched words, or the question names the note or an identifier in it). Likewise, notes
-  that list their questions and fall below the semantic floor are marked weak even on lexical synonym collisions.
-  A note with no such list is not judged this way.
+  question in `<coverage>`, and its nearest sections are shown first. Whether they answer it is decided in one
+  place: [Whether the notes answer](#whether-the-notes-answer).
 - **What it costs** (4 cores): a command that asks the meaning takes about a second more (most of it reading the
   model's vocabulary); a question itself 0.1 s. Embedding runs 6–15 passages a second, so 1,000 notes of a few
   sections take some minutes, and 100,000 several hours. The model takes 2.3 GB of disk and is read where it lies
@@ -103,6 +99,39 @@ jotjam vectors off       # stop using it; the model and the vectors are kept
 - **What it does not do**: below the floor it adds nothing, so a question the library cannot answer is still said
   not to be answered. The prompt hook (`jotjam recall --hook`) recalls by the words a prompt names, as before.
   `JOTJAM_VECTORS=off` turns it off for one run; `JOTJAM_VECTOR_FLOOR` sets the floor (0.49).
+
+### Whether the notes answer
+
+A context says whether the notes it shows answer the question (`<coverage weak="yes">` when they do not). Every
+rule is in `src/verdict.rs`. 1 and 2 are for a question asked from several angles (with the meaning search off,
+5 decides when no angle is sure); 3 to 5 for a question asked one way, where any of them makes the answer weak:
+
+| # | when | the answer |
+|---|------|------------|
+| 1 | several angles were asked (`--also`) and one is sure of the note it put first | stands |
+| 2 | several angles, none sure, the meaning search on | weak, by the words the notes write |
+| 3 | every note is only near the question, none named by it, and they write under 80% of the question or under four of its words | weak, by the words they write |
+| 4 | the meaning search judged every note and put each below its floor, and a word is missing or each note lists its questions and is not named | weak |
+| 5 | the notes hold under half of the question's words, or lack a compound of it | weak |
+| 6 | otherwise | stands |
+
+- **An answer that stands** (1 or 6), the meaning search on: when the notes write half the question or more, the
+  words none of them writes are named (`unsaid`), a lead to search next.
+- **Sure** (1): the meaning search found the note and not as only near; or the angle names the note; or the word
+  search took the note for an answer, it has no vectors of its current text (or the meaning search is off), and
+  by the words it writes alone rule 5 would not make the angle weak (an angle that is all frame is sure).
+- **Only near** (3): the note lists its questions, none of them within 0.64 of the one asked, and its text is under
+  0.55 of it. A note with no such list is never only near.
+- **Named**: the question writes the note's name, or a code or identifier it holds. Rule 3 needs every note
+  unnamed; so does the second half of rule 4.
+- **Judged** (4): the note has vectors of its current text. One that has none says nothing either way, and rule 4
+  does not apply.
+- **Holds** (5): a note found by meaning holds every word of the question; any other note holds the words it
+  writes, or words the dictionary says mean the same. A word in over a fifth of the notes (and in over 20)
+  counts 0.3. How the words are taken from the question (the frame peeled, a Thai compound kept whole) is in
+  [jotjam for an agent](agents.md).
+
+A weak answer is still shown: the reader is told what the notes lack and searches again.
 
 How it was chosen, on 36 notes and 72 questions in Thai and English (the right note first):
 

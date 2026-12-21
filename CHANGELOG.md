@@ -6,6 +6,9 @@ before 1.0, any version may change a command's output or the index (which rebuil
 ## Unreleased
 
 ### Reading
+- **Filler is no longer cut out of the middle of a Thai word:** a Thai run nothing cuts into words used to lose
+  the filler words inside it, which left pieces no note could hold (`ันตี` of การันตี); `context`'s coverage now
+  names the run whole. Which answers are weak did not change on the 265 questions measured.
 - **A word found by meaning but written nowhere is named:** when the meaning search finds the answering notes,
   `context` still says which of the question's words none of them writes (`Found by meaning; no note here writes:
   tmux.`; `coverage.unsaid` in `--json`), when they write at least half of the question. It is a lead for the next

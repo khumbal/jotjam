@@ -337,7 +337,7 @@ fn test_multi_query_context_fuses_multiple_angles_and_topics() {
         .env(&[("JOTJAM_VECTOR_FLOOR", "2")])
         .go();
     assert!(out.contains("\"weak\":true"), "{out}");
-    // Monotonic all_below: a single query below the floor whose words happen to appear in a note with
+    // Rule 4 (src/verdict.rs): a single query below the floor whose words happen to appear in a note with
     // stored questions (not naming the note or an identifier) is still weak
     let (_, out) = t
         .jj(&["context", "--json", "--in", "general:zoo", "striped barn"])
